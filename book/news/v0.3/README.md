@@ -1,279 +1,340 @@
 #import "../../_components/issue.not": issue;
 #import "../../_components/pele/lib.not" as pele;
+#import "../../_components/typst/lib.not" as typst;
 # v0.3
 
-> **Status: Draft** — 随 main 更新，v0.3 发布时冻结。
-> 已覆盖 #issue("166")–#issue("202") 中的全部特性与架构类 PR；基建/修复类（#issue("178")、#issue("179")、#issue("188")、#issue("191")、#issue("199")、#issue("203")）不入篇。
+> **Status: Draft（发布候选）** — 覆盖 #issue("166")–#issue("216")；v0.3.0 发布时冻结。
 
-本篇是 v0.3 的 News 纪事（体裁类似 Bevy News）。编排、求值输出与渲染侧按当前实现编写：
-完整 `Eval::Output` 原样进入类型化帧，独立 render SubApp 通过值级 `Extract`
-和显式泛型插件消费这些输出。
+v0.3 的主线是**把动画编排、求值、几何变换、渲染提取与项目宿主从“耦合在固定管线里的命令”彻底重塑为正交、可组合的代数与分层架构**：
+
+- **动画层**告别命令式 `Timeline`，以 `AnimSequence` / `AnimStack` / `AnimLagged` 声明式组合容器取而代之（#issue("170")、#issue("183")），并进一步将**保留式动画定义**（`AnimDef<T, R>` = 初始状态快照 + 配方，经 `anim` / `anim_ref` / `anim_mut` 绑定）与**封闭运行时树**（`AnimNode`）分离（#issue("209")、#issue("216")）；
+- **求值与音频层**将视觉叶子收敛为对自身归一化进度 `alpha` 的单一纯查询 `Eval::eval_alpha`，统一闭式函数（`Pure`）与有状态步进物理模拟（`Iterative`）（#issue("177")、#issue("186")），并在同一棵运行树上引入纯 Rust 解码、seal 期一次性混音烘焙的**音频平面**（`Sound`，#issue("209")）；
+- **几何与物件层**按 Erlangen 纲领建立类型化变换群阶梯与外挂包装器 `Transformed<T, G>`，将几何原语收敛为原点中心的**规范局部原语**（*"placement lives in `Transformed` only"*），并推广为场景图层级 `hierarchy::Node`——支撑按 ID 寻址的分层 `SvgItem` 与 glTF/GLB 3D 场景导入（#issue("166")、#issue("196")–#issue("202")）；
+- **渲染与宿主层**移除封闭的 `CoreItem` 与 `Renderer` 结构体，求值帧 `EvaluatedFrame` 原样保留完整 `Eval::Output`，由独立的 Bevy 渲染 `SubApp` 经值级 `Extract` 与 `ExtractPlugin<T>` 递归消费；项目统一组装为 `bevy_app::App` → `RanimApp`，同一个二进制 target 在原生端运行 CLI（`preview` / `output` / `render` / `app` / `inspect`）与内置进度轴 Profiler（#issue("210")），在 Web 端导出 `WasmApp` 交由轻量 `<ranim-viewport>` / `<ranim-controls>` Web 组件驱动，gzip 后 WASM 体积从 5.07 MiB 降至 0.58 MiB（#issue("175")、#issue("190")、#issue("192")、#issue("215")）。
 
 ## 新增
 
-- 音频平面
-  - `AudioClip`/`AudioTrack`/`Sound`：音频作为叶子与视觉动画并列编排，支持 gain、fade、trim（`with_play_secs` 接受源轴 range）；线性变速与视觉动画统一走 cell 层的 `with_duration`/`with_rate_func`（磁带式变速，音高随窗口缩放）
-  - `AudioClip::from_file`/`from_bytes`（随 `audio-decode` feature）纯 Rust 解码（symphonia，WAV/MP3/FLAC/AAC/Ogg Vorbis）并经 rubato FFT 重采样归一到 48 kHz 立体声，不再依赖 ffmpeg 二进制
-  - `RanimScene::seal` 时一次性 bake 成 master stereo/48 kHz buffer；线性路径预混，非线性路径走 residual forest
-  - preview 原生播放（随 `cmd-preview` feature）、Web Audio 同步播放与 render 端 ffmpeg muxing（MP4/MOV AAC，WebM libopus，GIF 丢弃）
-- 可组合动画编排系统（见 "Composable Animation Arrangement" 一节）
-  - `AnimSequence`/`AnimStack` 容器与 `seq!`/`stack!` 宏，`hold`/`forward`/`extend` 等编排 API
-  - `AnimLagged` 容器（stagger 排布 + 窗口外静态填充）与 `lagged!` 宏、迭代器容器收集（`collect::<AnimStack>()`/`collect::<AnimSequence>()`、`into_stack`/`into_seq`/`into_lagged`）
-  - 播放参数 `Paramed<A>`（`with_duration`/`with_rate_func`/`with_enabled`）与放置 `At<A>`
-- 求值协议与适配器（见"求值与迭代式动画区段"一节）
-  - 单一 `Eval` 协议：`eval_alpha(&self, alpha)` 是叶子动画唯一的求值入口
-  - 进度是唯一坐标：`Time`/`DeltaTime` 结构已删除，`ranim_core::time` 只保留 `Alpha`/`DeltaAlpha` 两个类型别名
-  - 纯/迭代特化位于 *ranim-core*：`Pure` 包装闭式闭包，`Iterative` 包装 `IterativeEval` step 逻辑；闭包经 `Pure::new(|alpha| ...)` / `Iterative::from_fn(state, step_fn)` 成为动画
-  - `SceneEvaluator::sample_at` 是唯一 session 交互，seek/重放由 stateful 节点内部完成
-- 类型化变换系统（见"类型化变换系统"一节）
-  - `Transformed<T, G>` 包装器、`ApplyTransform<G>` primitive trait 与类型化变换群（`Translation`/`Rigid`/`Similarity`/`Diag`/`DAffine3`），语义闭包约束的 `bake()`
-  - 规范局部原语：语义形状移除定位字段，placement 只存在于 `Transformed`（"canonical local primitives" 教义）
-  - 渲染组件 `RenderVItem` 携带局部到世界 `transform: Mat4`，渲染侧 per-item transform storage buffer，插值契约（wrapper lerp 动位姿、morph 是显式 bake）
-  - 场景图层级 `hierarchy::Node` 与 glTF/GLB 导入（见"场景图层级与 glTF 导入"一节）
-- VItem 法向投影：`Basis2d` 移除，`normal: Option` + shader 内现场生成正交基（见"VItem 法向投影"一节）
-- 完整求值输出与值级 `Extract`：容器、异构元组、层级树与变换 wrapper 原样入帧，渲染侧递归提取；`ExtractPlugin<T>` 为实际完整类型显式注册入口
-- 命令行入口：`ranim::App` 与 `ranim::Plugin` 分别是 `bevy_app::App` / `bevy_app::Plugin` 的直接再导出；场景注册/选择（`add_scene`/`add_scenes`/`scenes`/`scene(name)`/`first_scene()`）由 `ranim::app::AppExt`（prelude 已导出）在 App 上提供，`scene(name)`/`first_scene()` 返回克隆的 `Scene`。`ranim::AppExt::build` 接管构建中的 App 并定稿为 `ranim::RanimApp`：断言插件 Ready 并执行一次 bevy 的 `finish()`/`cleanup()`；`RanimApp` 是项目的会话期形态——`Deref`/`DerefMut` 到 bevy `App`，update、渲染 SubApp 安装、资源访问与场景选择照常工作，但不再是插件构建目标，「会话入口要求插件已构建完毕」由此成为显式的类型前提。CLI 入口是自由函数 `ranim::cmd::run_cli`（接收 `RanimApp` 并返回 `Result<()>`，native + `cmd-render` 门控），与 `preview_scene(app.build(), scene)`、`render_scene(&scene, &setup, ...)` 同风格：安装 tracing、解析进程参数并分发 `preview` / `output` / `render` / `app` / `inspect` 子命令，执行错误交给调用者处理；命名避开 bevy App 自带的 `run()` runner 入口。`App::new()` + `add_scenes([...])` + `ranim::cmd::run_cli(app.build()).unwrap()` 即最小项目；插件 `build` 的 `&mut bevy_app::App` 与 `&mut App` 是同一类型；`inspect scenes/tree/frame` 无 GPU 检查；agent one-shot 例子已迁至独立仓库 `ranim-one-shot`（见"CLI"一节）
-- 渲染与输出：`Renderer` 结构体溶解为渲染 SubApp 的安装与驱动 API——`ranim_render::build_render_app(ctx, width, height, oit_layers)` 构建裸渲染 `SubApp`，`install_render_app` 应用项目 `RenderSetup` 后以 `RanimRenderApp` 标签挂进 App 并挂 extract 钩子（每次 `App::update()` 主 schedule 结束后把主世界的 `EvaluatedFrame` 交换进渲染世界），`RenderAppExt` 为 SubApp 提供手动驱动与 GPU profiler 访问器；公共阶段改为 pub 的 `RenderSchedule::{Extract, Prepare, View}` 与 `ViewPhase::{Clear, Compute, Depth, Color, Resolve}` 枚举（`RenderSchedules` 句柄 resource 已删除）；core 中按类型批次传输的 `EvaluatedFrame` 与项目提供的 `RenderSetup`（未注册时按 `items` 是否启用，分别回退到安装 `RanimItemsPlugin` 的默认渲染配置或空配置）；渲染 worker API（`RenderWorker`/`RenderThreadHandle`/`RanimRenderApp`）公开；`Output::name_template` 输出名模板；examples 用同一个 bin target 按平台选择 native CLI 与 WASM 导出，共享装配，并经 `#[wasm_demo_doc]` 提供 rustdoc 实时预览；coplanar z-fighting 按 scene-order 深度偏置解决
+- **可组合动画编排与保留式定义树**（#issue("170")、#issue("183")、#issue("209")、#issue("216")）
+  - 组合容器 `AnimSequence`（`seq!`）、`AnimStack`（`stack!`）、`AnimLagged`（`lagged!`，构建期物化 `[前填充][动画][后填充]` 轨道）与迭代器扩展 `AnimIterExt::{into_stack, into_seq, into_lagged}`
+  - 播放参数包装器 `Paramed<A>`（`with_duration` / `with_rate_func` / `with_linear_rate` / `with_enabled`）与终端放置包装器 `At<A>`（`.at(sec)`）
+  - 保留式定义 `AnimDef<T, R> { initial, recipe }`、配方协议 `AnimRecipe<T>` / `AnimWriteBack<T>` 与 `ItemAnimExt::{anim, anim_ref, anim_mut}` 输入绑定；定义树 `AnimDefNode` 可通过 `build(&self) -> AnimNode` 重复构建独立运行实例并支持 `Any` downcast
+  - 只读场景浏览器与定义树检视器 `ranim::cmd::run_app`（CLI `app` 子命令，随 `cmd-app` feature 开启）
+- **单一 `Eval` 求值协议与迭代式动画**（#issue("177")、#issue("183")、#issue("186")）
+  - `Eval::eval_alpha(&self, alpha: f64) -> Self::Output` 纯进度查询；`ranim_core::time` 收敛为 `Alpha` / `DeltaAlpha`
+  - 核心求值适配器 `Pure::new(|alpha| ...)` 与 `Iterative::from_fn(initial, step_fn).with_steps(N)`（内部记忆化快照，支持前进积分、回退重放与同进度 $O(1)$ 查询）
+  - 新增物理与模拟示例：`iterative_spring`、`nbody`、`cloth_wrap`
+- **音频平面**（#issue("209")）
+  - `AudioClip` / `AudioTrack` / `Sound` 音频叶子与视觉动画同树编排，支持 gain、fade、源轴区间裁剪 `with_play_secs(start..end)` 以及 `with_duration` / `with_rate_func` 变速
+  - `audio-decode` feature：基于 `symphonia` + `rubato` 的纯 Rust 音频解码（WAV/MP3/FLAC/AAC/Ogg Vorbis）与 48 kHz 立体声 FFT 重采样
+  - `RanimScene::seal` 期一次性 `bake_audio` 混音；原生 preview（`rodio`）、Web Audio 同步播放与导出端 `ffmpeg` 二次音视频封装；新增 `audio_demo` 并升级 `midi_visualizer`
+- **类型化变换系统、规范局部原语与场景图层级**（#issue("166")、#issue("196")–#issue("200")、#issue("202")）
+  - `Transformed<T, G>` 包装器、`TransformGroup` / `ApplyTransform<G>` 与变换群阶梯（`Translation` → `Rigid` → `Similarity` → `DAffine3`，`Diag` → `DAffine3`），编译期语义闭包约束的 `.bake()`
+  - 规范局部原语：几何形状移除定位字段，placement 统一由 `Transformed` 表达
+  - `RenderVItem` 携带局部几何与 `transform: Mat4`，GPU per-item transforms storage buffer；`VItem` 法向投影取代 `Basis2d`（per-instance 平面数据缩减 33%）
+  - 场景图层级 `hierarchy::Node<I, G>`、可按元素 ID 寻址的分层 `SvgItem`，以及 `gltf` feature 下的 glTF/GLB 3D 场景树导入（`gltf_showcase` 示例）
+- **完整求值帧、值级 `Extract` 与插件化 Bevy 渲染 `SubApp`**（#issue("175")、#issue("181")、#issue("182")、#issue("185")、#issue("201")、#issue("215")）
+  - `ranim_core::frame::EvaluatedFrame` 按具体 `TypeId` 保存完整 `Eval::Output`（容器、异构元组、`Node`、`Transformed<T, G>`、自定义状态原样入帧）
+  - 值级提取协议 `ranim_render::extract::Extract` 与显式泛型插件 `ExtractPlugin<T>`
+  - `build_render_app` / `install_render_app` / `RenderAppExt` 构建与驱动独立 Bevy 渲染 `SubApp`（`RanimRenderApp`），公开 `RenderSchedule` 与 `ViewPhase` 调度枚举；内置物件渲染拆分为 `RanimItemsPlugin`（`CameraFramePlugin` / `VItemPlugin` / `MeshItemPlugin`）与项目 `RenderSetup` Resource
+  - 按全局 `SceneOrder` 施加深度偏置解决共面 z-fighting（#issue("201")，`z_fighting` 示例）；公开 `RenderWorker` / `RenderThreadHandle` API（#issue("181")）；`Output::name_template` 导出名模板（#issue("182")）
+- **跨平台项目宿主、Web 组件、CLI `inspect` 与内置 Profiler**（#issue("187")、#issue("190")、#issue("192")、#issue("210")、#issue("215")）
+  - `ranim::App` / `ranim::Plugin` 直接再导出 `bevy_app::App` / `Plugin`；`AppExt` 提供 `add_scene(s)` 与 `.build() -> RanimApp` 定稿
+  - 单二进制 target 双平台宿主：原生调用 `ranim::cmd::run_cli(app.build())`，WASM 导出 `app() -> WasmApp`，由零构建依赖的 `<ranim-viewport>` 与 `<ranim-controls>` Web 组件（可展开时间线 + Web Audio + `#[wasm_demo_doc]` rustdoc 实时预览）驱动
+  - 实验性 `subsecond` feature：通过 `dx serve --hotpatch` 在场景构造函数边界热重建场景
+  - CLI 拆分 `output`（正式多路交付 + Capture 截图）与 `render <scene>`（单场景默认 1080p60 快速冒烟），新增纯 CPU 无 GPU 的 `inspect scenes | tree | frame`（支持 `--format json`）
+  - 运行时开关的 GPU/CPU/Upload Profiler 基础设施与 Preview 内置进度轴 Profiler 面板（#issue("210")）
 
 ## BREAKING CHANGES
 
-- 动画组织系统
-  - 弃用 `Timeline`（迁移到 `AnimSequence`/`AnimStack`）
-  - 运行时节点统一为 `AnimNode { timing shell, NodeContent }`；`AnimationCell<T>` 不再存在，播放参数改为 `Paramed<A>` / `At<A>`，放置状态由 `Unplaced` 表达
-  - `AnimationInfoKind` 收敛为 `Anim` / `Children` / `Audio`；检查动画树时按子片段窗口判断顺序或重叠，`inspect tree` 的 `kind` 对应为 `anim` / `children` / `audio`
-  - 作者协议改名与分层：`Animation` → `IntoAnimNode`（`build()` → `into_anim_node()`），`Placeable` → `Unplaced`，`AnimationExt` → `PlaybackExt`
-  - 模块路径分层：`animation::node`（运行时核心）、`animation::eval`（叶子协议与适配器）、`animation::build`（lowering / playback）、`animation::compose`（sequence/stack/lagged）、`animation::sound`（音频叶子）
-  - *ranim-anims* 中全部内置动画创建工具方法现在默认用 `linear` 速率函数和 `1.0` 持续秒数
-- 求值与内置动画 API
-  - `Eval<T>` 泛型参数改为关联类型，方法集收敛为单一 `eval_alpha(&self, alpha)`（见"求值与迭代式动画区段"一节）；`sample`/`reset`/`step` 与 `PureEval` 已删除
-  - `Time`/`DeltaTime` 结构已删除；`Eval::eval_alpha` 收 `f64`，`IterativeEval::step` 收 `alpha`/`delta_alpha`
-  - 内置动画工具方法直接返回具名动画类型（如 `fade_in()` 返回 `FadeIn<T>`），这些类型直接实现 `Eval`
-  - `Pure` 与 `Iterative` 从 *ranim-anims* 移入 *ranim-core* 的 `animation::eval::{pure, iterative}`
-  - `CameraFrame::orbit` 移到 *ranim-anims* 的 `CameraFrameAnim`
-  - 删除 *ranim-anims* 的 `Lagged` 求值器与 `lagged` 模块（`LaggedAnim` 糖），stagger 排布改用 `AnimLagged` 容器
-  - 删除 core 中原有的 `Extract<Target = CoreItem>`、`AnyExtractCoreItem`、`DynItem` 与封闭的 `CoreItem` 枚举；求值保留完整输出。渲染协议改为 `ranim_render::extract::Extract::extract(&self, ctx)`，由宿主显式安装 `ExtractPlugin<实际完整输出类型>`
-  - 动画叶子的 `Output` 要求 `Clone + Send + Sync + 'static`；纯 CPU 求值不要求实现渲染 trait
-- 变换与物件模型（见"类型化变换系统"一节）
-  - `MeshItem`/`Surface` 移除内嵌 transform 字段与 `with_transform`，外挂变换改用 `.transformed(...)`
-  - `Square`/`Rectangle`/`Circle`/`Sphere`/`Arc`/`Ellipse`/`EllipticArc`/`TextItem` 等语义形状移除 `center`/`axes`/`p0`/`origin` 等定位字段：构造后用 `.transformed(Translation(...))` 放置；裸值不再实现 `ApplyTransform`，`shift`/`rotate_*`/非均匀 `scale` 需先包裹（或转为 `Polygon`/`VItem` 等点集类型）
-  - 渲染组件 `RenderVItem` 的 `points`/`normal` 变为局部空间值，定位存放在新增的 `transform: Mat4`；消费提取点数据的代码需先应用 transform
-  - `ranim_items::mesh::MeshItem` 用户层类型由 f32（`Vec3`/`Mat4`）改为 f64（`DVec3`/`DMat4`）
-- 渲染与 CLI
-  - 项目模型切换到 bevy App：`ranim::App` 与 `ranim::Plugin` 分别是 `bevy_app::App` / `bevy_app::Plugin` 的直接再导出；`SceneHandle` / `PluginError` 已删除。场景注册与选择（`add_scene` / `add_scenes` / `scene` / `first_scene` / `scenes`）由 `ranim::app::AppExt` trait（prelude 已导出）在 App 上提供，场景存于 `Scenes` resource；`app.scene(name)` / `app.first_scene()` 返回克隆的 `Scene`。插件 `build` 的 `app: &mut bevy_app::App` 与 `&mut ranim::App` 是同一类型，两种写法等价；项目资源是普通 bevy resource（类型 `#[derive(Resource)]`，`ranim::Resource` 已再导出，`insert_resource` 存入、`world()` 读取）
-  - 命令行入口是自由函数 `ranim::cmd::run_cli`（接收 `ranim::RanimApp` 并返回 `Result<()>`，native + `cmd-render` 门控）：安装 tracing、解析进程参数并分发子命令，执行错误交给调用者处理；最小项目注册场景后以 `app.build()`（`ranim::AppExt`，prelude 导出）接管 App 并定稿插件构建——断言插件 Ready，执行一次 bevy `finish()`/`cleanup()`——再调用 `ranim::cmd::run_cli(app.build()).unwrap()`，提供 `preview` / `output` / `render` / `app` / `inspect` 子命令。`RanimApp` `Deref`/`DerefMut` 到 bevy `App`，是 update、SubApp 安装与资源访问的会话期形态，不再是插件构建目标。命名刻意避开 bevy App 自带的 `run()`（runner 模型）。`inspect` 可查询包含延迟 setup 的项目，仍不初始化 GPU
-  - `Renderer` 结构体溶解：`ranim_render::build_render_app(ctx, width, height, oit_layers)` 构建裸渲染 `SubApp`；`install_render_app(app, ctx, width, height, oit_layers, setup)` 应用项目 `RenderSetup` 后以 `RanimRenderApp` 标签挂进 App，并挂 extract 钩子（每次 `App::update()` 主 schedule 结束后把主世界的 `EvaluatedFrame` 交换进渲染世界）；`RenderAppExt` 为 `SubApp` 提供 `render_frame(textures, clear_color, frame)` 手动驱动与 GPU profiler 访问器。`RenderSchedule::{Extract, Prepare, View}` 与 `ViewPhase::{Clear, Compute, Depth, Color, Resolve}` 是 pub 的 label / set 枚举，渲染插件直接引用（`RenderSchedules` 句柄 resource 已删除）
-  - `RenderSetup` 现在是 bevy `Resource` + bevy `Plugin`（`is_unique = false`）：项目可将 setup 存为 App resource，装配 `ranim_items::RanimItemsPlugin`（捆绑内置相机、矢量与网格物件插件）与未覆盖完整类型的 `ExtractPlugin<T>`；项目未注册 setup 时，启用 `items` 的宿主回退到仅含 `RanimItemsPlugin` 的默认配置，未启用时使用空配置，渲染宿主不再硬编码物件插件
-  - `RenderWorker::new` / `RanimRenderApp::new` 等离线渲染 API 改为接收 `(scene: &Scene, setup: &RenderSetup, output, buffer_count)`；`render_scene*` / `render_scene_output*` 帮助函数同样接收 `&Scene` 与 `&RenderSetup`；preview 为 `preview_scene(app: RanimApp, scene)`
-  - 删除 `ranim_core::core_item`：通用变换移到 `ranim_core::transformed`；相机移到 `ranim_items::camera`；render world 组件改为 items 的 `vitem::render::RenderVItem` / `mesh::render::RenderMeshItem`，对应缓冲、管线与系统同归该物件模块，通过 items 的 `render` feature 提供
-  - 帧数据统一为 `ranim_core::frame::EvaluatedFrame`：替换 `ranim_render::world::RenderFrame` 与原来的 `scene_evaluator::EvaluatedFrame` Vec 别名，item ID 使用 `ranim_core::frame::FrameItemId`；`RenderAppExt::render_frame` 与 `RenderWorker::render_store` 改为接收 `&mut EvaluatedFrame`，渲染完成后返还帧数据供复用
-  - `SceneEvaluator::sample_at` 直接替换 `EvaluatedFrame` 的内容；`SealedRanimScene::eval_at_sec` / `eval_at_alpha` 同样接收 `&mut EvaluatedFrame`。结果按具体类型用 `frame.items::<T>()` 读取，每项包含 `id`、`order` 与完整的 `value`
-  - 自定义物件通过值级 `Extract` 递归复用现有实现，或经 `ExtractContext` 写入实体和资源；`ExtractPlugin<T>` 只匹配精确的帧类型，注册 `T` 不会自动读取 `Vec<T>` 或 `Transformed<T, G>`
-  - `TextItem` / `TypstText` 保留自身类型，项目启用 `typst`；裸文字类型的提取由 `VItemPlugin` 提供（默认渲染配置已包含）
-  - typed frame 按实际 `TypeId` 匹配；inspect 保留未适配输入的 opaque 元数据，提取系统只能读取匹配类型的批次，不按同名类型强转
-  - `inspect frame` 的 JSON schema 升级到 `2`，完整输出的输入顺序为 `order`，新增 `input_type`；支持的裸内置类型提供 CPU 几何投影，未适配的完整类型保留为 opaque 元数据
-  - `VItemsBuffer::update`/`MeshItemsBuffer::update` 的迭代项改为 `(scene_order, item)` 对
-  - `render` 子命令语义变化：批量渲染所有 `#[output]` 改用 `output`；`render <scene>` 只做单场景临时渲染，忽略 `#[output]` 与 Capture mark
-  - `ranim_items::vitem::Basis2d` 移除，`VItem.basis` 改为 `normal: Option<DVec3>`（构造迁移：`with_basis(Basis2d::XY)` → `with_normal(...)` 或留空自动计算）
-  - `SvgItem` 内部改为放置树（`Transformed<Node<VItem>, DAffine3>`）：`tree()`/`tree_mut()`/`into_tree()` 返回放置而非裸节点（用 `.inner` 取 frame）；glTF 支持为 opt-in 的 `gltf` feature
+| 领域 | v0.2 | v0.3 |
+|---|---|---|
+| 动画编排 | `r.insert_with(\|t\| t.play(...).forward(...))` | `seq![...]` / `stack![...]` / `lagged![...]` + `r.play(anim)` |
+| 动画构造与写回 | `item.fade_in()` / `item.morph_to(dst)` | `item.anim(FadeIn)` / `item.anim_ref(FadeIn)` / `item.anim_mut(Morph::to(dst))` |
+| 自定义动画配方 | `AnimationCell<T>` / `Eval<T>` | `AnimRecipe<T>::build(&self, &T) -> AnimNode`（写回另实现 `AnimWriteBack<T>`） |
+| 叶子求值协议 | `Eval<T>::eval_alpha(&self, alpha) -> T` | 关联类型 `Eval::Output` + `eval_alpha(&self, alpha) -> Self::Output` |
+| 自定义求值器播放 | 直接 `.with_duration(...)` | 可克隆求值器先 `.into_animation()`，或在配方内 `AnimNode::from_eval(eval, dur)` |
+| 几何原语定位 | `Circle::new(r).with_center(p)`、`VItem.with_basis(...)` | 规范局部原语 + `.transformed(Translation(p))`；`VItem.with_normal(...)` |
+| 网格与变换 | `MeshItem` 用 `f32` 并内嵌 `transform: Mat4` | `MeshItem` 统一为 `f64`（`DVec3`）局部坐标，变换外挂在 `Transformed<MeshItem, G>` |
+| 求值到渲染提取 | `ranim_core::Extract<Target = CoreItem>` | 求值帧保留完整 `Eval::Output`；渲染侧实现 `ranim_render::extract::Extract` 并注册 `ExtractPlugin<T>` |
+| 项目入口与 CLI | 外部 `ranim-cli` 动态加载用户 `cdylib` | 项目二进制自身组装 `App::new()` → `app.add_scenes([...])` → `ranim::cmd::run_cli(app.build())` |
+| Feature 划分 | `render`（含导出）、`preview`、`profiling` | `render` → `cmd-render` → `cmd-app` → `cmd-preview`；移除 `profiling`（改为运行时开关），`typst` / `gltf` / `audio-decode` 按需开启 |
+| 命令行渲染语义 | `ranim render` 渲染所有 `#[output]` | `output [scenes...]` 渲染所有 `#[output]` 与截图；`render <scene>` 仅做单场景默认 1080p60 快速导出 |
 
-## Composable Animation Arrangement
+---
 
-https://github.com/AzurIce/ranim/pull/170
+## 可组合动画编排与保留式定义树
 
-### `AnimSequence` 和 `AnimStack`
+相关 PR：#issue("170")（`AnimSequence` / `AnimStack`）、#issue("183")（`AnimLagged` 与容器重组）、#issue("209")（运行时分层）、#issue("216")（保留式定义 `AnimDef` 与运行期 `AnimNode` 分离）
 
-Ranim 动画编排的本质是构造动画数据表示并放入集合，在之前的设计中整个 `RanimScene` 通过内部的 `Vec<Timeline>` 来维护动画。
+### 从 `Timeline` 到 `AnimSequence`、`AnimStack` 与 `AnimLagged`
 
-`Timeline` 的本质是 `Vec<Box<dyn CoreItemAnimation>>` 动画序列容器，其中的每个元素都是前后相继的动画表示，同一时间一个 `Timeline` 只有一个动画激活，于是以前在动画组合代数上非常局限：
-- 串行的动画必须通过 `Timeline` 的 API 手动推进/同步时间到对应位置
-- 并行的动画必须通过创建新的 `Timeline` 来实现
-- 整个场景的 `Vec<Timeline>` 本质是一次性并行组合多个串行编排的性质
+在 v0.2 中，场景通过 `Vec<Timeline>` 组织动画：每条 `Timeline` 是一条独占推进的线性轨道，串行动画靠手动拨动游标同步，并行动画靠新建 `Timeline` 实现，整段编排很难作为一等公民被复用、嵌套或克隆。
 
-在 Ranim v0.3 中，原本的 `Timeline` 被弃用，新增了两个可组合的基本动画容器 `AnimSequence` 和 `AnimStack`。
+v0.3 弃用了 `Timeline`，将动画编排建立在三个可任意嵌套的代数容器与两个轻量包装器之上：
 
-比如对于如下的动画：
+- **`AnimSequence`（`seq![...]`）**：维护局部游标，按顺序紧接排布未固定起点的子定义（`Unplaced`），提供 `.push(...)`、`.hold(secs)`（采样并保持当前状态）、`.forward(secs)`（插入空白区间）与 `.extend(...)`；
+- **`AnimStack`（`stack![...]`）**：并行叠加子定义（普通 `Unplaced` 从局部 0 秒开始，`At<A>` 按指定偏移放置），`RanimScene` 的根 `r.root` 本身就是一个 `AnimStack`；
+- **`AnimLagged`（`lagged![ratio; ...]`）**：按 `start_i = start_{i-1} + lag_ratio · d_{i-1}` 交错排布一组 `Unplaced` 子定义（`0.0` 等价于同时开始，`1.0` 等价于首尾相接），配套迭代器收集 `AnimIterExt::{into_stack, into_seq, into_lagged}`；
+- **`Paramed<A>` 与 `At<A>`**：动画自身的时长、速率曲线与开关属于 `Paramed<A>`（由 `PlaybackExt` 的 `.with_duration()` / `.with_rate_func()` / `.with_enabled()` 配置，仍实现 `Unplaced`）；只有调用 `.at(offset_sec)` 放置到父时间轴上时才包裹为终端类型 `At<A>`（不再实现 `Unplaced`，从类型层面禁止在固定位置后再改播放参数或塞入 `AnimSequence`）。
 
-- 正方形：0.0s ~ 1.0s 淡入 | 1.0s ~ 2.0s 变成圆形 | 2.0s ~ 3.0s 淡出
-- 文字：0.5s ~ 1.5s 写入 | 1.5s ~ 2.5s 擦除
-
-在以前的 Timeline API 下要这样编写：
+以“正方形依次淡入、变形为圆、淡出；同时文字在 0.5 秒处开始写入再擦除”为例：
 
 ```rust
-let r_vitem = r.insert_with(|t| {
+// v0.2：命令式操作两条 Timeline
+let _vitem = r.insert_with(|t| {
     t.play(item.fade_in())
-        .play(item.morph_to(VItem::from(Circle::default())))
-        .play(item.fade_out())
+        .play(item.morph_to(VItem::from(Circle::new(2.0))))
+        .play(item.fade_out());
 });
-let r_text = r.insert_with(|t| {
-    t.forward(0.5)
-        .play(text.write())
-        .play(text.unwrite())
+let _text = r.insert_with(|t| {
+    t.forward(0.5).play(text.write()).play(text.unwrite());
 });
-```
 
-而使用 `AnimSequence` 和 `AnimStack` 可以这样：
-
-```rust
-let anim = stack![
+// v0.3：声明式组合，整段动画可复刻、平移或调速
+let choreo = stack![
     seq![
-        item.fade_in(),
-        item.morph_to(VItem::from(Circle::default())),
-        item.fade_out(),
+        item.anim_ref(FadeIn),
+        item.anim_mut(Morph::to(VItem::from(Circle::new(2.0)))),
+        item.anim_mut(FadeOut),
     ],
     seq![
-        text.write(),
-        text.unwrite()
-    ].at(0.5)
+        text.anim_ref(Write),
+        text.anim_mut(Unwrite),
+    ]
+    .at(0.5),
 ];
-r.play(anim);
+// 连续播放两遍，第二遍整体加速为 2 秒：
+r.play(seq![choreo.clone(), choreo.with_duration(2.0)]);
 ```
 
-其中的 `seq!` 和 `stack!`（类似 `vec!`），会构造 `AnimSequence` 和 `AnimStack` 并将动画插入其中（类似 `Vec`）。
-
-如果要把这段动画播放两遍，原来的 Timeline API 会非常繁琐，或许需要将相关时间线操作封装为闭包，而对于新的可组合 API 很简单：
-
-```rust
-r.play(seq![anim.clone(), anim]);
-```
-
-更能够表现新系统的可组合与复用能力的例子见 `composable_choreaography` example。
-
-### `AnimNode`、`Eval` 与 `IntoAnimNode`
-
-`Eval<T>` 的泛型参数被移除并改成了关联类型（一个求值器类型的求值结果类型是唯一的）。
-
-所有作者定义最终都 lower 成运行时节点 `AnimNode`。`AnimNode` 的内容是封闭的 `NodeContent`，只包含运行时真正需要解释的形态：
-
-```text
-NodeContent
-├─ Children(Vec<AnimNode>)
-└─ Leaf(LeafContent)
-   ├─ Anim(Box<dyn EvalDyn>)
-   └─ Audio(Box<AudioTrack>)
-```
-
-顺序、并行与交错组合都在构造期安排时间窗口，运行时统一遍历命中的 children。
-`AnimSequence::into_anim_node` 消解被覆盖的零时长片段，并排除被末尾
-`show()` / `hide()` 覆盖的前一片段的右端点；嵌套 sequence 保留相同的末态。
-静态保持和 lagged 的边缘填充捕获可克隆的原始输出值，内部通过 `HeldOutput`
-按原类型重放；普通叶子直接将完整求值结果写入帧。
-
-叶子通过 `Eval` 保持开放，lowering 协议则是 `IntoAnimNode`：
-
-```rust
-/// A definition that can be lowered into the runtime animation tree.
-pub trait IntoAnimNode: Sized {
-    /// Lower this definition into its local runtime representation.
-    fn into_anim_node(self) -> AnimNode;
-}
-```
-
-所有的 `E: Eval where E::Output: Clone + Send + Sync + 'static` 都自动实现 `IntoAnimNode`，因此动画创建直接返回自身即可使用，不需要手写 lowering：
-
-```rust
-impl<T: FadingRequirement + Sized + 'static> FadingAnim for T {
-    fn fade_in(&mut self) -> FadeIn<Self> {
-        FadeIn::new(self.clone()).apply_to(self)
-    }
-    fn fade_out(&mut self) -> FadeOut<Self> {
-        FadeOut::new(self.clone()).apply_to(self)
-    }
-}
-```
-
-`IntoAnimNode` 是可组合动画的统一入口。`AnimSequence`、`AnimStack`、`AnimLagged`、`Paramed<A>` 和 `At<A>` 都实现它，因此既可以独立构造，也可以被 Scene 或其它容器接纳。
-
-### `AnimLagged` 与迭代器收集
-
-stagger 排布由 `AnimLagged` 容器表达：
-
-```rust
-let animation = lagged![0.2; a.fade_in(), b.fade_in(), c.write()];
-```
-
-- 子动画要求 `Unplaced`（和 `AnimSequence` 一样），放置由容器计算：`start_i = start_{i-1} + lag_ratio · d_{i-1}`。`lag_ratio` 因此是 `AnimStack`（0.0，同时）与 `AnimSequence`（1.0，相继）之间的插值；
-- 窗口外时间由 `with_leading`/`with_trailing` 配置（`LaggedFill::{Hold, Empty}`，默认都 `Hold`）：每个元素在 build 时被物化为一条 `[前填充][动画][后填充]` 的 per-item `AnimSequence` 轨道（前=初态、后=末态，采样自窗口边缘；空填充跳过；零时长子项跳过前填充）——preview 时间线所见即所得，没有隐藏的钳制规则。想让元素窗口后消失，让它的动画以 `hide` 结尾（`seq![item.fade_in(), item.hide()]`）；
-- 由于填充在 build 时采样，子动画应当是纯（闭式）动画；
-- 子动画是完整的 `IntoAnimNode`：可以自带 `with_rate_func`/`with_duration` 等播放参数，容器在各自 node 上施加速率；
-- 配套迭代器 API：`collect::<AnimStack>()`/`collect::<AnimSequence>()`（`FromIterator`）与 `AnimIterExt::{into_stack, into_seq, into_lagged}`。
-
-窗口与填充语义一张图看懂——示意 `lagged![0.2; a, b, c]`、各动画 1 秒、默认 `Hold` 填充（时间轴单位 0.2 秒）：
+`AnimLagged` 在转换为定义节点时，会为每个子项显式物化出 `[前填充][动画][后填充]` 的 `AnimSequence` 轨道（由 `with_leading` / `with_trailing` 控制 `LaggedFill::{Hold, Empty}`，默认均为 `Hold`）。预览时间线上看到的就是实际生效的保持区间，不存在隐藏的求值钳制规则：
 
 #pele.diagram(r#"""
 gantt
     dateFormat X
     axisFormat %s
-    title lagged 容器窗口示意（lag_ratio 0.2）
-    section a
+    title AnimLagged 轨道物化示意（lag_ratio = 0.2，默认 Hold 填充，单位 0.2s）
+    section child a
     动画 :a1, 0, 5
     后填充（末态 Hold） :a2, 5, 7
-    section b
+    section child b
     前填充（初态 Hold） :b0, 0, 1
     动画 :b1, 1, 6
     后填充（末态 Hold） :b2, 6, 7
-    section c
+    section child c
     前填充（初态 Hold） :c0, 0, 2
     动画 :c1, 2, 7
 """#)
 
-### `Paramed<A>`、`At<A>`
+### 定义期与运行期分离：`AnimDef`、`AnimRecipe` 与 `AnimNode`
 
-动画本身在时间轴上“长什么样子”并不依赖于其起始时间，只有在要 **放置** 在某种时间坐标上的时候起始时间才存在作用。对于 `AnimSequence` 和 `AnimStack` 来说，前者反而要求动画没有被指定起始时间，因为动画要被相继紧接着放置进序列中。
+#issue("216") 进一步把动画树拆成**开放的定义层**与**封闭的运行层**：
 
-原先统一在 `AnimationInfo` 内的动画参数现在拆分到了 `Paramed<A>` 和 `At<A>` 两个泛型结构体内：
+#pele.diagram(r#"""
+flowchart LR
+    I["初始状态 T + 配方 R<br/>anim / anim_ref / anim_mut"] --> D["AnimDef&lt;T, R&gt;<br/>保留 initial 与 recipe"]
+    D -->|"Paramed / At / seq! / stack! / lagged!"| DN["AnimDefNode<br/>Children | Leaf(Box&lt;dyn DynAnimDef&gt;)"]
+    DN -->|"build(&amp;self)<br/>不消费定义"| RN["AnimNode<br/>Children | Leaf(Anim | Audio)"]
+    DN --> UI["Inspector / Preview 时间线<br/>CLI inspect tree / WASM 控制条"]
+    RN --> EV["SceneEvaluator 逐帧求值<br/>seal 期 bake_audio"]
+"""#)
+
+一份动画定义由**初始状态快照**与**动画配方**组成：
 
 ```rust
-/// An animation definition with overridden playback parameters.
-pub struct Paramed<A> {
-    inner: A,
-    param: AnimationParam,
+pub struct AnimDef<T, R> {
+    pub initial: T,
+    pub recipe: R,
 }
 
-/// An animation fixed at an offset in its parent's time coordinates.
-///
-/// This is a terminal placement entry: it implements [`IntoAnimNode`] but not
-/// [`Unplaced`], so playback parameters must be configured before calling
-/// [`Unplaced::at`].
-pub struct At<A> {
-    inner: A,
-    offset_sec: f64,
+pub trait AnimRecipe<T> {
+    fn build(&self, input: &T) -> AnimNode;
+}
+
+pub trait AnimWriteBack<T>: AnimRecipe<T> {
+    fn end_value(&self, input: &T) -> T;
 }
 ```
 
-使用 `.with_duration`、`with_rate_func`、`with_enabled` 会自动修改或包裹 `Paramed<A>`，使用 `.at` 会自动包裹 `At<A>`。
+- **三种显式输入绑定（`ItemAnimExt`）**：取代了旧版在每个物件上为每种动画挂载 `.fade_in()` / `.morph_to()` 并隐式改写原变量的做法：
+  - `item.anim(recipe)`：按值接管 `item` 所有权，零多余克隆；
+  - `item.anim_ref(recipe)`：克隆 `item` 作为 `initial` 快照，原变量保持不变；
+  - `item.anim_mut(recipe)`：先克隆修改前的 `item` 作为 `initial` 快照，再**立即**调用 `AnimWriteBack::end_value` 将配方终态写回 `item`。写回发生在构造期且受 `R: AnimWriteBack<T>` 编译期检查，后续链式动画自然从最新状态接续，无需运行时维护可变物件表。
+- **可重复构建与类型还原**：`AnimDefNode::build(&self) -> AnimNode` 只借用定义树，不消费 `initial` 或 `recipe`。通过 `DynAnimDef::downcast_mut::<AnimDef<T, R>>()` 修改已保存的输入或配方参数后，再次 `build()` 即可得到新的运行树。
+- **工具链直读定义树**：`AnimationInfo` 副本树被移除。Preview 时间线、只读场景浏览器（`ranim app`）、`inspect tree` 和 WASM 前端统一直接读取 `AnimDefNode` 定义树，展示作者编写的配方层级而非运行时展开后的内部节点。试试 `composable_choreography` example：
 
-## Preview App 时间轴控件重构
+![Preview App 时间轴控件展示 `composable_choreography` 的层级定义轨道（#issue("170")）](assets/composable-choreography.png)
 
-在新的动画组织系统下，Preview App 的时间轴控件也对应做了大幅重构：
+---
 
-![composable_choreography.png](./composable_choreography.png)
+## 单一 `Eval` 求值协议与迭代式动画
 
-## 完整求值帧、值级 Extract 与 render SubApp
+相关 PR：#issue("177")（有状态迭代区段引入）、#issue("183")（统一协议）、#issue("186")（纯 `eval_alpha` 收敛）
 
-https://github.com/AzurIce/ranim/pull/175
+v0.2 的动画求值器只能表达**闭式函数**（由进度直接算出状态），无法表达弹簧振子、N 体引力、布料碰撞等依赖逐步积分的**有状态系统**。v0.3 用单一求值协议统一了两类动画，并将坐标彻底收敛为归一化进度。
 
-Ranim 现在把完整动画输出保留到渲染侧。求值只产生 CPU 值，独立 render
-`SubApp` 通过已注册的泛型提取系统解释这些值，再准备 GPU 数据。动画树和
-用户层物件继续位于 ECS World 之外，core 不依赖 renderer。
+### 进度是唯一坐标：`Eval::eval_alpha`
 
-### 完整 `Eval::Output` 保留语义
+`Time` / `DeltaTime` 结构体已从核心移除，`ranim_core::time` 只保留 `Alpha` 与 `DeltaAlpha` 两个 `f64` 类型别名。所有视觉执行器实现同一个单方法 trait：
 
-动画树的 children 负责时间映射与遍历；普通叶子调用 `eval_alpha(alpha)` 后，
-直接把返回值写入类型化帧。若返回 `Vec<(Circle, Line)>`，帧中保存的就是这个
-完整类型，而不是预先拆出的 `Circle` 和 `Line` 批次。`Node`、`SvgItem`、模拟
-状态与 `Transformed<T, G>` 同样保留自己的结构。
+```rust
+pub trait Eval {
+    type Output;
 
-求值协议因此不需要知道“哪些值最终可见”或“一个值对应几个实体”。同一个
-完整输出可以由渲染侧决定细节层次、分解方式和资源表示，也可以只用于 CPU
-检查。`Output` 的要求是 `Clone + Send + Sync + 'static`：`Clone` 供 `hold`
-和 lagged 静态填充捕获原始值，线程安全要求用于帧传输。捕获路径内部保存
-`DynOutput`，保持区间按原类型重放；连续 hold 不会把捕获列表变成新的公开帧
-类型。普通采样直接写入批次，无需为每个值装箱。
+    /// 在归一化进度 alpha ∈ [0, 1] 处求值。
+    fn eval_alpha(&self, alpha: f64) -> Self::Output;
+}
+```
 
-### 值级 `Extract` 复用已有表示
+- **纯查询契约**：`eval_alpha` 是 `&self` 上的纯查询——无论顺播、倒退还是反复拖拽同一帧，相同的 `alpha` 永远返回相同的 `Output`；
+- **时间与内容解耦**：求值器看不到全局秒数或帧率，时间窗口与 `rate_func` 全部由外层 `AnimNode` 映射为 `alpha` 后再传入；
+- **“内容即序列”**：迭代动画的内容是作者通过 `.with_steps(N)` 声明的进度点序列 $x_0, dots, x_N$（默认步长 $Delta alpha = 1 / 120$）。修改 `.with_duration(...)` 或 `.with_rate_func(...)` 只改变“哪个进度在何时可见”，不会改变物理积分轨迹本身。
 
-渲染协议位于 `ranim_render::extract`，借用输入并通过 `ExtractContext` 更新
-World。自定义值可以委托给内部物件的实现，也可以直接生成组件或资源：
+### `Pure` 与 `Iterative` 适配器
+
+*ranim-core* 在 `animation::eval` 下提供两类标准适配器：
+
+- **闭式闭包 `Pure::new(|alpha| ...)`**：将匿名闭包 `Fn(f64) -> T` 包装为 `Eval`；
+- **步进积分 `Iterative::new` / `Iterative::from_fn(initial, step_fn)`**：包装 `IterativeEval::step(&self, state: &mut Output, alpha, delta_alpha)`。内部通过 `RefCell<Snapshot>` 记忆化当前积分进度——前进时逐 `sim_step` 推进，回退时从 `initial` 快照重置重放，同位置重复查询为 $O(1)$：
+
+```rust
+let sim_secs = 4.0;
+let spring = Iterative::from_fn(
+    SpringState { x: 1.0, v: 0.0 },
+    move |state: &mut SpringState, _alpha, delta_alpha| {
+        let dt = sim_secs * delta_alpha;
+        let acc = -K * state.x - C * state.v;
+        state.v += acc * dt;
+        state.x += state.v * dt;
+    },
+)
+.with_steps(240)
+.into_animation()
+.with_duration(sim_secs);
+```
+
+当模拟状态与渲染几何不同构时（例如 N 体模拟中的质点状态与历史轨迹、布料模拟中的质点弹簧网格与碰撞球体），求值器直接输出完整的模拟状态结构，再在渲染侧为其实现值级 `Extract` 生成几何。试试 `iterative_spring`、`nbody` 与 `cloth_wrap` example：
+
+![`nbody` 示例：通过 `Iterative` 求值器进行 velocity Verlet 三体引力积分，输出状态在渲染侧提取为圆盘与渐隐轨迹（#issue("177") / #issue("186")）](assets/nbody.png)
+
+![`cloth_wrap` 示例：零重力布料弹簧网格、自碰撞与运动球体碰撞模拟，提取为平滑法线曲面（#issue("177") / #issue("186")）](assets/cloth-wrap.png)
+
+---
+
+## 音频平面：声画同树编排与纯 Rust 烘焙
+
+相关 PR：#issue("209")（closes #issue("124")）
+
+音频在 v0.3 中成为与视觉动画并列的一等叶子 `Sound`，共享同一套时间组合词汇：
+
+```rust
+let mut scene = RanimScene::new();
+scene.play(seq![
+    square.anim_ref(FadeIn),
+    Sound::new(AudioClip::from_file("narration.wav")?)
+        .with_gain(0.8)
+        .with_fade_in(0.25)
+        .with_play_secs(0.5..3.5),
+    square.anim_mut(Write),
+]);
+```
+
+- **纯 Rust 解码与归一化（`audio-decode` feature）**：`AudioClip::from_file` / `from_bytes` 使用 `symphonia` 解码 WAV、MP3、FLAC、AAC/M4A 与 Ogg Vorbis，并经 `rubato` 的 FFT 重采样器统一归一为 48 kHz 双声道立体声 PCM，解码全程不依赖外部 `ffmpeg` 二进制（`from_bytes` 在 WASM 下同样可用）；
+- **统一速率语义**：`AudioTrack` 负责内容级整形（增益、淡入淡出与源轴区间裁剪 `with_play_secs(range)`）；播放变速则统一交给节点层的 `.with_duration(...)`（磁带式线性重采样，音高随窗口缩放）与 `.with_rate_func(...)`（非线性时间弯曲）；
+- **Seal 期双阶段混音（`bake_audio`）**：音频不进入逐帧视觉求值管线，而是在 `RanimScene::seal` 时一次性烘焙为立体声缓冲区：
+  1. **全线性路径预混**：沿树下行组合全局时间到内容时间的仿射映射 $t = a + b x$，一旦叶子路径全为线性速率，直接反解出精确的输出采样区间，在单个对 SIMD 友好的紧循环中完成混音；
+  2. **非线性路径 Residual 森林**：处于非线性 `rate_func` 之下的音频路径被收集并合并公共祖先前缀，压缩成仅约 40 字节/节点的 `Residual` 森林后再按采样走遍，既保证与逐点求值逐位一致，又避免重复遍历线性与静默分支。
+- **全平台播放与封装**：原生预览通过 `rodio` 播放并以音频设备时钟作为主时钟；Web 预览通过 `WasmPreview.audio()` 一次性读取预混声道，由 Web Audio API 的 `getOutputTimestamp` 驱动画面同步；离线导出在视频编码后经 `ffmpeg` 封装音轨（MP4/MOV 使用 AAC，WebM 使用 libopus，GIF 自动丢弃音频）。试试 `audio_demo` 与 `midi_visualizer` example：
+
+![`midi_visualizer` 示例：解析 MIDI 音符渲染钢琴卷帘，同时在合成音轨上通过音频平面实现声画同步（#issue("209")）](assets/midi-visualizer.png)
+
+---
+
+## 类型化变换系统、规范局部原语与场景图层级
+
+相关 PR：#issue("166")（VItem 法向投影）、#issue("196")（`Transformed<T, G>` 与变换群）、#issue("197")（规范局部原语）、#issue("198")（变换贯穿渲染管线）、#issue("200")（`Partial`/`Empty` 转发）、#issue("202")（场景图层级 `Node`、分层 `SvgItem` 与 glTF 导入）
+
+### `Transformed<T, G>`、变换群阶梯与编译期 `bake()`
+
+此前变换行为散落在各具体类型中：`MeshItem` 内嵌 `Mat4`，`VItem` 直接改写控制点坐标，“修改形状固有参数”与“在空间中摆放物件”在类型层面混为一谈。v0.3 按 Klein 的 Erlangen 纲领将模型变换组织为显式的变换群阶梯，并通过 `Transformed<T, G>` 将外部位姿与物件固有数据分离：
+
+#pele.diagram(r#"""
+flowchart LR
+    T["Translation<br/>纯平移 T(3)"] --> R["Rigid<br/>刚体变换 SE(3)"]
+    R --> S["Similarity<br/>等比相似变换 Sim(3)"]
+    S --> A["DAffine3<br/>一般仿射变换 Aff(3)<br/>模型变换端点"]
+    D["Diag<br/>轴向非均匀缩放"] --> A
+"""#)
+
+```rust
+pub struct Transformed<T, G> {
+    pub inner: T,
+    pub transform: G,
+}
+```
+
+- **同族组合，跨族显式升级**：`compose_outer`（左乘 $H F$）与 `compose_inner`（右乘 $F H$）要求新变换可无损 `Into` 当前存储群 `G`，不会隐式把 `Transformed<T, Rigid>` 加宽为 `DAffine3`；需要更一般的变换时通过 `.map_transform(...)` 或 `Into` 显式升级，让类型加宽点在源码中一目了然；
+- **编译期语义闭包 `bake(self) -> T`**：仅当 `T: ApplyTransform<G>` 成立（即类型 `T` 的表示对该变换群封闭）时才可调用 `.bake()`。点集与网格（`VItem` / `Polygon` / `Line` / `MeshItem` / `Surface`）可吸收任意 `DAffine3`，而语义形状则保持为外挂 wrapper；
+- **规范局部原语（*"Placement lives in `Transformed` only"*，#issue("197")）**：`Square`、`Rectangle`、`Circle`、`Sphere`、`Arc`、`Ellipse`、`EllipticArc`、`TextItem` 等全部移除 `center` / `axes` / `p0` / `origin` 等定位字段，收敛为以原点为中心的规范局部原语（净删约 1000 行 per-type 定位管线）：
+
+```rust
+// v0.2：定位混在形状参数中
+// let circle = Circle::new(2.0).with_center(pos);
+
+// v0.3：规范局部形状 + 类型化外挂位姿
+let circle = Circle::new(2.0).transformed(Translation(pos));
+```
+
+### 变换贯穿渲染管线与插值契约
+
+#issue("198") 将外挂变换一路保持到 GPU 顶点阶段：
+
+#pele.diagram(r#"""
+flowchart LR
+    U["用户层<br/>Transformed&lt;T, G&gt;<br/>位姿在 wrapper，inner 恒定"] -->|"完整 Eval::Output"| F["EvaluatedFrame"]
+    F -->|"值级 Extract<br/>ctx.with_transform 累积矩阵"| K["RenderVItem / RenderMeshItem<br/>局部几何 + transform: Mat4"]
+    K -->|"storage buffer"| G["GPU vertex stage<br/>局部重建后乘 transforms[instance]"]
+"""#)
+
+- **位姿插值 vs 形态 morph**：对 `Transformed<T, G>` 插值时，`inner` 与 `transform: G` 各自独立插值（例如 `Rigid` 采用旋转 slerp + 平移 lerp，刚体全程不发生线性混合坍缩）；需要经典 Manim 式的世界空间逐点变形时，先 `.bake()` 到裸 `VItem` / `MeshItem` 再做 `Morph`；
+- **法向量的逆转置变换**：线性部分为 $A$ 的仿射变换作用于显式法向量时，按逆转置（cofactor）变换，保证非均匀缩放与剪切下法向依然垂直于切平面：
+
+#typst.math<Block>(r#"""
+bold(n)' = frac(A^(-T) bold(n), norm(A^(-T) bold(n)))
+"""#)
+
+- **`VItem` 法向投影取代 `Basis2d`（#issue("166")）**：基于“**带宽贵于 ALU**”原则，`VItem` 移除正交基 `Basis2d`，改持单个可选法向 `normal: Option<DVec3>`（留空时由点列按 Newell 法自动推导）。GPU 侧每实例的 `PlaneData` 从 3 个 `vec4` 缩减为 2 个（节省 33% 带宽），平面正交基 `u/v` 由 compute 与 vertex 阶段共用的 WGSL `basis_from_normal()` 现场确定性生成。
+
+### 场景图层级 `hierarchy::Node`、分层 `SvgItem` 与 glTF 导入
+
+#issue("202") 将“位姿只存在于 `Transformed`”推广到树结构 `ranim_items::hierarchy::Node`：
+
+```rust
+pub struct Node<I, G = DAffine3> {
+    pub id: Option<String>,
+    pub item: Option<I>,
+    pub children: Vec<Transformed<Node<I, G>, G>>,
+}
+```
+
+- **位姿住在边上**：`Node` 只描述结构（`id`、可选 payload `item` 与子节点列表），每个子节点的局部变换都由边上的 `Transformed` 承载。渲染提取、插值、对齐（缺席分支自动以透明克隆补齐）、`Partial`/`Empty`、包围盒、质心与按 ID 寻址（`by_id` / `by_ids` / `by_id_path`）全部由 `Transformed` 的递归代数自然组合；
+- **分层 `SvgItem`**：`SvgItem` 重构为 `Transformed<Node<VItem>, DAffine3>`，`<g>` 映射为内部节点、`<path>` 映射为叶子，保留 SVG 元素 ID（如 `svg.by_id("stripes")?.set_fill_color(...)`）。对整棵 SVG 树做旋转或平移只需组合根矩阵，无需重写成百上千个贝塞尔控制点（以 138 条路径的 Ghostscript Tiger 为例，整树旋转耗时从 4.57 µs 降至 18.9 ns，提速约 **250×**；平移降至 9.5 ns，提速约 **500×**）；
+- **glTF / GLB 3D 导入（`gltf` feature）**：`node_tree_from_path` / `node_tree_from_gltf` 将 glTF 2.0 场景导入为 `GltfTree`（`Node<MeshItem>` 树 + 节点索引映射），自动将 glTF 的 Y-up 坐标系转换为 Ranim 的 Z-up 坐标系，并支持按节点名（`by_id`）与文档索引（`node(idx)`）双寻址。试试 `gltf_showcase` example：
+
+![`gltf_showcase` 示例：导入多个分层 glTF/GLB 3D 工业模型并按节点树独立驱动位姿与着色（#issue("202")）](assets/gltf-showcase.png)
+
+---
+
+## 完整求值帧、值级 `Extract` 与插件化渲染 SubApp
+
+相关 PR：#issue("175")（Bevy ECS 渲染调度）、#issue("181")（公开渲染 worker API）、#issue("182")（输出名模板）、#issue("185")（容器与元组提取）、#issue("201")（scene-order 深度偏置）、#issue("215")（完整帧保留、值级 `Extract` 与插件化渲染 `SubApp`）
+
+### `EvaluatedFrame` 与值级 `Extract`
+
+v0.2 中，`ranim-core` 定义了封闭的 `CoreItem` 枚举，所有物件必须在求值阶段提前压平为 `CoreItem` 才能入帧。v0.3 彻底删除了 `CoreItem`：
+
+- **完整输出原样入帧**：动画叶子的 `Eval::Output`（只要满足 `Clone + Send + Sync + 'static`）直接按具体 `TypeId` 存入 `ranim_core::frame::EvaluatedFrame` 的类型化批次。无论是 `Vec<Circle>`、异构元组 `(Circle, Vec<Line>)`、`Node<MeshItem>`、`Transformed<T, G>` 还是下游 crate 私有的物理状态结构体，在求值帧中都保持完整结构，`ranim-core` 完全不感知渲染器；
+- **值级 `ranim_render::extract::Extract`**：渲染侧通过 `fn extract(&self, ctx: &mut ExtractContext<'_>)` 借用帧数据并更新渲染 World。容器（`Vec<T>`、数组、`Option<T>`、1..=15 元组）、`Node` 与 `Transformed<T, G>` 均提供递归实现，自定义类型只需几行代码即可委托给现有图元：
 
 ```rust
 use ranim_items::vitem::geometry::Circle;
@@ -291,564 +352,99 @@ impl Extract for Marker {
 }
 ```
 
-这替代了原有 `Extract<Target = CoreItem>` 的提前投影。新协议没有关联输出
-类型，也不要求返回一个公共图元列表。`Vec<T>`、数组、`Option<T>`、1..=15 元组
-和 `Transformed<T, G>` 在 renderer 中递归调用成员的 `Extract`；items 的 `Node`
-按 payload、子节点顺序递归。具体形状则转换到合适的表示，再委托其提取实现。
-这些调用共享同一个上下文，组合不会多出一套容器实体或要求逻辑使用 ECS。
+- **持久实体复用与 `SceneOrder` 深度偏置（#issue("201")）**：`ctx.entity::<Bundle>()` 按 `(输入类型, FrameItemId, 递归输出子序号)` 复用持久渲染实体，值未变时跳过写入以保留 Bevy `Changed<T>` 增量语义，并在输入消失时自动清理旧实体。每次领取实体都会记录 `SourceOrder { order, part }`，提取阶段结束后统一排序为连续的全局 `SceneOrder`，GPU 管线再按 `SceneOrder` 施加微小深度偏置——共面图形的遮挡自此严格遵循场景插入顺序，彻底消除光栅化舍入导致的闪烁。试试 `z_fighting` example：
 
-`ctx.entity::<Bundle>()` 以 bundle 类型领取本输入的下一个持久输出实体；同一
-位置改变 bundle 类型时重建实体，避免旧形态组件残留。`ctx.world_mut()` 可
-更新资源或执行自定义 World 操作，直接创建的实体需自行管理生命周期。
-`ctx.transform()` 读取累计变换，`with_transform` 在 `parent * child` 下递归。
-变换仍保存在原始 wrapper 中，提取时才组合到 primitive 的渲染矩阵；输入的
-局部几何不会因渲染而被改写。完整 API 与使用方式见
-[完整求值帧与渲染提取](../../understand/core/extract.md)。
+![`z_fighting` 示例：多个共面图形在倾斜视角下按场景插入顺序稳定遮挡，无共面闪烁（#issue("201")）](assets/z-fighting.png)
 
-### core 生产 `EvaluatedFrame`，render SubApp 消费
+### `Renderer` 溶解为 Bevy `SubApp` 与显式 `ExtractPlugin<T>`
 
-`ranim_core::frame::EvaluatedFrame` 按具体类型保存可复用批次，整个批次统一
-擦除类型。`SceneEvaluator::sample_at` 直接填入缓冲，预览与导出再将它交给
-renderer。`FrameItem<T>` 携带 `id`、全局 `order` 与完整的 `value`；不同类型
-共享插入顺序，无须依赖批次容器的遍历顺序：
-
-```rust
-use ranim_items::camera::CameraFrame;
-use ranim_core::frame::EvaluatedFrame;
-use ranim_items::vitem::geometry::Circle;
-
-let mut frame = EvaluatedFrame::new();
-frame.push((0, 0), CameraFrame::default());
-frame.push((1, 0), vec![Circle::new(1.0), Circle::new(2.0)]);
-assert_eq!(frame.items::<CameraFrame>()[0].order, 0);
-assert_eq!(frame.items::<Vec<Circle>>()[0].order, 1);
-assert!(frame.items::<Circle>().is_empty());
-assert_eq!(frame.len(), 2);
-```
-
-`id` 中的 `(animation_id, part)` 标识顶层动画与其完整输出序号，容器成员不在
-求值阶段占用额外 ID。`clear` 保留批次容量；`update` 清空整帧后填入一个类型
-的批次。输入可产生多个实体或只更新资源，`frame.len()` 因而不表示渲染输出数。
-
-`Renderer` 结构体已溶解：渲染侧是独立 Bevy `SubApp`（`ranim_render::build_render_app`
-构建，`install_render_app` 以 `RanimRenderApp` 标签挂进项目 App），承载渲染实体、
-资源、变更检测与 schedule，无需把项目 App 或动画求值改成 ECS。
-
-### 显式组合精确输入类型与 GPU 管线
-
-`ExtractPlugin<T>` 将值级协议接到 `RenderSchedule::Extract` 阶段；它读取的精确批次
-是 `frame.items::<T>()`。例如 `ExtractPlugin<Vec<Circle>>` 可以复用容器与圆的
-递归实现，但只有 `ExtractPlugin<Circle>` 时不会消费该容器输入。带变换、元组
-或树的输出也需注册实际完整类型，内部的递归委托无需再安装成员类型插件。
-
-`ranim-items` 的 `CameraFramePlugin` 注册裸相机输入与 viewport 准备，
-`VItemPlugin` 注册裸矢量、`Vec<VItem>`、几何、SVG 与文字类型，`MeshItemPlugin`
-注册裸网格、曲面和球体；三者同时安装各自的 GPU 渲染，并由 `RanimItemsPlugin`
-捆绑为一——它与单个物件插件互斥（Bevy 插件唯一，重复安装会 panic）。矢量和
-网格的渲染组件分别名为 `RenderVItem`、`RenderMeshItem`，与缓冲、管线和系统
-一同放在对应 items 的 `render` 模块；纯 CPU 的逻辑 `VItem` / `MeshItem` 保持
-原来的职责。`ranim-core` 只保留通用变换 `transformed`，renderer 本体无需认识
-具体物件类型。
-
-物件插件覆盖裸内置输入，不枚举容器和 wrapper 组合。文字支持随项目的
-`typst` feature 提供。启用 `items` 的项目未注册 `RenderSetup` 时使用默认配置（仅安装
-`RanimItemsPlugin`）；需要额外输入类型时，项目插件保存一份自定义渲染装配，
-场景插件仅注册场景：
-
-```rust
-use ranim::{App, Plugin};
-use ranim_items::{RanimItemsPlugin, vitem::geometry::Circle};
-use ranim_render::{RenderSetup, extract::ExtractPlugin};
-
-pub struct ProjectPlugin;
-
-impl Plugin for ProjectPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_plugins(ScenesPlugin);
-        app.insert_resource(RenderSetup::new(|render_app| {
-            render_app.add_plugins((
-                RanimItemsPlugin,
-                ExtractPlugin::<Vec<Circle>>::default(),
-                ExtractPlugin::<Marker>::default(),
-            ));
-        }));
-    }
-}
-```
-
-`RenderSetup` 保存可重复调用的配置，存储时不创建 GPU；它同时是 bevy
-`Resource` 和 `is_unique = false` 的普通 bevy plugin。output 与
-preview 从项目 App 读取 setup（缺省时回退到默认配置），经
-`ranim_render::install_render_app` 应用后挂为渲染 SubApp。
-每个 GPU runtime 使用独立的 SubApp，分辨率重建、多个输出和后台导出都重放同一
-项目的配置。低层宿主也可以用 `build_render_app` 自行构建裸渲染 SubApp，不必
-经过项目层。
-
-纯 CPU 的场景查询、求值和 `inspect` 不执行 GPU 装配。
-
-渲染插件使用已经初始化的 GPU context，同步达到 ready 后，`finish` 与
-`cleanup` 各执行一次，再开始逐帧渲染。
-
-### 持久输出、变更检测与展开顺序
-
-`RenderAppExt::render_frame`（`SubApp` 的扩展 trait）临时将整帧 Resource 与
-渲染 SubApp 中的缓冲交换，运行一次 `SubApp::update()` 后再交换回来，输入数据与
-批次容量保持完整。入口因此接收 `&mut EvaluatedFrame`，提取只借用帧中的原始值：
-
-```rust
-render_app.render_frame(&mut textures, clear_color, &mut frame);
-```
-
-泛型提取系统按完整输入类型维护私有身份映射。输入 ID 与递归提取的输出位置
-共同定位实体，同类型、同 ID、同输出位置复用实体。内置 primitive 的值相同
-则跳过组件写入，保留 `Changed<T>` 增量语义；自定义组件是否需要写入由其
-`Extract` 实现决定。输入消失或输出数量变少时，未被 `ctx.entity::<Bundle>()` 领取的
-实体自动删除。不同来源类型的映射彼此独立，不会因生成相同 primitive 而
-互相清理。
-
-身份与顺序分开维护。上下文为实体写入
-`SourceOrder { order: frame_item.order, part: output_part }`；renderer 在提取
-完成后统一排序成连续的 `SceneOrder`，再准备 GPU 数据。一个文字、SVG 或
-容器输入产生的多个输出因而仍排在相邻输入之间，深度偏置范围依据最终渲染
-rank，不把输入数量当作渲染实体数量。
-
-### Schedule 组织渲染阶段
+原有的 `Renderer` 结构体与手写 `RenderGraph` 已溶解为标准的 Bevy `SubApp` 架构：
 
 ```text
-render update: First → extract → resolve SceneOrder → prepare → render graph
-  ├─ extract: 按类型批次更新渲染 World
-  ├─ prepare: item GPU 数据准备、上传与绑定组更新
-  └─ render graph: Begin → Render → Submit → Finish
-       └─ view: clear → compute → depth → color → resolve
+render SubApp update: First → Extract → resolve SceneOrder → Prepare → View (render graph)
+  ├─ RenderSchedule::Extract : 各 ExtractPlugin<T> 读取对应批次并写入渲染实体
+  ├─ RenderSchedule::Prepare : 按 SceneOrder 准备、上传 GPU 缓冲并更新 BindGroup
+  └─ RenderSchedule::View    : Clear → Compute → Depth → Color → Resolve (OIT)
 ```
 
-- 内部 render update 是 SubApp 的根 schedule，所有阶段完成后由
-  `SubApp::update()` 清理本帧变更追踪。公共阶段是 pub 的
-  `RenderSchedule::{Extract, Prepare, View}` label 与
-  `ViewPhase::{Clear, Compute, Depth, Color, Resolve}` set，插件直接引用这些
-  枚举值注册系统；
-- `prepare` 从组件准备 GPU 输入，显式按 `SceneOrder` 排序，ECS query
-  顺序不构成绘制顺序；
-- render graph 驱动画面生命周期：创建 encoder、运行 view 子 schedule、提交
-  command buffer、结束 profiling frame；
-- `ViewPhase` 的五个公共 phase 已按序 `chain`，保证所有 depth pass 先于 color
-  pass；各物件插件自行注册对应 phase，不规定 VItem 与 Mesh 管线之间的先后顺序；
-- 渲染插件统一引用这些 pub 枚举值，保证各插件注册的系统参与相同调度；
-  插件内部的 label / set 仍可自行定义；
-- 自制的 `Graph<NodeKey, Box<dyn RenderNode>>` 节点图被移除，依赖关系与执行
-  生命周期交由 Bevy schedule 管理。
-
-## 求值与迭代式动画区段
-
-相关 PR：#issue("177")（有状态区段引入）、#issue("183")（统一协议与容器重组）、#issue("186")（纯 eval_alpha 收敛）。本节按当前 content-is-sequence 收敛后的实现编写。
-
-v0.2 的动画区段都是**函数式**的：从归一化进度闭式采样。这类区段无法表达**有状态的迭代式动画**（粒子、弹簧、物理模拟、三体），因为求值器无法保留跨帧状态、也无法按 `dt` 推进。v0.3 用一套通用求值协议统一两类区段，并最终把协议收敛为对进度的纯查询。
-
-### 单一 `Eval` 协议
-
-纯（闭式）与迭代（有状态）区段底层是同一个协议。动画内容一旦定义就不可变，evaluator 只回答一个问题：在自身归一化进度 `alpha ∈ [0, 1]` 处的输出是什么。
+- **构建与驱动**：`ranim_render::build_render_app(ctx, width, height, oit_layers)` 创建裸渲染 `SubApp`；`install_render_app` 应用项目的 `RenderSetup` 后以 `RanimRenderApp` 标签挂入项目 `App`；`RenderAppExt` 为 `SubApp` 提供 `render_frame(&mut textures, clear_color, &mut frame)` 手动驱动与 GPU profiler 访问器；
+- **物件渲染归位 `ranim-items`**：`RenderVItem`、`RenderMeshItem` 及各自的 GPU 缓冲与管线迁入 `ranim-items`（`render` feature），由 `CameraFramePlugin`、`VItemPlugin`、`MeshItemPlugin` 封装并捆绑为 `RanimItemsPlugin`；
+- **按精确帧类型注册 `ExtractPlugin<T>`**：启用 `items` 的项目默认使用 `RanimItemsPlugin`（覆盖裸内置物件与 `Vec<VItem>`）。若动画直接输出未被默认覆盖的组合或自定义类型（如 `Transformed<Circle, Translation>` 或 `(Circle, Vec<Line>)`），在项目 `App` 中插入 `RenderSetup` Resource 显式注册对应完整类型的 `ExtractPlugin<T>`：
 
 ```rust
-pub trait Eval {
-    type Output;
+app.insert_resource(RenderSetup::new(|render_app| {
+    render_app.add_plugins((
+        RanimItemsPlugin,
+        ExtractPlugin::<Transformed<Circle, Translation>>::default(),
+        ExtractPlugin::<Marker>::default(),
+    ));
+}));
+```
 
-    /// 在归一化进度 alpha 处求值。
-    fn eval_alpha(&self, alpha: f64) -> Self::Output;
+此外，底层双线程渲染管线 `RenderWorker`、`RenderThreadHandle` 与 `Output::name_template`（支持 `{name}_{width}x{height}_{fps}` 占位符）均已公开（#issue("181")、#issue("182")）。
+
+---
+
+## 跨平台项目宿主、Web 组件、CLI `inspect` 与内置 Profiler
+
+相关 PR：#issue("187")（WASM 示例构建）、#issue("190")（`output` / `render` 拆分）、#issue("192")（`inspect` 子命令与 Agent 工作流）、#issue("210")（运行时开关的 Profiler 与面板）、#issue("215")（`bevy_app::App` 跨平台宿主与 Web 组件）、#issue("216")（`cmd-app` 场景浏览器）
+
+### `bevy_app::App` 统一宿主与单二进制双平台入口
+
+v0.3 告别了外部 `ranim-cli` + `linkme`/`inventory` 全局静态收集 + `libloading` 动态库加载的旧模式。现在每个项目本身就是一个普通的 Cargo 包（可采用标准的 `src/lib.rs` 场景库 + `src/main.rs` 宿主二进制布局）：
+
+- `#[scene]` 为场景函数生成同名模块下的描述符工厂 `my_scene::scene() -> Scene`；
+- `ranim::App` 与 `ranim::Plugin` 直接再导出 `bevy_app::App` / `Plugin`；`AppExt` 提供 `app.add_scenes([...])` 与定稿方法 `app.build() -> RanimApp`（断言插件 Ready 并执行一次 `finish()` / `cleanup()`）；
+- **同一个 bin target 同时服务 Native 与 WASM**：
+
+```rust
+use ranim::prelude::*;
+
+fn project() -> ranim::RanimApp {
+    let mut app = App::new();
+    app.add_scenes([hello::scene()]);
+    app.build()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    ranim::cmd::run_cli(project()).unwrap();
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn app() -> ranim::wasm::WasmApp {
+    ranim::wasm::WasmApp::new(project())
 }
 ```
 
-- `eval_alpha` 是 `&self` 上的纯查询：同一个 `alpha` 永远得到同一个 `Output`，与调用顺序和次数无关；
-- evaluator 看不到秒、场景时钟或 `logic_fps`；`AnimNode` 负责把场景时间映射成 `alpha` 后再调用它；
-- 有状态区段在内部记忆化自己的积分快照；纯区段就是闭式函数。
+- **原生 WebGPU Web 组件（`<ranim-viewport>` 与 `<ranim-controls>`）**：WASM 端不再把整套 egui 桌面窗口搬进浏览器，而是只编译 `render` 宿主，由仓库 [`web/`](https://github.com/AzurIce/ranim/tree/main/web) 目录下零前端构建依赖的原生 ES Module Web Components 驱动 canvas 渲染、Web Audio 音频同步与可折叠的层级时间线。同一套组件被官方网站与 `#[wasm_demo_doc]` 的 rustdoc API 文档共享；经过 `wasm-opt -Oz` 与 gzip 后，单示例 WASM 体积从 **5.07 MiB 降至 0.58 MiB（缩减 88.5%）**。
+- **实验性 `subsecond` 热补丁**：启用 `subsecond` feature 后，可通过 `dx serve --hotpatch --desktop --features subsecond --args preview` 在 `Scene::new` 构造函数边界热更新场景代码，保留窗口、GPU 上下文与当前播放进度。
 
-`EvalExt::apply_to` / `apply_alpha_to` 是 build 期便捷方法：它们通过 `eval_alpha` 把 item 写成指定进度（默认末态）并返回动画本身。内置动画的工具方法（`fade_in()` 等）正是靠 `apply_to` 在创建动画的同时把 item 置为末态。
+### 面向开发者与 Coding Agent 的 CLI 分层
 
-### 纯闭包：`Pure`
+`ranim::cmd::run_cli` 根据启用的 feature（`render → cmd-render → cmd-app → cmd-preview`）提供五类子命令：
 
-闭包是匿名类型，不能按名字实现 `Eval`，所以用 `ranim_core::animation::eval::pure::Pure` 包一层：
+- **`preview [SCENE]`**（`cmd-preview`）：交互式预览窗口，含时间线、导出面板、深度可视化与 Profiler；
+- **`app`**（`cmd-app`）：只读场景浏览器与 `AnimDefNode` 定义树检视器，在 UI 线程按需惰性构建场景定义，可查看节点时间窗口、速率曲线与配方类型；
+- **`output [SCENES...]`** 与 **`render <SCENE>`**（#issue("190")）：`output` 批量渲染所有声明的 `#[output(...)]` 并处理 `TimeMark::Capture` 截图，用于正式交付；`render <scene>` 忽略 `#[output]` 与截图，用默认 1080p60 MP4 快速渲染单个场景一次，用于快速冒烟；
+- **`inspect scenes | tree | frame`**（#issue("192")）：**纯 CPU、零 GPU 初始化**的分层自检命令，全部支持 `--format json`：
+  - `inspect scenes`：不执行构造函数，列出已注册场景与输出配置；
+  - `inspect tree [scene]`：输出保留式定义树的层级结构、父局部时间区间、`rate_func`、`enabled` 与迭代步长 `sim_step`；
+  - `inspect frame <scene> --at <sec>`：采样指定时刻的 `EvaluatedFrame`（JSON schema v2），报告每项完整输出的 `order`、`input_type`、来源根动画及内置类型的 CPU 几何投影。
 
-```rust
-pub struct Pure<F>(pub F);
+这套分层让没有桌面环境的 Coding Agent 能够遵循 `inspect scenes → inspect tree → inspect frame → render → output` 的工作流，把绝大部分结构、时序与坐标问题在昂贵的 GPU 渲染之前查清（配套的 Agent 实战案例已独立为 [`ranim-one-shot`](https://github.com/AzurIce/ranim-one-shot) 仓库）。
 
-impl<T, F> Eval for Pure<F>
-where
-    F: Fn(f64) -> T,
-{
-    type Output = T;
+### 运行时开关的 Profiler 与进度轴面板
 
-    fn eval_alpha(&self, alpha: f64) -> T {
-        (self.0)(alpha)
-    }
-}
-```
+#issue("210") 彻底移除了旧的 `puffin` 依赖栈与编译期 `profiling` feature，改为**常驻编译、默认零开销、运行时随时开关**的三层性能探针，并在 Preview App 顶栏内置了 **Profiler** 面板：
 
-```rust
-let animation = Pure::new(|alpha| Square::new(alpha)).with_duration(2.0);
-```
+- **GPU pass 计时（`wgpu-profiler`）**：覆盖全部六个渲染阶段（`clear`、`vitem::compute`、`vitem::depth`、`vitem::color`、`mesh::depth`、`mesh::color`、`oit::resolve`）。默认由 `AtomicBool` 门控直通，零 query 零 poll 开销；勾选面板中的 **GPU timers**、设置 `RANIM_PROFILE_GPU=1` 或调用 `render_app.set_gpu_timers_enabled(true)` 即可实时开启；
+- **叶级 CPU 耗时（`cpu_probe`）**：记录 `eval`、`extract`、`prepare_vitems`、`prepare_mesh_items`、`render_graph`、`depth_visual` 等互不重叠的叶子阶段，单 span 开销仅约 50 ns，帧总耗时即各叶子之和；
+- **缓冲区上传统计（`upload_probe`）**：开启 **Track uploads** 或 `RANIM_PROFILE_UPLOAD=1` 时，按 buffer label 统计每帧 `write_buffer` 的字节数、调用次数与 CPU 耗时；
+- **场景进度轴性能图**：面板横轴直接对应场景时间线（每个逻辑帧一个采样桶），播放或拖拽图表时实时填充并堆叠着色各 GPU pass / CPU span 耗时，点击图表任意峰值位置即可直接 seek 到对应画面定位性能瓶颈：
 
-具名纯动画（`FadeIn`、`Morph`、`Create` 等）直接实现 `Eval`，不需要这个 wrapper。
-
-### 迭代区段：`IterativeEval` + `Iterative`
-
-```rust
-pub trait IterativeEval {
-    type Output;
-
-    /// 推进一个内容步。alpha 是当前进度，delta_alpha = 1/N。
-    fn step(&self, output: &mut Self::Output, alpha: f64, delta_alpha: f64);
-}
-```
-
-`Iterative::new(initial, evaluator)` 持有不可变的定义（初始状态、`sim_step`、step 逻辑），把积分快照放在内部 `RefCell<Snapshot>` 中。`with_steps(N)` 声明内容自己的步数（默认 `1/120`）；`eval_alpha(target)` 前进时逐 `sim_step` 积分，回退时从初始状态重置重放，重复查询同一个 `alpha` 是 O(1)。
-
-迭代逻辑本身简单时，直接用 `Iterative::from_fn` 写闭包即可；逻辑时长使用**过程中的局部变量**捕获，并传给 `with_duration`，不要使用全局 `const`：
-
-```rust
-let sim_secs = 4.0;
-
-let animation = Iterative::from_fn(
-    SpringState { x: 1.0, v: 0.0 },
-    move |state, _alpha, delta_alpha| {
-        let dt = sim_secs * delta_alpha; // 内容自己的物理秒
-        let acc = -K * state.x - C * state.v;
-        state.v += acc * dt;
-        state.x += state.v * dt;
-    },
-)
-.with_steps(240)
-.with_duration(sim_secs);
-```
-
-- 闭包的状态类型位于 `Fn` 输入位置，stable Rust 无法从闭包类型反推出关联 `Output`，所以 `Iterative::from_fn` 通过 `IterativeFn<S, F>` 显式绑定二者；
-- 迭代逻辑较复杂、需要多个字段或复用方法时，实现命名 `IterativeEval` 结构体，并把 `sim_secs` 等参数放在 `self` 上；
-- 可变状态全部住在 `Output` 里，适配器持有初始状态值，恢复是结构性的；
-- 状态与可见内容不同时，可以让完整状态进入帧，再为它实现值级 `Extract`，
-  在渲染侧生成几何。例如 `nbody` 的 bodies+trails 可以复用矢量物件的提取；
-  宿主需为该状态的实际类型显式注册 `ExtractPlugin<T>`。
-
-### 进度是唯一坐标
-
-`Time` / `DeltaTime` / `GlobalTime` 已从协议中删除。`ranim_core::time` 只保留两个类型别名：
-
-```rust
-pub type Alpha = f64;       // 归一化进度
-pub type DeltaAlpha = f64;  // 均匀进度步长
-```
-
-- **动画逻辑只见进度、不见时间配置**：起点、时长、rate 都属于 `AnimNode`，由它把场景时间映射成 `alpha`；
-- “内容即序列”：迭代动画的内容是作者声明的进度点序列 `x₀…x_N`，`N` 是定义而不是采样精度；
-- `with_duration` / `with_rate_func` / placement 是纯播放重映射（哪个进度何时可见），不改变内容本身；
-- 需要真实时间的现象（如 cloth 中球的运动）使用内容自己的逻辑时长换算：`sec = sim_secs * alpha`，而不是读全局时钟。
-
-### `SceneEvaluator`：单入口会话驱动
-
-```rust
-use ranim_core::frame::EvaluatedFrame;
-use ranim_items::vitem::VItem;
-
-let mut frame = EvaluatedFrame::new();
-evaluator.sample_at(render_secs, &mut frame);
-let items = frame.items::<VItem>(); // 读取该具体类型的批次
-```
-
-- `sample_at` 是唯一的 session 交互：渲染、preview 拖拽共用这条路径；
-- 每次采样替换整帧内容，普通叶子将完整 `eval_alpha(...)` 结果写入实际类型的
-  批次，容器和 wrapper 不提前展开；frame 保留批次容量供下次复用；
-- 前进 / 回退 / 原地求值由 `Iterative` 等 stateful 节点内部完成，session 不再维护逻辑网格；
-- `logic_fps` 参数仅为 API 兼容保留，不再驱动步进；步进尺度由每个迭代区段自己的 `sim_step` 决定。
-
-### 模块布局
-
-```text
-ranim_core::animation
-├── eval
-│   ├── pure       （Pure）
-│   └── iterative  （IterativeEval / Iterative / IterativeFn）
-├── sequence       （AnimSequence）
-├── stack          （AnimStack）
-└── lagged         （AnimLagged）
-
-ranim::anims
-├── camera         （Orbit、CameraFrameAnim）
-├── creation       （Create/UnCreate/Write/Unwrite）
-├── fading         （FadeIn/FadeOut）
-├── morph          （Morph）
-└── rotating       （RotatingAnimation）
-```
-
-### 示例
-
-- `iterative_spring`：阻尼弹簧，简单闭包步进，`sim_secs` 为过程局部变量；
-- `nbody`：N 体引力模拟（velocity Verlet、混沌弹射终场、无边界），同样是局部 `sim_secs` + 闭包；
-- `cloth_wrap`：零重力布料（弹簧力 + 自碰撞 + 球-布碰撞，MeshItem 曲面渲染；球的 kinematic 状态由 `sim_secs * alpha` 驱动，值级 `Extract` 生成几何）。
-
-## VItem 法向投影：带宽优先于 ALU
-
-https://github.com/AzurIce/ranim/pull/166
-
-`Basis2d` 投影抽象被移除，VItem 的投影平面改由单个法向量表达：
-
-- *ranim-items* 的 `VItem` 字段 `basis: Basis2d` 改为 `normal: Option<DVec3>`（渲染组件 `RenderVItem` 同样持有 `normal: Option<Vec3>`）。不显式设置时由前三点自动计算（`vitem_normal_from_points`，共线时回退 `Z` 轴），`RotateTransform` 随点数据一同旋转法向；
-- 渲染侧 per-instance 的 `PlaneData` 从 3 个 vec4（origin + basis_u + basis_v）缩减为 2 个（normal + origin），u/v 基由 shader 内的 `basis_from_normal()` 现场生成：任选一根与法向足够不平行的轴，两次叉乘得到确定性正交基，compute 与 vertex 阶段复用同一 WGSL 函数保证 bit-exact。
-
-设计原则是**带宽贵于 ALU**：每 item 的 per-instance 数据少 16 字节（-33%），代价只是几次 cross/normalize——vertex 阶段每 item 仅 4 个顶点，compute 阶段完全并行且本就 ALU-bound。确需固定投影面的场景仍可显式 `with_normal` 覆盖。
-
-> 注：本节落地时 points 尚为世界坐标；"类型化变换系统"一节中 #issue("198") 进一步把提取语义调整为局部坐标 + `transform` 矩阵。
-
-## 结构容器与异构元组的值级提取
-
-https://github.com/AzurIce/ranim/pull/185
-
-容器和异构元组现在可以直接成为完整动画输出。求值帧保留它们的原始结构，
-渲染侧的递归 `Extract` 再处理各成员，成员无需共享一种输出 primitive：
-
-```rust
-use ranim_core::frame::EvaluatedFrame;
-use ranim_items::vitem::geometry::{Circle, Line};
-use ranim_render::extract::ExtractPlugin;
-
-type Input = (Circle, Vec<Line>);
-let mut frame = EvaluatedFrame::new();
-frame.push((0, 0), (circle, vec![line]));
-assert_eq!(frame.items::<Input>().len(), 1);
-assert!(frame.items::<Circle>().is_empty());
-
-// 把这个精确类型的插件加入项目 RenderSetup 的插件组合。
-let plugin = ExtractPlugin::<Input>::default();
-```
-
-当前递归实现覆盖 `Vec<T>`、数组、`Option<T>`、1..=15 元组、单位类型和变换
-wrapper。items 的 `Node` 也通过同一值级接口递归。它们共享上下文的输出序号
-与累计变换，可以直接组合出多层嵌套，而不引入统一的返回列表。
-
-插件注册与递归能力是两个边界：`ExtractPlugin<Input>` 注册完整帧类型，容器
-实现负责其内部遍历。单独注册 `Circle` 或 `Line` 并不会读取 `Input` 批次；
-内部委托 `.extract(ctx)` 则不要求再注册成员插件。这样实际输出类型与 renderer
-能力由宿主明确列出，纯 CPU 求值仍可以保存任何满足传输约束的输出。
-
-## 渲染与输出体系
-
-相关 PR：#issue("181")（worker API）、#issue("182")（输出名模板）、#issue("187")（wasm bundle）、#issue("201")（深度偏置）
-
-### 渲染 worker API 公开
-
-`RenderWorker`、`RenderThreadHandle` 与 `RanimRenderApp` 及其核心方法公开，用户可以绕过高层 `render_scene*` 帮助函数自建渲染管线：`RenderWorker::{new, yeet, render_store, capture_frame, ...}`、`RenderThreadHandle::{sync_and_submit, get_store, retrive}`、`RanimRenderApp::{render_scene_with_progress, render_capture_marks}`。构造与帮助函数的签名统一为 `(scene: &Scene, setup: &RenderSetup, output, buffer_count)`——场景描述符与渲染装配显式传入，不再需要持有项目 App 的句柄。
-
-### 输出名模板
-
-`Output`/`StaticOutput` 新增 `name_template`，支持 `{name}`/`{width}`/`{height}`/`{fps}` 占位符，默认 `{name}_{width}x{height}_{fps}`，扩展名按输出格式自动追加；`#[output(...)]` 宏接受 `name_template = "..."` 属性（类似 Premiere/达芬奇的导出名模板）。
-
-```rust
-#[scene]
-#[output(name_template = "{name}_{width}x{height}_{fps}")]
-fn my_scene(r: &mut RanimScene) { /* ... */ }
-```
-
-### 按模块与命令划分 feature
-
-默认依赖 `ranim` 即可使用内置物件、动画、渲染与原生预览：
-`default = ["anims", "items", "cmd-preview"]`。命令能力依赖链是
-`cmd-preview → cmd-render → render`：预览窗口包含导出面板，`cmd-render`
-提供 CLI、离线导出及 ffmpeg 支持；纯 `render` 提供 GPU 渲染 API 与 WASM
-canvas 宿主。`cmd-preview` 只需要 rodio 的 PCM 播放能力，音频文件解码仍由
-独立的 `audio-decode` 控制。
-
-`anims`、`items` 同时控制 optional dependency 和 re-export，`anims` 启用所需的
-`items`。纯渲染通过 `ranim-items?/render` 接入物件：仅在 items 已开启时编译
-内置物件的提取插件，因此自定义渲染项目可以完全不依赖内置物件。
-默认宿主装配也遵循这条边界：开启 items 时安装 `RanimItemsPlugin`，否则为空；
-显式注册的 `RenderSetup` 在两种配置中都保持有效。无 items 的 `inspect frame`
-仍保留每项的类型、身份、来源与顺序，只省略内置物件的几何投影。
-
-旧 `preview` feature 已移除，原生预览调用方迁移到 `cmd-preview`；
-旧 `render` 中的原生命令与导出能力迁移到 `cmd-render`，纯渲染代码继续用
-`render`。离线导出可用 `--no-default-features --features anims,cmd-render`，
-WASM 内置示例用 `--no-default-features --features anims,render`。同一个 example 的
-`required-features` 声明共享能力，xtask 按它们分组构建并关闭 default，原生导出另加 `cmd-render`。
-日常预览直接运行 `cargo run --example arc -- preview`。
-
-### examples 单 target 与 rustdoc 实时预览
-
-每个支持浏览器预览的 example 只声明一个 bin target。`main.rs` 声明 `mod scenes`，
-按 target 编译原生 CLI 或 WASM 的空 `main()` 与 `app()` 导出，
-共用 `scenes.rs` 中的场景、插件和 `RenderSetup`。wasm-bindgen 将空 main 接入模块
-初始化，返回后模块继续接受 JS 调用；应用装配、GPU 初始化与播放仍由 JS 显式驱动。
-原生入口把
-定稿后的 `RanimApp` 交给 `run_cli`；WASM 入口导出 `app() -> WasmApp`，由
-JavaScript 调用 `await project.createPreview(canvas, name)` 选择已注册场景。
-WASM 直接向 canvas 呈现，Web 端通过 `renderAt(seconds)` 驱动画面；
-native 继续使用 egui 预览。自定义物件的精确输出类型
-在共享装配中注册，因此网站预览使用与独立原生 example 相同的渲染配置。
-
-`ranim-examples` 通过 `#[path]` 引用各个 `scenes.rs` 来生成 rustdoc。
-场景可标注 `#[wasm_demo_doc]`：`#[scene]` 在公开函数文档中注入
-`<ranim-viewport>` 与 `<ranim-controls>`，根据所属 example 加载其独立的 WASM
-模块，按注册名创建会话。视口负责渲染和播放时钟，控制条通过 `for` 属性或
-JavaScript 的 `target` 引用绑定视口；控制条可放在任意位置，也可让多个
-控制条操作同一视口。视口卸载时释放 GPU 和音频资源；控制条的移动、卸载或重新绑定
-只改变 UI 连接，渲染会话继续由视口持有。网站与 rustdoc 都显式组合这两个
-组件。`#[scene(name = "hanoi")]` 等自定义注册名同样可用。
-控制条还可向下展开为动画 timeline：顺序片段共用轨道，重叠子动画可折叠为
-多行，并提供时间刻度、播放指针、片段选择和缩放。片段点击只更新详情，
-上方时间刻度负责定位。动画元数据来自核心层的
-同一棵树，在视口初始化时跨 WASM 读取一次；各控制条独立保存展开和缩放状态，
-同时继续共享视口的播放时钟。
-有声音的场景通过 `WasmPreview.audio()` 把 seal 时已混合的 PCM 复制到
-JavaScript 自有声道数组，由 Web Audio 播放。画面跟随音频输出位置，暂停时同时
-停止音源并固定播放位置；播放中定位会从新位置重启音源，暂停中定位保持安静。
-音频缓冲每个场景只读取一次，定位和重播都复用它，无声音场景继续使用墙钟。
-控制条的扬声器按钮可调节音量和静音，增益平滑变化且不重启音源；多个控制条
-共享视口的音量设置，切换场景后保留。
-点击播放时才打开音频设备，切换场景或卸载视口会关闭它。试试 `midi_visualizer`
-的 Web App 预览，拖动进度条或展开后的 timeline 可同时定位画面和声音。
-`cargo examples build [EXAMPLES...]` 把选定的同名 example 编译为 WASM bin，并分别生成
-wasm-bindgen 绑定、运行 wasm-opt；`just doc-examples` 复用同一构建流程。
-
-### coplanar z-fighting 按 scene-order 深度偏置
-
-共面曲面的遮挡结果改由场景插入顺序决定，而非光栅化舍入：`VItemsBuffer::update`/`MeshItemsBuffer::update` 的迭代项改为 `(scene_order, item)` 对，渲染器按全局 scene order 施加每序深度偏置；新增 `z_fighting` example 展示按插入顺序的稳定遮挡。
-
-## CLI：inspect、output/render 拆分与 agent 工作流
-
-相关 PR：#issue("190")、#issue("192")
-
-### 出发点：让 agent 自主完成"写场景 → 自查 → 出片"
-
-v0.3 后期 ranim 的一个明确用户是 **coding agent**：它没有稳定的桌面环境，用不了交互式预览，却要独立走完"写场景代码 → 验证结构与时序 → 渲染出图 → 视觉检查 → 修改"的完整闭环。命令行的演进由这个初衷牵引，落在两条设计原则上。
-
-每个项目二进制自带 `preview` / `output` / `render` / `inspect` 子命令，无需安装额外工具；本仓库中的示例以 `cargo run --example <name> -- <command>` 调用。项目架在 bevy App 上：`ranim::App` 与 `ranim::Plugin` 分别是 `bevy_app::App` / `bevy_app::Plugin` 的直接再导出，场景注册与选择由 `ranim::app::AppExt`（prelude 已导出）提供；最小项目只需创建 App、`add_scenes([...])` 注册场景、`app.build()`（`AppExt`，prelude 已导出）定稿插件构建，再把得到的 `RanimApp` 交给自由函数 `run_cli`——它安装 tracing 并解析进程参数；启用 `items` 且未注册 `RenderSetup` 的项目使用默认渲染配置（内置相机与矢量/网格物件渲染，即 `ranim_items::RanimItemsPlugin`），无需装配样板。
-
-**验证分层，贵的留到最后。** `inspect` 的三个子命令全部纯 CPU、不创建 GPU context、支持 `--format json`（顶层带 `schema_version`，供脚本解析）：
-
-- `inspect scenes`：不调用场景构造函数，只列出 App 中注册的场景与 `#[output]` 摘要——开工第一步确认场景注册成功、输出配置无误；
-- `inspect tree`：构建场景并输出层级动画树，每个节点含 `kind`（anim/children/audio）、`anim_name`、父局部坐标下的 `range`、`content_duration_secs`、`rate_func`、`enabled`，迭代节点额外报告自己的 `sim_step`——时序与组织是否正确，无需渲染即可确认；
-- `inspect frame <scene> --at <sec>`：直接采样类型化帧，JSON `schema_version` 为
-  `2`，报告每个完整输入的 `order`、`input_type`、身份与来源；支持的裸内置类型
-  附带矢量/网格/相机或分组的 CPU 投影数据，未适配的完整类型保留 opaque 元数据。
-  `--verbose` 提供完整几何，迭代动画遵循自身内容步长，无需 GPU 或渲染插件。
-
-**快速冒烟与正式交付分离。** 渲染命令一分为二：`output [scenes...]` 批量渲染每个声明的 `#[output]`、处理 `TimeMark::Capture` 截图，是交付前的最终验证；`render <scene>` 用固定默认设置（1080p60 mp4）把单个场景快速渲一次，忽略 `#[output]` 与 Capture——迭代中只想看效果时用。内部由 `RenderJob` 抽象统一两条路径。
-
-其中 `inspect` / `render` / `output` 完全无头，可以在没有桌面环境的会话中运行；`preview` 子命令提供交互调试：
-
-```text
-inspect scenes → inspect tree → inspect frame → render（冒烟出图）→ 视觉检查 → 修改 → output（交付）
-```
-
-原则与[命令行入口](../../cli.md)一章的表述一致：能用便宜的 `inspect` 查清的问题，不要留到昂贵的 GPU 渲染之后才发现。
-
-### 其他
-
-- 用户层 `MeshItem` 统一为 f64（`DVec3`/`DMat4`），与 `Surface`/`VItem` 一致；渲染侧核心表示仍为 f32，`From` 转换自动完成。
-
-## 类型化变换系统
-
-相关 PR：#issue("196")（包装器与变换群）、#issue("197")（规范局部原语）、#issue("198")（贯穿核心与渲染）、#issue("200")（Partial/Empty 转发）
-
-### 动机：从散落的变换行为到统一模型
-
-此前变换行为散落在各具体类型上：`MeshItem`/`Surface` 各自内嵌 `DMat4` transform，VItem 靠直接改点数据，`shift`/`rotate`/`scale` 分散在各自独立的 trait 里；"改语义参数"与"改渲染几何"在类型层面没有区分——同一个用户操作，在这个物件上是改矩阵、在那个物件上是改几何。v0.3 用一套模型统一：物件要么通过 `ApplyTransform<G>` **吸收**变换（当且仅当其表示对该变换族封闭），要么把变换**外挂**在新包装器 `Transformed<T, G>` 里。
-
-### `Transformed<T, G>` 与类型化变换群
-
-```rust
-pub struct Transformed<T, G> {
-    pub inner: T,
-    pub transform: G,
-}
-
-pub trait TransformGroup: Sized {
-    fn identity() -> Self;
-    fn compose(&self, inner: &Self) -> Self; // outer * inner（列向量约定）
-}
-
-pub trait ApplyTransform<G> {
-    fn apply(&mut self, transform: G) -> &mut Self;
-}
-```
-
-- 变换群类型：`Translation`、`Rigid`、`Similarity`、`Diag`，到一般仿射边界 `DAffine3`；同族内组合，**跨族不隐式加宽**——需要更一般的表示时显式升级（`Translation` → `Rigid` → `Similarity` → `DAffine3`，`Diag` → `DAffine3`），让加宽点在源码里可见（阶梯图解见[理解 Ranim · Transformed](../../understand/core/transformed.md)，此处不赘）；
-- 外内组合显式命名：`.transformed(inner).compose_outer(outer)` 与 `.transformed(outer).compose_inner(inner)` 都得到 `outer * inner`；wrapper 自己的 `ApplyTransform` 实现做外乘，嵌套 wrapper 从内向外扁平化；
-- 便捷操作连接到 primitive action：`shift` 要求 `ApplyTransform<Translation>`、`rotate_on_axis` 要求 `Rigid`、非均匀 `scale` 要求 `Diag`、等比缩放要求 `Similarity`、AABB 系操作走既有 `ScaleTransform`/`Aabb`——每个物件只暴露保持其表示的操作；
-- 模型变换止步于仿射：一般 projective `Mat4` 带非仿射齐次行、需要透视除法，属于相机投影而非模型变换；
-- `Transformed::map_inner`/`map_transform` 支持重映射被包裹物与显式升级/受检降级变换存储（#issue("197")）。
-
-### 语义闭包与 bake
-
-`bake()` 只在 `T: ApplyTransform<G>` 精确成立时可用——语义边界由类型表达：
-
-| 包装器 | bake | 理由 |
-|---|---|---|
-| `Transformed<Circle, Similarity>` | ✓ | 圆在 similarity 下仍是圆 |
-| `Transformed<Circle, DAffine3>` | ✗ | 一般仿射会把圆变成椭圆 |
-| `Transformed<VItem, DAffine3>` | ✓ | 点集数据吸收任意仿射 |
-
-语义形状（圆/球/矩形/方块）只在 similarity 下实现吸收，点数据/VItem/一般网格数据吸收到 affine。想要"只是看起来变"的结果，留在 `Transformed<T, DAffine3>` 里，而不是错误地烘进语义类型。`Rectangle::scale_axes`（#issue("196") 由 `scale_local` 更名）是对固有尺寸的编辑，与外部变换组合是两件事。
-
-### 规范局部原语：placement lives in `Transformed` only
-
-#issue("197") 把语义形状收敛为**以原点为中心的规范局部原语**：`Square`/`Rectangle` 移除 `center`/`axes`/`p0`，`Sphere` 移除 `center`，`Arc`/`Circle`/`Ellipse`/`EllipticArc` 移除定位轴，`TextItem` 以内在 `em_size` 取代 `origin`/`basis`——净删约 1000 行 per-type 锚点/缩放管线。定位不再存在于物件上：
-
-```rust
-// 以前：Circle::new(2.0).with_center(pos)
-let circle = Circle::new(2.0).transformed(Translation(pos));
-```
-
-裸的规范形状不再实现 `ApplyTransform`（`shift`/`rotate_*`/非均匀 `scale` 不可用）：要么先包裹（`.transformed(DAffine3::IDENTITY)` 恢复完整 fluent 面），要么转成点集类型（`Polygon`/`VItem`，它们仍直接吸收仿射）。锚点（core 的 `Centroid`，几何原语的 `Origin`/`Focus`）在 inner 局部空间定位后再经外层变换；example 用法收窄到实际运动群（`Translation` 轨道、`Rigid` 的魔方转动与四面体旋转经群操作组合而非手写齐次矩阵积）。
-
-### 变换贯穿核心与渲染管线
-
-渲染组件 `RenderVItem` 携带局部到世界 `transform: Mat4`。完整 `Transformed` 保留在求值
-帧中，渲染侧的值级 `Extract` 通过上下文累计外层变换，再将它左乘 primitive
-自身的矩阵，局部点数据保持不变。渲染侧 per-item transform 进只读 storage buffer，vitem vertex stage 在从平面基重建 3D 位置后应用 `transforms[instance]`。由此确立**插值契约**：wrapper 的 lerp 只动位姿、inner 几何恒定；经典 morph 是显式的 bake 进裸 `VItem`/`MeshItem`。提取出的核心 `VItem::points` 与可选 `normal` 由此变为局部空间值——消费方需先应用 transform；`inspect` 的已知类型投影同样遵循这一约定。
-
-#pele.diagram(r#"""
-flowchart LR
-    U["用户空间<br/>Transformed&lt;T, G&gt;<br/>位姿在 wrapper，inner 恒定"] -->|"完整 Eval::Output"| F["typed EvaluatedFrame"]
-    F -->|"值级 Extract：组合矩阵"| K["RenderVItem<br/>points/normal 局部坐标<br/>+ transform: Mat4"]
-    K -->|"update：只读 storage buffer"| G["渲染侧<br/>per-item transforms"]
-    G --> V["vertex stage：<br/>平面基重建后按实例应用 transform"]
-"""#)
-
-### 法向量的仿射变换
-
-对线性部分为 $A$ 的仿射变换，显式法向按 $bold(n)' = A^(-T) bold(n)$（逆转置）变换而非按点/向量变换，mesh shader 相应使用 cofactor 形式——非均匀缩放与剪切下法向仍垂直于表面。
-
-配套的小步：#issue("200") 为 wrapper 补齐 `Partial`/`Empty` 转发（此前已转发 `Interpolatable`/`Opacity` 与填/描色），被包裹的物件由此可直接 `create()`/`write()`——`get_partial` 取 inner 的部分切片并原样保留克隆的位姿，`empty()` 组合 `T::empty()` 与 `G::identity()`。
-
-## 场景图层级与 glTF 导入
-
-https://github.com/AzurIce/ranim/pull/202
-
-"placement lives in `Transformed` only" 的教义推广到树上：
-
-```rust
-pub struct Node<I, G = DAffine3> {
-    pub id: Option<String>,
-    pub item: Option<I>,
-    pub children: Vec<Transformed<Node<I, G>, G>>,
-}
-```
-
-#pele.diagram(r#"""
-flowchart TB
-    R["Node：根 frame（id）"] -->|pose| C1["Node：&lt;g&gt; frame"]
-    R -->|pose| L1["Node：path 叶子"]
-    C1 -->|pose| L2["path 叶子（id: stripes）"]
-    C1 -->|pose| L3["path 叶子"]
-"""#)
-
-位姿住在边上——图中每条 `pose` 边都是一个 `Transformed` 包裹：
-
-- `Node` 是纯结构（id + 可选 payload + 子节点），每个子节点的位姿住在边上的 `Transformed` 里；全部递归代数——渲染提取、lerp、align、partial/empty、AABB、centroid、样式转发、按 id 寻址（`by_id`/`by_ids`/`by_id_path`）——由 `Transformed` 自身的实现组合而来，`Node` 不再依赖 `TransformGroup`；
-- 对齐遵循统一规则：**缺席侧用对侧的透明克隆填充**（payload 缺席、空/非空子列表同理），跨结构 lerp 平滑淡入淡出；`leaf()`/`group()`/`branch()` 构造器保持调用点简短，裸节点与包裹节点可在同一 `vec![...]` 里混排（裸节点按 identity 位姿放置）；
-- `SvgItem` 重建在该树上：`<g>` 映射为纯 frame、`<path>` 为 payload 叶子，元素 id 全程可寻址——`svg.by_id("stripes")?.set_fill_color(BLACK)`；`SvgItem::new` 把居中 + Y 翻转**组合**到根放置上（而非替换根变换），viewBox 缩放得以保留；提取插件按深度优先保持 painter's-algorithm 顺序，`From<SvgItem> for Vec<VItem>` 保留旧的 bake 工作流（`TextItem` 依赖于此）；
-- glTF/GLB 导入（新 `gltf` feature，opt-in）：`node_tree_from_path`/`node_tree_from_gltf` 返回 `GltfTree`（节点树 + 文档索引→路径映射），名字（`by_id`）与文档索引（`node`，动画 channel 与 `skin.joints` 的寻址方式）双寻址；glTF 强制的 Y-up 自动转为 ranim 的 Z-up（翻转组合进场景根放置）；单 primitive mesh 直接作 payload，多 primitive 拆为兄弟叶子。首版不含 materials/skins/morph targets/动画/`data:` buffer；
-- 整树 posing 只组合根矩阵，不重写所有控制点。#issue("202") 中 Ghostscript Tiger
-  （138 paths）的 posing 对照记录如下；当前求值帧传输与 render extract 已分开，
-  该记录不作为完整新管线的性能测量：
-
-  | 操作（整树） | 旧（baked） | 新（树上） |
-  |---|---|---|
-  | pose：rotate | 4.57 µs | 18.9 ns（~250×） |
-  | pose：shift | 4.52 µs | 9.5 ns（~500×） |
+![Preview 内置的 GPU/CPU Profiler 面板：上方为按 pass 堆叠着色的场景进度轴耗时曲线（支持点击/拖拽 seek），下方为 CPU spans、GPU passes 占比与 Buffer uploads 开关（#issue("210")）](assets/profiler-panel.png)

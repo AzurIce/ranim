@@ -18,11 +18,11 @@ Sum: #typst.math("sum_(i=1)^n i = frac(n(n+1), 2)"). Matrix: #typst.math("mat(1,
 
 块级公式显式选择输出类别：
 
-#typst.math_block("sum_(i=1)^n i = frac(n(n+1), 2)")
+#typst.math<Block>("sum_(i=1)^n i = frac(n(n+1), 2)")
 
 另一个块级实例：
 
-#typst.math_block("frac(a, b)")
+#typst.math<Block>("frac(a, b)")
 
 ## 完整 Typst 源码
 

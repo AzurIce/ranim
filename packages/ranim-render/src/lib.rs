@@ -303,41 +303,7 @@ impl ResolutionInfo {
             pixel_count_buffer,
         }
     }
-    // This may never be used?
-    // pub fn update(&mut self, ctx: &WgpuContext, resolution: UVec2) {
-    //     self.buffer.set(ctx, resolution);
 
-    //     let pixel_count = (data.screen_size[0] * data.screen_size[1]) as usize;
-    //     let layers = data.oit_layers as usize;
-    //     let total_nodes = pixel_count * layers;
-
-    //     let mut bind_group_dirty = false;
-
-    //     if self.pixel_count_buffer.len() != pixel_count {
-    //         self.pixel_count_buffer.resize(ctx, pixel_count);
-    //         bind_group_dirty = true;
-    //     }
-
-    //     if self.oit_colors_buffer.len() != total_nodes {
-    //         self.oit_colors_buffer.resize(ctx, total_nodes);
-    //         bind_group_dirty = true;
-    //     }
-
-    //     if self.oit_depths_buffer.len() != total_nodes {
-    //         self.oit_depths_buffer.resize(ctx, total_nodes);
-    //         bind_group_dirty = true;
-    //     }
-
-    //     if bind_group_dirty {
-    //         self.uniforms_bind_group = ViewportBindGroup::new(
-    //             ctx,
-    //             &self.uniforms_buffer,
-    //             &self.pixel_count_buffer,
-    //             &self.oit_colors_buffer,
-    //             &self.oit_depths_buffer,
-    //         );
-    //     }
-    // }
     pub fn create_bind_group_layout(ctx: &WgpuContext) -> wgpu::BindGroupLayout {
         ctx.device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

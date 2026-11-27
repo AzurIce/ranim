@@ -79,6 +79,8 @@ output/
 /output*
 
 .direnv/
+.delta/
+.claude/settings.local.json
 profile.json.gz
 
 # Generated media and WASM packages stay out of Git.

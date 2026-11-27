@@ -72,15 +72,15 @@ pub trait Eval {
     }
 }
 
-/// Build-time conveniences over [`Eval`], split out so `Eval` stays a single
-/// primitive (`eval_alpha`).
+/// Convenience helpers for working directly with prepared [`Eval`] implementations,
+/// split out so [`Eval`] stays a single primitive (`eval_alpha`).
 ///
-/// The only consumers today are the built-in pure-animation families, which use
-/// `apply_to` to write an item's end state (or `apply_alpha_to` to write an
-/// arbitrary progress state) while constructing the animation.
+/// Built-in item animations use [`ItemAnimExt`](super::def_node::ItemAnimExt)
+/// (`anim`, `anim_ref`, `anim_mut`) and [`AnimWriteBack`](super::AnimWriteBack)
+/// instead; these methods are for custom evaluators (such as [`Pure`](pure::Pure)
+/// or hand-written [`Eval`] structs) that opt into the one-second playback
+/// adapter or write a sampled state back to a local variable.
 pub trait EvalExt: Eval + Sized {
-    // TODO: Eval should not participate in constructing animation, it
-    // should be just the evaluation core
     /// Explicitly opt a custom evaluator into the one-second playback adapter.
     fn into_animation(self) -> EvalAnim<Self> {
         EvalAnim(self)

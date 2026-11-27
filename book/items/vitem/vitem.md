@@ -1,68 +1,63 @@
 # `VItem`
 
-> [!caution]
-> ai 生成，可能叙事逻辑和表述并不是很好，仅供参考。
+`ranim_items::vitem::VItem` 是矢量族的核心通用表示，任何几何原语都可以通过 `VItem::from(shape)` 转换为它。
 
 ```rust
 pub struct VItem {
-    pub normal: Option<DVec3>,        // 投影平面法向；None 时渲染时推导
-    pub vpoints: VPointVec,           // 点列（二次贝塞尔）
+    pub normal: Option<DVec3>,        // 局部投影平面法向；None 时渲染期自动推导
+    pub vpoints: VPointVec,           // 二次贝塞尔控制点列
     pub stroke_widths: PointVec<Width>,
     pub stroke_rgbas: PointVec<Rgba>,
     pub fill_rgbas: PointVec<Rgba>,
 }
 ```
 
-## vpoints：二次贝塞尔路径
+## 1. 二次贝塞尔点列与 `PathBuilder`
 
-`vpoints` 是 anchor 与 handle 交替排列的点列：`[a₀, h₀, a₁, h₁, a₂, …]`，
-每三个连续点 `(aᵢ, hᵢ, aᵢ₊₁)` 构成一段二次贝塞尔。颜色与线宽数组按**段**
-对齐（长度 = 点数 / 2 向上取整），因此可以给一个 item 的不同段设置不同
-颜色/线宽。
+`vpoints` 按 **`[anchor₀, handle₀, anchor₁, handle₁, anchor₂, ...]`** 交替排列：每三个连续点 `(aᵢ, hᵢ, aᵢ₊₁)` 定义一段二次贝塞尔曲线（直线段的 `handle` 取两端点中点；子路径断开处通过连续重复两个相同的 anchor 点标记）。
 
-```rust
-// 直接用点列构造（默认：白描边 0.02、无填充）
-let vitem = VItem::from_vpoints(vec![
-    dvec3(0.0, 0.0, 0.0),
-    dvec3(1.0, 0.0, 0.0),
-    dvec3(0.5, 1.0, 0.0),
-]);
-```
-
-常用方法：`close()`（闭合路径）、`shrink()`（缩到包围盒中心）、
-`get_anchor(idx)`（取第 idx 个 anchor）、`extend_vpoints(...)`（追加，颜色/
-线宽数组自动补齐）、`put_start_and_end_on(start, end)`（把首尾移到指定位
-置）、`with_normal(...)` / `set_normal(...)`（指定投影平面法向）。
-
-## 渲染语义：平面投影
-
-渲染时假设 `VItem` 的所有点共面，实际渲染的是它在投影平面上的投影
-（共面时投影即其本身）。语义细节见 渲染表示的
-[VItem](../../understand/rendering/vitem.md)。
-
-`normal` 一般保持默认的 `None` 即可：投影平面在渲染时从**当前点数据**推导，
-动画中间帧的插值点总是推导出与之一致的法向，不会漂移。反之，显式
-`set_normal` 之后，插值就发生在法向量本身上（`Some(a).lerp(Some(b), t)`，
-普通线性插值且不重新归一化），不再跟随点数据。因此只在确有需要时才显式
-设置，例如点共线/重合等自动推导存在歧义的退化情形，或故意要让非共面点
-渲染成投影效果。
-
-## 动画相关 trait
-
-`VItem` 实现了 `Interpolatable`（逐点/逐颜色插值）与 `Alignable`（点数不同
-时自动补齐对齐，`Morph` 依赖它），因此可以直接：
+除了用 `VItem::from_vpoints(vec![...])` 直接传入点列外，手写复杂路径推荐使用 `ranim::core::utils::bezier::PathBuilder`（三次贝塞尔会自动细分拟合成二次贝塞尔段）：
 
 ```rust
-let params = Morph::by(&square, |sq| {
-    sq.set_fill_color(manim::BLUE_C);
-    sq.shift(DVec3::X * 2.0);
+use ranim::{
+    color::palettes::manim,
+    core::utils::bezier::PathBuilder,
+    glam::dvec3,
+    items::vitem::VItem,
+    prelude::*,
+};
+
+let mut builder = PathBuilder::new();
+builder
+    .move_to(dvec3(-2.0, -1.0, 0.0))
+    .line_to(dvec3(2.0, -1.0, 0.0))
+    .quad_to(dvec3(2.0, 1.5, 0.0), dvec3(0.0, 1.5, 0.0))
+    .close_path();
+
+let shape = VItem::from_vpoints(builder.vpoints().to_vec()).with(|v| {
+    v.set_stroke_color(manim::YELLOW_C)
+        .set_stroke_width(0.03)
+        .set_fill_color(manim::BLUE_C.with_alpha(0.4));
 });
-let anim = square.anim_mut(params);
 ```
 
-还实现了 `FillColor` / `StrokeColor` / `StrokeWidth` / `Opacity` /
-`Partial`（`get_partial(range)` 截取路径的一段，`Create`/`Write` 动画的
-基础）、`PointsFunc`（`apply_points_func` 批量变换点）、`Aabb` 与
-`ShiftTransform` / `RotateTransform` / `ScaleTransform`。
+样式数组（`stroke_widths`、`stroke_rgbas`、`fill_rgbas`）按**曲线段**对齐（长度为 `(vpoints.len() / 2)` 向上取整，默认描边宽度 `DEFAULT_STROKE_WIDTH = 0.02`、白色描边、透明填充），因此可为同一条路径的不同段赋予渐变颜色或可变线宽。
 
-`PointVec` 是分量数组的动画包装：对齐时按规则补齐长度，插值逐分量进行。
+常用固有方法：
+- `close()`：若首尾未闭合，追加直线段闭合路径；
+- `put_start_and_end_on(start, end)`：通过旋转与缩放将路径首尾精确对齐到给定的两个三维点；
+- `with_normal(n)` / `set_normal(Some(n))`：显式覆盖局部投影平面法向；
+- `shrink()`：将所有控制点坍缩到包围盒中心。
+
+## 2. 平面法向约定
+
+渲染 `VItem` 时要求同一路径的控制点共面。**绝大多数情况下保持默认的 `normal: None` 即可**：
+- 为 `None` 时，渲染阶段每次直接从当前帧的控制点推导平面法向，两个不同朝向平面之间的 `Morph` 中间帧法向始终贴合当前点集；
+- 仅当所有点共线或重合导致法向存在旋转自由度歧义，或者你有意将非共面 3D 点集投影到特定平面时，才使用 `with_normal(...)` 显式指定。
+
+## 3. 完整的动画与变换能力
+
+`VItem` 实现了矢量动画所需的全套核心 Trait：
+- **任意形状变形（`Morph`）**：`VPointVec` 与 `PointVec` 实现了子路径感知的 `Alignable` 与 `Interpolatable`——即使正方形只有 4 段而圆有 8 段，或两端包含不同数量的子路径，构建 `Morph` 时也会自动细分补齐并平滑过渡；
+- **描边生长与书写（`Create` / `UnCreate` / `Write` / `Unwrite`）**：实现了 `Partial`、`Empty`、`FillColor`、`StrokeColor`、`StrokeWidth`；
+- **仿射空间变换（`ApplyTransform<G>`）**：可直接调用 `.shift(...)`、`.rotate_on_axis(...)`、`.scale(...)`、`.move_to(...)`、`.with_origin(...)` 原地改写控制点，也可使用 `.apply_point_map(...)` / `.apply_complex_map(...)` 做非线性弯曲；若只需刚体位姿移动且不希望重写点数据，包裹 `Transformed<VItem, Rigid>` 即可。

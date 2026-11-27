@@ -1,32 +1,34 @@
-# `Surface`
+# `Surface` 参数曲面
 
-> [!caution]
-> ai 生成，可能叙事逻辑和表述并不是很好，仅供参考。
-
-参数曲面：在 `(u, v)` 网格上采样生成网格数据。
+`ranim_items::mesh::Surface` 通过在二维矩形参数域 `[u_min, u_max] × [v_min, v_max]` 上按 `(nu, nv)` 分辨率均匀采样参数方程 $(u, v) mapsto (x, y, z)$ 生成三维曲面网格：
 
 ```rust
-let surface = Surface::from_uv_func(
-    |u, v| dvec3(u, v, (u * u + v * v).sin()),
-    (0.0, 1.0),   // u 范围
-    (0.0, 1.0),   // v 范围
-    (64, 64),     // 分辨率 (nu, nv)，各自 >= 2
+use ranim::{
+    color::palettes::manim,
+    glam::dvec3,
+    items::mesh::Surface,
+    prelude::*,
+};
+
+let wave_surface = Surface::from_uv_func(
+    |u, v| dvec3(u, v, 0.5 * (u * 2.0).sin() * (v * 2.0).cos()),
+    (-3.0, 3.0), // u 范围
+    (-3.0, 3.0), // v 范围
+    (64, 64),    // 网格采样数 (nu, nv)，均需 >= 2
 )
-.with_fill_by_z(&[(manim::BLUE_C, -1.0), (manim::RED_C, 1.0)]) // 按 z 上色
-.with_smooth_normals();  // 预计算平滑法线；不调用则 flat shading
+.with_fill_by_z(&[
+    (manim::BLUE_D, -0.5),
+    (manim::TEAL_C, 0.0),
+    (manim::YELLOW_C, 0.5),
+])
+.with_smooth_normals();
 ```
 
-顶点是调用者提供的一般 local data，不会被自动中心化或平移；顶点按行主序存储：
-`points[i * nv + j]`。需要把曲面放到场景中时，用外层
-`Transformed<Surface, G>` 保存 placement，而不是修改采样坐标。
+## 核心特性与方法
 
-- `with_vertex_colors(colors)` 直接指定每顶点颜色；
-- `From<Surface> for MeshItem` 完成到 `MeshItem` 的转换；帧也可以直接保留
-  完整的 `Surface` 输出。启用 items 的 `render` feature 后，它的值级 `Extract`
-  在渲染侧完成转换；裸输出注册 `ExtractPlugin<Surface>`，带 wrapper 时注册
-  实际的完整输出类型。
-
-从 `Sphere` 转成 `Surface` 时，球面的 canonical local 原点已经由 Sphere 的
-采样函数确定；`Surface` 不会再次执行 center，因此不会发生重复 center。若
-需要把参数曲面变成可直接吸收某种变换的物件，可以在明确边界处调用 `bake`；
-否则保留 wrapper，将 placement 留在外层。
+- **局部坐标保持原样**：`vertices` 按行主序存储（下标 `i * nv + j` 对应第 `i` 个 `u` 采样与第 `j` 个 `v` 采样），不会对采样结果做隐式的自动居中。若要在场景中整体摆放曲面，使用 `wave_surface.transformed(Translation(...))` 外挂位姿。
+- **着色与法线控制**：
+  - `with_fill_by_z(&[(color, z_val), ...])`：根据每个顶点的 `z` 坐标在按升序排列的色阶表之间线性插值着色（非常适合地形与函数图像，见 `examples/perlin_terrain`）；
+  - `with_vertex_colors(colors)` / `set_fill_color(color)`：逐顶点自定义或统一纯色；
+  - `with_smooth_normals()` / `update_smooth_normals(&mut self)`：计算平滑法线（若在自定义求值器中动态修改了 `surface.vertices`，调用 `update_smooth_normals()` 即可刷新光照法线，见 `examples/cloth_wrap`）。
+- **渲染与转换**：默认的 `MeshItemPlugin` 已直接支持裸 `Surface` 的提取；若要与其他非参数网格做不同分辨率的 `Morph` 变形，通过 `MeshItem::from(surface)` 转为通用 `MeshItem`。

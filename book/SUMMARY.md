@@ -2,38 +2,39 @@
 
 [首页](README.md)
 
-- [Getting Started](./getting_started.md)
+- [快速上手](./getting_started.md)
 - [项目入口：场景库与跨平台宿主](./project-entry.md)
-- [Ranim Packages](./packages.md)
-- [命令行入口](./cli.md)
+- [包结构与 Feature 边界](./packages.md)
+- [命令行与自检工作流](./cli.md)
 
-# 理解 Ranim
+# 核心架构
 
-- [核心概念](./understand/core/README.md)
-    - [动画系统](./understand/core/anim.md)
-    - [完整求值帧与渲染提取](./understand/core/extract.md)
-    - [Transformed&lt;T&gt;](./understand/core/transformed.md)
-- [渲染表示与物件插件](./understand/rendering/README.md)
-    - [RenderVItem](./understand/rendering/vitem.md)
-    - [RenderMeshItem](./understand/rendering/mesh_item.md)
+- [架构总览：从数据到画面](./understand/README.md)
+- [Item：数据、动画能力与局部原语](./understand/item.md)
+    - [Transformed&lt;T, G&gt;：类型化变换系统](./understand/transformed.md)
+- [Eval：归一化进度与求值器](./understand/eval.md)
+- [Anim：保留式定义、绑定与编排](./understand/anim.md)
+- [Render：求值帧、提取与 Schedule 管线](./understand/render/README.md)
+    - [EvaluatedFrame 与值级 Extract](./understand/render/extract.md)
+    - [Schedule 渲染管线与自定义扩展](./understand/render/schedule.md)
+    - [内置管线剖析：RenderVItem](./understand/render/vitem.md)
+    - [内置管线剖析：RenderMeshItem](./understand/render/mesh_item.md)
 
-# KDL
+# 内置库参考
 
-- [KDL](./kdl/README.md)
-
-# Items
-
-- [Items](./items/README.md)
+- [内置物件（ranim-items）](./items/README.md)
     - [CameraFrame](./items/camera.md)
-    - [VItem 类](./items/vitem/README.md)
+    - [VItem 矢量族](./items/vitem/README.md)
         - [VItem](./items/vitem/vitem.md)
-        - [几何构造器](./items/vitem/geometry.md)
-        - [SvgItem](./items/vitem/svg.md)
-        - [文字物件](./items/vitem/text.md)
-    - [MeshItem 类](./items/mesh/README.md)
+        - [几何原语与锚点](./items/vitem/geometry.md)
+        - [SvgItem 与场景树 Node](./items/vitem/svg.md)
+        - [文字与公式物件](./items/vitem/text.md)
+    - [MeshItem 网格族](./items/mesh/README.md)
         - [MeshItem](./items/mesh/mesh_item.md)
-        - [Surface](./items/mesh/surface.md)
-        - [Sphere](./items/mesh/sphere.md)
+        - [Surface 参数曲面](./items/mesh/surface.md)
+        - [Sphere 球体](./items/mesh/sphere.md)
+        - [glTF 场景导入](./items/mesh/gltf.md)
+- [内置动画配方（ranim-anims）](./anims.md)
 
 ---
 

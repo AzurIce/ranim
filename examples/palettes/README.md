@@ -1,5 +1,4 @@
 # Palettes
 
-Palettes from manim
+Palettes from manim.
 
-![palette](../../assets/palettes.png)

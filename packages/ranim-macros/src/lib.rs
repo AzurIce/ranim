@@ -1,3 +1,6 @@
+//! Procedural macros for Ranim scenes, outputs, and animation traits.
+#![warn(missing_docs)]
+
 mod scene;
 mod utils;
 
@@ -69,6 +72,12 @@ struct OutputDef {
 }
 
 // MARK: scene
+/// Define a Ranim scene constructor and generate a companion `<fn_name>::scene()`
+/// descriptor factory for registration in a project `App`.
+///
+/// Available attributes:
+/// - `name`: scene registration name (defaults to the function name)
+/// - `clear_color`: CSS clear color string (defaults to `"#333333ff"`)
 #[proc_macro_attribute]
 pub fn scene(args: TokenStream, input: TokenStream) -> TokenStream {
     let ranim = ranim_path();
@@ -184,27 +193,26 @@ pub fn scene(args: TokenStream, input: TokenStream) -> TokenStream {
     TokenStream::from(expanded)
 }
 
-/// Define a video output.
+/// Define a video output attached to a `#[scene]` function.
 ///
-/// Default: 1920x1080 60fps, save_frames = false
+/// Default: `1920x1080` 60fps, `format = "mp4"`, `dir = "./output"`, `save_frames = false`.
 ///
 /// Available attributes:
 /// - `width`: output width in pixels
 /// - `height`: output height in pixels
 /// - `fps`: frames per second
-/// - `save_frames`: save frames to disk
+/// - `format`: output format (`"mp4"`, `"webm"`, `"mov"`, or `"gif"`)
 /// - `dir`: directory for output
-/// - `name_template`: basename template for the output file
+/// - `name`: optional override for `{name}` (defaults to the scene name)
+/// - `name_template`: basename template for the output file (defaults to `"{name}_{width}x{height}_{fps}"`)
+/// - `save_frames`: save PNG frames to disk alongside the video
 #[proc_macro_attribute]
 pub fn output(_: TokenStream, _: TokenStream) -> TokenStream {
     TokenStream::new()
 }
 
-// #[proc_macro_attribute]
-// pub fn preview(_: TokenStream, _: TokenStream) -> TokenStream {
-//     TokenStream::new()
-// }
-
+/// Embed a live `<ranim-viewport>` and `<ranim-controls>` WebGPU preview
+/// widget into the rustdoc page of a `#[scene]` function.
 #[proc_macro_attribute]
 pub fn wasm_demo_doc(_attr: TokenStream, _: TokenStream) -> TokenStream {
     TokenStream::new()
@@ -212,6 +220,7 @@ pub fn wasm_demo_doc(_attr: TokenStream, _: TokenStream) -> TokenStream {
 
 // MARK: derive Traits
 
+/// Derive `ranim_core::traits::Fill` by forwarding operations to each field.
 #[proc_macro_derive(Fill)]
 pub fn derive_fill(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -236,6 +245,7 @@ pub fn derive_fill(input: TokenStream) -> TokenStream {
     })
 }
 
+/// Derive `ranim_core::traits::Stroke` by forwarding operations to each field.
 #[proc_macro_derive(Stroke)]
 pub fn derive_stroke(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -266,6 +276,7 @@ pub fn derive_stroke(input: TokenStream) -> TokenStream {
     })
 }
 
+/// Derive `ranim_core::traits::Partial` by forwarding operations to each field.
 #[proc_macro_derive(Partial)]
 pub fn derive_partial(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -289,6 +300,7 @@ pub fn derive_partial(input: TokenStream) -> TokenStream {
     })
 }
 
+/// Derive `ranim_core::traits::Empty` by constructing each field via `Empty::empty()`.
 #[proc_macro_derive(Empty)]
 pub fn derive_empty(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -339,6 +351,7 @@ pub fn derive_empty(input: TokenStream) -> TokenStream {
     TokenStream::from(expanded)
 }
 
+/// Derive `ranim_core::traits::Opacity` by forwarding operations to each field.
 #[proc_macro_derive(Opacity)]
 pub fn derive_opacity(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -354,6 +367,7 @@ pub fn derive_opacity(input: TokenStream) -> TokenStream {
     })
 }
 
+/// Derive `ranim_core::traits::Alignable` by aligning each field pair.
 #[proc_macro_derive(Alignable)]
 pub fn derive_alignable(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -377,6 +391,7 @@ pub fn derive_alignable(input: TokenStream) -> TokenStream {
     )
 }
 
+/// Derive `ranim_core::traits::Interpolatable` by interpolating each field pair.
 #[proc_macro_derive(Interpolatable)]
 pub fn derive_interpolatable(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -397,6 +412,7 @@ pub fn derive_interpolatable(input: TokenStream) -> TokenStream {
     )
 }
 
+/// Derive `ranim_core::traits::transform::ShiftTransform` by shifting each field.
 #[proc_macro_derive(ShiftTransform)]
 pub fn derive_shift_impl(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -414,6 +430,7 @@ pub fn derive_shift_impl(input: TokenStream) -> TokenStream {
     )
 }
 
+/// Derive `ranim_core::traits::transform::RotateTransform` by rotating each field.
 #[proc_macro_derive(RotateTransform)]
 pub fn derive_rotate_impl(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -431,6 +448,7 @@ pub fn derive_rotate_impl(input: TokenStream) -> TokenStream {
     )
 }
 
+/// Derive `ranim_core::traits::transform::ScaleTransform` by scaling each field.
 #[proc_macro_derive(ScaleTransform)]
 pub fn derive_scale_impl(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();
@@ -448,6 +466,7 @@ pub fn derive_scale_impl(input: TokenStream) -> TokenStream {
     )
 }
 
+/// Derive `ranim_core::traits::PointsFunc` by applying the point function to each field.
 #[proc_macro_derive(PointsFunc)]
 pub fn derive_point_func(input: TokenStream) -> TokenStream {
     let core = ranim_core_path();

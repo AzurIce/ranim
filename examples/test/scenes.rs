@@ -22,8 +22,6 @@ use ranim::{
     utils::rate_functions::smooth,
 };
 
-// const SVG: &str = include_str!("../../assets/Ghostscript_Tiger.svg");
-
 #[scene]
 #[wasm_demo_doc]
 #[output(save_frames = true, dir = "./output/output")]

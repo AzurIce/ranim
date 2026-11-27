@@ -9,7 +9,7 @@
 </div>
 <div>
     <img alt="build check" src="https://github.com/AzurIce/ranim/actions/workflows/build.yml/badge.svg" />
-    <img alg="website check" src="https://github.com/AzurIce/ranim/actions/workflows/website.yml/badge.svg" />
+    <img alt="website check" src="https://github.com/AzurIce/ranim/actions/workflows/website.yml/badge.svg" />
 </div>
 <div>
     <img alt="stars" src="https://img.shields.io/github/stars/AzurIce/ranim?style=social">
@@ -137,7 +137,7 @@ the input-binding methods; `anim_ref` clones rather than keeping a borrow, and
 `anim_mut` snapshots the original input before immediately writing back the
 recipe's terminal state. It additionally requires `AnimWriteBack<T>`; playback
 settings and later builds do not repeat or undo this write-back.
-See [input binding](./book/understand/core/anim.md#输入绑定) for ownership, snapshots,
+See [input binding](./book/understand/anim.md#输入绑定) for ownership, snapshots,
 write-back order, and sequential authoring examples.
 
 Custom cloneable `Eval` implementations use `.into_animation()` for a retained
@@ -146,7 +146,7 @@ template, or `AnimNode::from_eval(eval, duration)` inside a recipe.
 Definition and runtime trees both use `Children / Leaf`, but one recipe leaf may
 build an entire runtime subtree. Playback wrappers and composition operate on
 definitions; rebuilding borrows them without replacing their inputs or recipes.
-See [animation architecture](./book/understand/core/anim.md) for type erasure,
+See [animation architecture](./book/understand/anim.md) for type erasure,
 playback overrides, snapshot sampling, and the inspection/persistence boundary.
 
 #### Scene browser and animation inspector
@@ -196,7 +196,7 @@ that CLI/runtime combination awaits end-to-end validation. See
 Built-in camera, vector, and mesh rendering needs no setup when `items` is
 enabled. For custom types or composite outputs, register a `RenderSetup` with
 an `ExtractPlugin<T>` matching the complete frame type. See
-[render extraction](./book/understand/core/extract.md).
+[render extraction](./book/understand/render/extract.md).
 
 ### Web examples
 
@@ -219,11 +219,13 @@ and select **App**. See [examples](./examples/README.md) for layout and commands
 | `preview [SCENE]` | Interactive native preview; defaults to the first scene |
 | `output [SCENES...]` | Render declared outputs and capture marks; defaults to all scenes |
 | `render <SCENE>` | One default-settings export, ignoring declared outputs and captures |
+| `app` | Read-only scene browser and retained definition tree inspector |
 | `inspect scenes\|tree\|frame` | Inspect registration, animation trees, or evaluated items |
 
 ```bash
 cargo run -- preview hello
 cargo run -- output hello
+cargo run -- app
 cargo run -- inspect frame hello --at 1.5
 cargo run --example hello_ranim -- preview  # repository example
 ```
@@ -241,7 +243,8 @@ Defaults are `anims`, `items`, and `cmd-preview`.
 | `anims` | Built-in animations and their re-export; enables `items` |
 | `render` | GPU rendering API and WASM canvas host; independent of built-in items and native commands |
 | `cmd-render` | Native CLI (`output`, `render`, `inspect`) and offline export; enables `render` |
-| `cmd-preview` | Native egui preview and PCM playback, including the export panel; enables `cmd-render` |
+| `cmd-app` | Read-only egui scene browser and definition tree inspector (`app`); enables `cmd-render` |
+| `cmd-preview` | Native egui preview and PCM playback, including the export panel; enables `cmd-app` and `cmd-render` |
 | `typst` | Typst text support; enables `items` |
 | `gltf` | glTF import; enables `items` |
 | `audio-decode` | Audio file decoding with symphonia and resampling with rubato |
@@ -272,11 +275,11 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines.
 
 ## Design
 
-Once the design is stablized, I may write about it.
+See the [Ranim Book](./book/understand/README.md) for architectural guides on
+retained animation definitions, evaluation, typed transforms, and render extraction,
+as well as the [release news](./book/news/v0.3/README.md).
 
-For now, you can check out the code.
-
-## Aknowledgements
+## Acknowledgements
 
 - [3b1b/manim](https://github.com/3b1b/manim)
 - [ManimCommunity/manim](https://github.com/ManimCommunity/manim/)

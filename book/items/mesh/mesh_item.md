@@ -1,63 +1,53 @@
 # `MeshItem`
 
-> [!caution]
-> ai 生成，可能叙事逻辑和表述并不是很好，仅供参考。
+`ranim_items::mesh::MeshItem` 是三维网格族的通用表示。它的顶点、颜色与法线数组都包裹在 `PointVec` 中以支持不同顶点数网格之间的自动对齐（`Alignable`）与插值（`Interpolatable`）：
 
 ```rust
 pub struct MeshItem {
-    pub points: PointVec<DVec3>,         // 顶点（局部空间）
-    pub triangle_indices: Vec<u32>,      // 三角形索引
-    pub vertex_colors: PointVec<Rgba>,   // 每顶点颜色
-    pub vertex_normals: PointVec<DVec3>, // 每顶点法线；全零 → flat shading
+    /// 局部空间顶点坐标
+    pub points: PointVec<DVec3>,
+    /// 三角形索引（每 3 个下标构成一个面片）
+    pub triangle_indices: Vec<u32>,
+    /// 逐顶点 RGBA 颜色
+    pub vertex_colors: PointVec<Rgba>,
+    /// 逐顶点平滑法线；全零时自动回退为 flat shading
+    pub vertex_normals: PointVec<DVec3>,
 }
 ```
 
-与渲染组件 `RenderMeshItem` 一一对应，但使用 f64 类型，且顶点/颜色/法线包在
-`PointVec` 里以支持对齐与插值，因此可以直接参与 `morph` 等动画。
-
-构造与常用操作：
+## 1. 构造与网格辅助函数
 
 ```rust
-// 仅顶点（无索引，适合点云）或 顶点+索引
-let mesh = MeshItem::from_vertices(points);
-let mesh = MeshItem::from_indexed_vertices(points, triangle_indices);
+use ranim::{
+    color::palettes::manim,
+    glam::dvec3,
+    items::mesh::{MeshItem, compute_smooth_normals, generate_grid_indices},
+    prelude::*,
+};
 
-let mesh = mesh.with_color(manim::BLUE_C); // 统一每顶点颜色
-mesh.vertex_colors = colors.into();        // 或逐顶点自定义
+// 1. 直接由顶点与三角形索引构造四面体（默认零法线 → 硬边 flat shading）
+let tetra = MeshItem::from_indexed_vertices(
+    vec![
+        dvec3(1.0, 1.0, 1.0),
+        dvec3(1.0, -1.0, -1.0),
+        dvec3(-1.0, 1.0, -1.0),
+        dvec3(-1.0, -1.0, 1.0),
+    ],
+    vec![0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2],
+)
+.with_color(manim::BLUE_C);
 ```
 
-## 变换：`Transformed<T, G>`
+模块还公开了两个构建自定义网格的底层工具函数：
+- `generate_grid_indices(nu, nv) -> Vec<u32>`：为行主序排列的 `nu × nv` 网格顶点生成 `6 * (nu - 1) * (nv - 1)` 个三角形索引；
+- `compute_smooth_normals(&points, &triangle_indices) -> Vec<DVec3>`：计算按面片顶角权重累加并归一化的逐顶点平滑法线（自动跳过退化零面积三角形）。
 
-`MeshItem` 自身不持有变换矩阵——顶点始终处于局部空间。需要摆放、移动、
-旋转、缩放时，用 [`Transformed<T, G>`](../../understand/core/transformed.md)
-包裹。现有 mesh/surface 场景通常以 `DAffine3` 作为存储上界：
+## 2. 外挂位姿 vs 烘入变换与变形
 
-```rust
-let mesh: Transformed<_, DAffine3> = Transformed::new(
-    mesh,
-    DAffine3::from_translation(...),
-);
-```
+`MeshItem` 自身不嵌变换矩阵，提供两种明确的空间操作方式：
 
-也可以用 prelude 中的 extension trait：
-
-```rust
-let mesh = mesh.transformed::<DAffine3>(DAffine3::IDENTITY);
-```
-
-`Transformed<T, G>` 实现了 `Interpolatable`（`transform` 与内部数据分别插值）、
-`Aabb`、`Alignable`，并在 `G: From<H>` 时通过 `ApplyTransform<H>` 做 outer
-composition。它不会自动 widening；需要更一般的存储时显式转换为
-`Transformed<_, DAffine3>`。完整 wrapper 保留在求值帧中；渲染提取时将 `G`
-转为 `DAffine3`，通过 `ExtractContext` 与父变换组合，再左乘 primitive 的
-`transform`。`MeshItem` 和 `VItem` 的局部几何都保持不变。宿主需注册与帧
-输入一致的 `ExtractPlugin<Transformed<MeshItem, G>>`，裸类型插件不会匹配它。
-层旋转、整体移动这类动画应优先用 wrapper（或像
-`examples/tetrahedron_spheres` 那样在自定义 Eval 中直接更新公开的
-`transform` 字段），而不是逐顶点改 `points`。
-
-两个辅助函数：
-
-- `generate_grid_indices(nu, nv)`：生成 `nu × nv` 行主序网格的三角形索引；
-- `compute_smooth_normals(points, triangle_indices)`：按顶角加权的平滑法线
-  （退化三角形自动跳过）。
+1. **刚体运动与缩放：优先使用 `Transformed<MeshItem, G>`**
+   移动或旋转高分辨率网格时，用 `tetra.transformed(Rigid::IDENTITY)` 外挂位姿——动画求值期间不拷贝、不改写数万个顶点，直接由 GPU 顶点阶段乘模型矩阵（若顶层输出为 `Transformed<MeshItem, G>`，记得在 `RenderSetup` 中注册对应 `ExtractPlugin`）。
+2. **原地烘入仿射变换或跨拓扑 `Morph`**：
+   `MeshItem` 实现了 `ApplyTransform<G>`（`G: Into<DAffine3>`），直接调用 `.shift(...)` / `.rotate_on_axis(...)` / `.scale(...)` 会原地变换所有顶点，并自动按线性部分的**逆转置矩阵**重算法线向量。
+   当对两个 `MeshItem` 执行 `Morph` 时，`PointVec` 会先将顶点、颜色与法线补齐到相同长度做线性插值，而离散的 `triangle_indices` 在进度 `t = 0.5` 处从源拓扑切换到目标拓扑（参考 `examples/mesh_morph`）。

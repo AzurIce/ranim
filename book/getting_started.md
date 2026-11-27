@@ -146,75 +146,27 @@ fn hello_ranim(r: &mut RanimScene) {
 这里的 `TimeMark::Capture` 声明在第 3.7 秒保存 `preview.png`。
 `output` 命令会在成片渲染完成后采样该时刻并保存截图；`render` 命令不处理截图标记。
 
----
+## 准备项目与 Prelude
 
-> [!caution]
-> 本书绝大多数内容目前均由 ai 生成，可能叙事逻辑和表述并不是很好，仅供参考。
-
-Ranim 的场景仍由一个 `fn(&mut RanimScene)` 函数构造，只负责定义动画，
-可以写在 `src/lib.rs`、普通模块或独立的库 crate 中；**不要求把场景搬进二进制**。
-变化在运行入口：宿主二进制用 `App` 显式注册场景与项目配置，`app.build()` 定稿后，
-native 下交给 `run_cli`，WASM 下包装为 `WasmApp`，通过导出的 `app()` 供 JavaScript 使用。
-`Plugin` 只是复用注册和配置的可选工具，并不替代场景函数。
-
-本章介绍场景的编写。完整的 lib / bin 布局、两种平台入口和构建命令见
-[项目入口：场景库与跨平台宿主](./project-entry.md)。
-
-## 准备项目
+Ranim 的场景由 `fn(&mut RanimScene)` 函数构造，可以写在 `src/lib.rs`、普通模块或独立的库 crate 中；宿主二进制用 `App` 显式注册场景与项目配置，`app.build()` 定稿后，native 下交给 `run_cli`，WASM 下包装为 `WasmApp` 并通过导出的 `app()` 供 JavaScript 使用。完整的 `lib` / `bin` 布局与构建命令见[项目入口：场景库与跨平台宿主](./project-entry.md)。
 
 `Cargo.toml` 只需要 `ranim` 依赖：
 
 ```toml
 [dependencies]
-ranim = "..."
+ranim = "0.3"
 ```
 
-默认启用 `anims`、`items`、`cmd-preview`；`cmd-preview → cmd-render → render`。
+默认启用 `anims`、`items`、`cmd-preview`（依赖链为 `cmd-preview → cmd-app → cmd-render → render`）。
 只需原生导出时，设置 `default-features = false` 并开启 `anims,cmd-render`。
 `render` 本身只提供渲染器和 WASM 宿主，不包含内置物件或原生命令。
-例如包名为 `my-animation`，场景定义在 `src/lib.rs` 时，native 的
-`src/main.rs` 从库中导入并注册场景，`build()` 定稿后交给 `run_cli`：
-
-```rust
-use ranim::prelude::*;
-use my_animation::hello;
-
-fn main() {
-    let mut app = App::new();
-    app.add_scenes([hello::scene()]);
-    ranim::cmd::run_cli(app.build()).unwrap();
-}
-```
-
-`app.build()`（`AppExt`，prelude 已导出）是「构建中的 App → 可开
-会话的项目」的显式转换：断言插件全部就绪（Ready），执行一次 bevy 的
-`finish()` / `cleanup()`，返回 `ranim::RanimApp`。`RanimApp` 是项目的
-会话期形态——`Deref` / `DerefMut` 到 bevy `App`，update、渲染 SubApp
-安装、资源访问与场景选择照常工作，但不再是插件构建目标；`run_cli`、
-`preview_scene` 等会话入口都以它为输入。
-
-`run_cli` 安装 tracing、解析进程参数，随即提供
-`preview` / `output` / `render` / `inspect` 子命令，详见
-[命令行入口](./cli.md)。`inspect` 是纯 CPU 查询，不执行渲染装配
-（`RenderSetup`）的 GPU 回调。
-
-动画代码通常从 prelude、Item 类型和动画操作参数中导入 API：
-
-```rust
-use ranim::{
-    anims::fading::{FadeIn, FadeOut},
-    color::palettes::manim,
-    items::vitem::geometry::Square,
-    prelude::*,
-};
-```
 
 ### Prelude 覆盖什么
 
 `ranim::prelude::*` 覆盖日常作者 API：`AnimDef` / `AnimDefNode`、`AnimRecipe` /
 `AnimWriteBack`、`Eval` / `Unplaced` / `PlaybackExt`，`AnimSequence` / `AnimStack` / `AnimLagged` 与
 `seq!` / `stack!` / `lagged!`，`Pure` / `Iterative` / `Static`，`Sound` /
-`AudioClip`，以及 `RanimScene` / `TimeMark` / `App` / `Plugin`。
+`AudioClip`，以及 `RanimScene` / `TimeMark` / `App` / `AppExt` / `Plugin`。
 
 以下类型有意**不**放进 prelude，需要时显式导入：
 
@@ -229,68 +181,6 @@ use ranim_core::frame::EvaluatedFrame;
 - `AnimNode`：配方构建出的运行节点；Inspector 和 timeline 直接读取 `AnimDefNode` 定义树；
 - `At` / `Paramed`：需要给返回值命名的 timing wrapper；
 - `AudioError`：音频解码/文件错误处理。
-
-## 第一个场景
-
-下面的场景让一个蓝色正方形淡入、保持一秒，再淡出。相机作为独立 Sequence 与内容并行播放：
-
-```rust
-// src/lib.rs
-use ranim::{
-    anims::fading::{FadeIn, FadeOut},
-    color::palettes::manim,
-    items::vitem::geometry::Square,
-    prelude::*,
-};
-
-#[scene(clear_color = "#000000")]
-#[output(width = 1280, height = 720, fps = 30, format = "mp4")]
-pub fn hello(r: &mut RanimScene) {
-    let square = Square::new(2.0).with(|square| {
-        square.set_color(manim::BLUE_C);
-    });
-
-    let mut content = AnimSequence::new();
-    content
-        .push(square.anim_ref(FadeIn))
-        .hold(1.0)
-        .push(square.anim(FadeOut));
-
-    let mut camera = AnimSequence::new();
-    camera
-        .push(CameraFrame::default().show())
-        .hold_to(content.cursor_sec());
-
-    r.play(camera);
-    r.play(content);
-}
-```
-
-`#[scene]` 保留场景函数，并生成同名模块中的 `hello::scene() -> Scene`。
-每次调用都创建一个 owned 描述符，其中包含名称、构造函数、配置和输出列表。
-这里的 `pub` 同时使场景函数和生成的同名模块对二进制可见；在 lib 中定义场景
-不会自动注册它，也不会启动渲染。
-把描述符注册进 App（`add_scene` / `add_scenes` 由 `AppExt` 提供），`build()` 定稿后交给 `run_cli`：
-
-```rust
-// src/main.rs（native）
-use my_animation::hello;
-use ranim::prelude::*;
-
-fn main() {
-    let mut app = App::new();
-    app.add_scenes([hello::scene()]);
-    // 多个场景：app.add_scenes([first::scene(), second::scene()])
-    ranim::cmd::run_cli(app.build()).unwrap();
-}
-```
-
-只有加入 App 的场景才会出现在命令行和 Web 入口中。
-场景目录保留显式注册顺序，场景名称必须唯一。
-
-渲染上面的场景不需要任何装配：场景输出裸 `Square` 和 `CameraFrame`，启用 `items` 的项目未注册
-`RenderSetup` 时渲染与预览回退到默认配置，内置相机与矢量/网格渲染开箱即用
-（见下文「自定义渲染配置」）。
 
 ### 用 Plugin 组织项目（可选）
 
@@ -386,7 +276,7 @@ impl Plugin for ProjectPlugin {
 `RenderSetup` 是 bevy `Resource`，保存在项目 App 中，preview / output 从所属
 App 取得并在每次安装渲染 SubApp 时重放，分辨率变化和后台导出也使用同一项目的
 配置。保存 setup 不会初始化 GPU，纯 CPU 求值与 `inspect` 也不执行该回调。详见
-[完整求值帧与渲染提取](./understand/core/extract.md)。
+[EvaluatedFrame 与值级 Extract](./understand/render/extract.md)。
 
 ## Scene 的根是并行 Stack
 
@@ -479,7 +369,7 @@ r.play(layers);
 
 返回的 `AnimDef<T, R>` 保留 `initial` 和 `recipe`；播放或 `build(&self)` 不会再次
 写回原变量。所有权、快照、写回顺序和连续构造示例见
-[动画系统的「输入绑定」一节](./understand/core/anim.md#输入绑定)。
+[动画系统的「输入绑定」一节](./understand/anim.md#输入绑定)。
 
 有些动画只对更底层的 `VItem` 实现。几何 item 可以通过 `VItem::from` 或 `.into()` 转换：
 
