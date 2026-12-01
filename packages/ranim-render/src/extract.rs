@@ -164,7 +164,7 @@ impl ExtractContext<'_> {
 }
 
 fn extract_items<T: Extract + Send + Sync + 'static>(world: &mut World) {
-    let _span = crate::cpu_probe::span("reconcile");
+    let _span = crate::cpu_probe::span("reconcile").with_detail(std::any::type_name::<T>());
     world.resource_scope(|world, mut state: Mut<ExtractedEntities<T>>| {
         world.resource_scope(|world, frame: Mut<EvaluatedFrame>| {
             let state = &mut *state;

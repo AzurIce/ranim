@@ -146,7 +146,7 @@ pub struct RanimPreviewApp {
     gpu_pass_times: Vec<(String, f64)>,
     /// CPU spans of the last rendered frame (ms), drained from
     /// `cpu_probe`.
-    cpu_spans: Vec<(String, f64)>,
+    cpu_spans: Vec<profiler::CpuStage>,
     /// Last rendered frame's per-buffer upload stats (drained each frame).
     upload_stats:
         std::collections::BTreeMap<&'static str, crate::render::upload_probe::UploadStats>,
@@ -581,10 +581,7 @@ impl RanimPreviewApp {
         } else {
             self.upload_stats.clear();
         }
-        self.cpu_spans = crate::render::cpu_probe::take_frame()
-            .into_iter()
-            .map(|(label, ms)| (label.to_string(), ms))
-            .collect();
+        self.cpu_spans = profiler::group_cpu_spans(crate::render::cpu_probe::take_frame());
         profiler::record_sample(self);
     }
 

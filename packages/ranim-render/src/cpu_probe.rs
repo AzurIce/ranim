@@ -17,15 +17,35 @@ use web_time::Instant;
 const MAX_SPANS: usize = 256;
 
 thread_local! {
-    static SPANS: RefCell<Vec<(&'static str, f64)>> = const { RefCell::new(Vec::new()) };
+    static SPANS: RefCell<Vec<SpanTiming>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A scoped CPU timing span. Records `(label, ms)` into the thread-local
+/// One measured leaf. A detail identifies work within the named stage.
+#[derive(Debug, Clone, Copy)]
+pub struct SpanTiming {
+    /// Top-level stage shown in the profiler.
+    pub label: &'static str,
+    /// Optional breakdown, e.g. the exact payload type during reconciliation.
+    pub detail: Option<&'static str>,
+    /// Elapsed wall time in milliseconds.
+    pub ms: f64,
+}
+
+/// A scoped CPU timing span. Records its timing into the thread-local
 /// frame buffer when dropped.
 #[must_use]
 pub struct Span {
     label: &'static str,
+    detail: Option<&'static str>,
     start: Instant,
+}
+
+impl Span {
+    /// Attribute this leaf to a detail within its stage, using the same timer.
+    pub fn with_detail(mut self, detail: &'static str) -> Self {
+        self.detail = Some(detail);
+        self
+    }
 }
 
 impl Drop for Span {
@@ -36,7 +56,11 @@ impl Drop for Span {
             if spans.len() >= MAX_SPANS {
                 spans.clear();
             }
-            spans.push((self.label, ms));
+            spans.push(SpanTiming {
+                label: self.label,
+                detail: self.detail,
+                ms,
+            });
         });
     }
 }
@@ -50,11 +74,12 @@ impl Drop for Span {
 pub fn span(label: &'static str) -> Span {
     Span {
         label,
+        detail: None,
         start: Instant::now(),
     }
 }
 
 /// Drain the spans recorded on this thread since the last call.
-pub fn take_frame() -> Vec<(&'static str, f64)> {
+pub fn take_frame() -> Vec<SpanTiming> {
     SPANS.with(|spans| std::mem::take(&mut *spans.borrow_mut()))
 }

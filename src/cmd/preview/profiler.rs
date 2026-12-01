@@ -12,11 +12,48 @@
 //! GPU pass scopes are enabled at runtime on devices with timestamp query
 //! support. Upload strategy modes can be switched live.
 
+use bevy_ecs::utils::prelude::ShortName;
 use eframe::egui;
+use egui::collapsing_header::{CollapsingState, paint_default_icon};
 
 use super::RanimPreviewApp;
-use crate::render::RenderAppExt;
 use crate::render::upload_probe::UploadMode;
+use crate::render::{RenderAppExt, cpu_probe::SpanTiming};
+
+/// A CPU stage in first-observed order, with its latest frame's breakdown.
+pub(super) struct CpuStage {
+    label: &'static str,
+    ms: f64,
+    details: Vec<(&'static str, f64)>,
+}
+
+pub(super) fn group_cpu_spans(timings: Vec<SpanTiming>) -> Vec<CpuStage> {
+    let mut stages: Vec<CpuStage> = Vec::new();
+    for SpanTiming { label, detail, ms } in timings {
+        let stage = match stages.iter_mut().find(|stage| stage.label == label) {
+            Some(stage) => stage,
+            None => stages.push_mut(CpuStage {
+                label,
+                ms: 0.0,
+                details: Vec::new(),
+            }),
+        };
+        stage.ms += ms;
+        if let Some(detail) = detail {
+            if let Some((_, sum)) = stage.details.iter_mut().find(|(name, _)| *name == detail) {
+                *sum += ms;
+            } else {
+                stage.details.push((detail, ms));
+            }
+        }
+    }
+    for stage in &mut stages {
+        stage
+            .details
+            .sort_unstable_by(|(a, x), (b, y)| y.total_cmp(x).then_with(|| a.cmp(b)));
+    }
+    stages
+}
 
 /// One sampled rendering of the scene at a specific timeline position.
 #[derive(Clone, Default)]
@@ -26,7 +63,7 @@ pub(crate) struct ProgressSample {
     pub gpu_passes: Vec<(String, f64)>,
     /// CPU span total in ms (leaf-level spans, no double counting).
     pub cpu_total_ms: f64,
-    /// CPU spans in ms (leaf-level, e.g. eval / prepare_vitems / render_graph).
+    /// CPU stage totals in ms. Historical buckets only retain the chart series.
     pub cpu_spans: Vec<(String, f64)>,
     pub render_ms: f64,
     pub eval_ms: f64,
@@ -114,8 +151,12 @@ pub(crate) fn record_sample(app: &mut RanimPreviewApp) {
     *slot = Some(ProgressSample {
         gpu_total_us: app.gpu_pass_times.iter().map(|&(_, t)| t).sum(),
         gpu_passes: app.gpu_pass_times.clone(),
-        cpu_total_ms: app.cpu_spans.iter().map(|&(_, t)| t).sum(),
-        cpu_spans: app.cpu_spans.clone(),
+        cpu_total_ms: app.cpu_spans.iter().map(|stage| stage.ms).sum(),
+        cpu_spans: app
+            .cpu_spans
+            .iter()
+            .map(|stage| (stage.label.to_owned(), stage.ms))
+            .collect(),
         render_ms: app
             .last_render_time
             .map(|d| d.as_secs_f64() * 1e3)
@@ -164,6 +205,7 @@ pub(crate) fn ui_profiler_window(app: &mut RanimPreviewApp, ctx: &egui::Context)
     egui::Window::new("GPU Profiler")
         .open(&mut open)
         .default_size([460.0, 560.0])
+        .vscroll(true)
         .show(ctx, |ui| {
             ui_summary(app, ui);
             ui_progress_chart(app, ui);
@@ -187,7 +229,7 @@ fn ui_summary(app: &mut RanimPreviewApp, ui: &mut egui::Ui) {
             ui.strong(format!("GPU total: {total:.0} μs"));
         }
         if !app.cpu_spans.is_empty() {
-            let total: f64 = app.cpu_spans.iter().map(|&(_, t)| t).sum();
+            let total: f64 = app.cpu_spans.iter().map(|stage| stage.ms).sum();
             ui.strong(format!("CPU total: {total:.2} ms"));
         }
     });
@@ -254,9 +296,9 @@ fn ui_progress_chart(app: &mut RanimPreviewApp, ui: &mut egui::Ui) {
 
     // Pass/span order and colors come from the latest sample (stable set).
     let stacked = metric.stackable() && app.profiler_stacked;
-    let stacked_labels: Vec<String> = match metric {
-        ProfilerMetric::GpuPasses => app.gpu_pass_times.iter().map(|(l, _)| l.clone()).collect(),
-        ProfilerMetric::CpuSpans => app.cpu_spans.iter().map(|(l, _)| l.clone()).collect(),
+    let stacked_labels: Vec<&str> = match metric {
+        ProfilerMetric::GpuPasses => app.gpu_pass_times.iter().map(|(l, _)| l.as_str()).collect(),
+        ProfilerMetric::CpuSpans => app.cpu_spans.iter().map(|stage| stage.label).collect(),
         _ => Vec::new(),
     };
 
@@ -382,23 +424,22 @@ const PASS_PALETTE: [egui::Color32; 8] = [
     egui::Color32::from_rgb(0xFF, 0x9D, 0xA7), // pink
 ];
 
-fn pass_color(pass_labels: &[String], label: &str) -> egui::Color32 {
+fn pass_color(pass_labels: &[&str], label: &str) -> egui::Color32 {
     let idx = pass_labels
         .iter()
-        .position(|l| l == label)
+        .position(|&l| l == label)
         .unwrap_or(usize::MAX);
     PASS_PALETTE[idx % PASS_PALETTE.len()]
 }
 
 /// Legend for the stacked pass/span colors.
-fn ui_stacked_legend(spans: &[(String, f64)], ui: &mut egui::Ui) {
-    if spans.is_empty() {
+fn ui_stacked_legend(labels: &[&str], ui: &mut egui::Ui) {
+    if labels.is_empty() {
         return;
     }
-    let labels: Vec<String> = spans.iter().map(|(l, _)| l.clone()).collect();
     ui.horizontal_wrapped(|ui| {
-        for (label, _) in spans {
-            let color = pass_color(&labels, label);
+        for &label in labels {
+            let color = pass_color(labels, label);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
             ui.painter().rect_filled(rect, 1.0, color);
             ui.label(egui::RichText::new(label).small());
@@ -409,28 +450,51 @@ fn ui_stacked_legend(spans: &[(String, f64)], ui: &mut egui::Ui) {
 fn ui_cpu_spans(app: &mut RanimPreviewApp, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     if app.profiler_metric == ProfilerMetric::CpuSpans && app.profiler_stacked {
-        ui_stacked_legend(&app.cpu_spans, ui);
+        let labels: Vec<_> = app.cpu_spans.iter().map(|stage| stage.label).collect();
+        ui_stacked_legend(&labels, ui);
     }
     ui.heading("CPU spans");
     if app.cpu_spans.is_empty() {
         ui.label(egui::RichText::new("no spans recorded yet — play the animation").weak());
         return;
     }
-    let total: f64 = app.cpu_spans.iter().map(|&(_, t)| t).sum();
+    let total: f64 = app.cpu_spans.iter().map(|stage| stage.ms).sum();
     egui::Grid::new("cpu_span_grid")
         .num_columns(3)
         .striped(true)
         .show(ui, |ui| {
             ui.strong("span");
             ui.strong("time");
-            ui.strong("share");
+            ui.strong("CPU share");
             ui.end_row();
-            for (label, ms) in &app.cpu_spans {
-                ui.label(label);
-                ui.label(format!("{ms:.2} ms"));
-                let share = if total > 0.0 { *ms / total } else { 0.0 };
-                share_bar(ui, share as f32);
-                ui.end_row();
+            for stage in &app.cpu_spans {
+                let mut open = false;
+                if stage.details.is_empty() {
+                    ui.label(stage.label);
+                } else {
+                    let id = ui.make_persistent_id(("cpu_stage", stage.label));
+                    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+                    ui.horizontal(|ui| {
+                        state.show_toggle_button(ui, paint_default_icon);
+                        let label = format!("{} ({})", stage.label, stage.details.len());
+                        if ui.selectable_label(false, label).clicked() {
+                            state.toggle(ui);
+                        }
+                    });
+                    open = state.is_open();
+                    state.store(ui.ctx());
+                }
+                cpu_time_cells(ui, stage.ms, total);
+                if open {
+                    for &(name, ms) in &stage.details {
+                        ui.horizontal(|ui| {
+                            ui.add_space(ui.spacing().indent);
+                            ui.label(ShortName::from(name).to_string())
+                                .on_hover_text(name);
+                        });
+                        cpu_time_cells(ui, ms, total);
+                    }
+                }
             }
             ui.strong("total");
             ui.strong(format!("{total:.2} ms"));
@@ -439,10 +503,24 @@ fn ui_cpu_spans(app: &mut RanimPreviewApp, ui: &mut egui::Ui) {
         });
 }
 
+fn cpu_time_cells(ui: &mut egui::Ui, ms: f64, total: f64) {
+    ui.label(format!("{ms:.2} ms"));
+    share_bar(
+        ui,
+        if total > 0.0 {
+            (ms / total) as f32
+        } else {
+            0.0
+        },
+    );
+    ui.end_row();
+}
+
 fn ui_gpu_passes(app: &mut RanimPreviewApp, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     if app.profiler_metric == ProfilerMetric::GpuPasses && app.profiler_stacked {
-        ui_stacked_legend(&app.gpu_pass_times, ui);
+        let labels: Vec<_> = app.gpu_pass_times.iter().map(|(l, _)| l.as_str()).collect();
+        ui_stacked_legend(&labels, ui);
     }
     ui.horizontal(|ui| {
         ui.heading("GPU passes");
@@ -598,4 +676,25 @@ fn share_bar(ui: &mut egui::Ui, frac: f32) {
         egui::FontId::proportional(10.0),
         ui.visuals().text_color(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interleaved_cpu_spans_count_once_and_rank_types_by_combined_time() {
+        let timing = |label, detail, ms| SpanTiming { label, detail, ms };
+        let stages = group_cpu_spans(vec![
+            timing("reconcile", Some("VItem"), 1.0),
+            timing("render_graph", None, 4.0),
+            timing("reconcile", Some("MeshItem"), 2.0),
+            timing("reconcile", Some("VItem"), 2.0),
+        ]);
+        assert_eq!(
+            stages.iter().map(|s| (s.label, s.ms)).collect::<Vec<_>>(),
+            [("reconcile", 5.0), ("render_graph", 4.0)]
+        );
+        assert_eq!(stages[0].details, [("VItem", 3.0), ("MeshItem", 2.0)]);
+    }
 }

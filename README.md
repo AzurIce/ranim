@@ -255,6 +255,7 @@ Defaults are `anims`, `items`, and `cmd-preview`.
 dependencies are excluded from WASM.
 
 The native **Profiler** panel shows GPU passes, CPU spans, and upload stats.
+Expand `reconcile` in the CPU table to see extraction time by input type, slowest first.
 Enable GPU timestamps with `RANIM_PROFILE_GPU=1` (adds a per-frame device poll),
 or upload tracking with `RANIM_PROFILE_UPLOAD=1`.
 
