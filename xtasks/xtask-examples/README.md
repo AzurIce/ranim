@@ -27,11 +27,16 @@ website/static/examples/<name>/pkg/ → 实际存在的 WASM 模块
 文档命名空间，手写文章放在 `content/` 的其他目录。隐藏例子不生成页面，仍提供数据，
 供首页等模板引用。源码展示每次构建直接读取 `scenes.rs` 与 `main.rs`。
 
+位于 `examples/doc/<topic>/`（或设置 `package.metadata.example.<name>.doc = true`）的示例专门服务于 Ranim Book（`#ranim.example("doc_<topic>", ...)`）与 `cargo doc`（`ranim_examples::doc::*`）：官网扩展与默认 `cargo examples build` / `cargo examples run` 均会自动跳过它们；运行 `cargo examples build --book` 会自动扫描 `book/` 中引用的示例并将对应 WASM 包与共享播放器脚本输出到 `book/static/`。
+
 ## Commands
 
 ```bash
-# 构建各 example 的 WASM bin、绑定和优化后的模块
+# 构建网站展示示例的 WASM bin、绑定和优化后的模块
 cargo examples build
+
+# 扫描 book/ 引用的示例并输出 WASM 包与共享组件到 book/static/
+cargo examples build --book
 
 # 仅构建指定 example
 cargo examples build arc hanoi

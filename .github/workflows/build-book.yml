@@ -62,6 +62,43 @@ jobs:
             echo "book-output=book/build" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Install rust toolchain (for Book WASM examples)
+        if: steps.format.outputs.notist == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-10-01
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-bindgen
+        if: steps.format.outputs.notist == 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.129
+
+      - name: Install wasm-opt
+        if: steps.format.outputs.notist == 'true'
+        run: |
+          curl -sSL -o /tmp/binaryen.tar.gz \
+            "https://github.com/WebAssembly/binaryen/releases/download/version_129/binaryen-version_129-x86_64-linux.tar.gz"
+          tar -xzf /tmp/binaryen.tar.gz -C /tmp
+          echo "/tmp/binaryen-version_129/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.format.outputs.notist == 'true'
+        with:
+          shared-key: "book-wasm-examples"
+
+      - name: Install ALSA headers
+        if: steps.format.outputs.notist == 'true'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      - name: Build Book WASM examples
+        if: steps.format.outputs.notist == 'true'
+        run: |
+          if cargo examples build --help 2>/dev/null | grep -q -- '--book'; then
+            cargo examples build --book
+          fi
+
       - name: Install Nix
         if: steps.format.outputs.notist == 'true'
         uses: cachix/install-nix-action@v31

@@ -1,0 +1,5 @@
+fn example(
+    name: String,
+    scene: String = "",
+    timeline: Bool = false,
+) -> Block;

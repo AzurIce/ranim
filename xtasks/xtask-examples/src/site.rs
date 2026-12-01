@@ -60,6 +60,8 @@ struct Request {
 enum Event {
     BeforeCompile {
         documents: BTreeMap<String, String>,
+        #[serde(default)]
+        data_files: BTreeMap<String, String>,
     },
     BeforeTemplate {
         pages: Vec<Value>,
@@ -74,6 +76,8 @@ struct Response {
     event: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     documents: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_files: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<BTreeMap<String, Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,6 +121,7 @@ pub fn exchange(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> 
             version: 2,
             event,
             documents: None,
+            data_files: None,
             data: None,
             files: None,
             errors: vec![],
@@ -138,7 +143,10 @@ pub fn exchange(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> 
                 bail!("Ranim site extension expects the website directory");
             }
             match request.event {
-                Event::BeforeCompile { documents } => {
+                Event::BeforeCompile {
+                    documents,
+                    data_files,
+                } => {
                     if generated.is_some() || finished {
                         bail!("before_compile must occur once before before_template");
                     }
@@ -151,6 +159,9 @@ pub fn exchange(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> 
                     )?;
                     generated = Some((website, input.data, input.files));
                     response.documents = Some(input.documents);
+                    if !data_files.is_empty() {
+                        response.data_files = Some(data_files);
+                    }
                 }
                 Event::BeforeTemplate {
                     pages: _pages,
@@ -212,6 +223,9 @@ fn prepare(root: &Path, mut input: SiteInput) -> Result<SiteInput> {
         .documents
         .insert("examples/index.md".into(), index("例子")?);
     for example in &examples {
+        if example.is_doc() {
+            continue;
+        }
         let media =
             shadow.published_files(Path::new("website/static/examples").join(&example.name))?;
         let (previews, outputs) = split_output_files(&media);

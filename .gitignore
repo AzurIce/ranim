@@ -84,6 +84,7 @@ output/
 profile.json.gz
 
 # Generated media and WASM packages stay out of Git.
+/book/static/
 /website/static/examples/**
 /website/render-state.json.tmp
 

@@ -69,3 +69,13 @@ pub mod text_item;
 pub mod typst_timer;
 #[path = "z_fighting/scenes.rs"]
 pub mod z_fighting;
+
+/// Focused interactive demonstrations referenced by the Ranim Book and API docs.
+pub mod doc {
+    #[path = "anim/scenes.rs"]
+    pub mod anim;
+    #[path = "eval/scenes.rs"]
+    pub mod eval;
+    #[path = "transformed/scenes.rs"]
+    pub mod transformed;
+}

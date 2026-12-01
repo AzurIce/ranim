@@ -59,6 +59,9 @@ fn project() -> ranim::RanimApp {
         typst_timer,
         z_fighting,
     );
+    add(&mut app, "doc_anim", doc::anim::ScenesPlugin);
+    add(&mut app, "doc_eval", doc::eval::ScenesPlugin);
+    add(&mut app, "doc_transformed", doc::transformed::ScenesPlugin);
     app.build()
 }
 

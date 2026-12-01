@@ -1,5 +1,6 @@
 #import "../_components/typst/lib.not" as typst;
 #import "../_components/pele/lib.not" as pele;
+#import "../_components/ranim/lib.not" as ranim;
 # `Transformed<T, G>`：类型化变换系统
 
 `ranim_core::transformed::Transformed<T, G>` 将**物件自身的局部数据 `T`** 与**作用在其外部的空间变换 `G`** 分开存储：
@@ -75,6 +76,10 @@ sq.shift(DVec3::X * 2.0)       // Translation 嵌入 Similarity，左乘平移
   .scale_uniform(1.5);         // 仍在 Transformed<Square, Similarity> 内闭合
 ```
 
+下图对比了已偏移的方块分别调用 `compose_inner`（左，绕局部中心自转）与 `compose_outer`（右，绕世界原点公转）的实时轨迹：
+
+#ranim.example("doc_transformed", "outer_vs_inner")
+
 ### 不隐式加宽，按需显式升级
 
 对 `Transformed<_, Similarity>` 调用非均匀 `.scale(dvec3(2.0, 1.0, 1.0))` 会在**编译期直接拒绝**——因为 `Diag` 不能嵌入 `Similarity`，框架绝不会在背后偷偷改变变量的类型。
@@ -142,6 +147,10 @@ impl<T: Interpolatable, G: Interpolatable> Interpolatable for Transformed<T, G> 
 |---|---|---|
 | **位姿插值（刚体/参数运动）** | 对 `Transformed<T, G>` 做 `Morph`（推荐 `G = Rigid` 或 `Similarity`） | 局部几何保持不变（或仅插值半径/颜色等固有参数），运动沿着平移与四元数旋转球面路径平滑过渡 |
 | **形态变形（世界空间逐点 Morph）** | 先 `.bake()`（或转为裸 `VItem` / `MeshItem`）再做 `Morph` | 两端所有控制点在世界空间沿直线逐点插值，适合正方形变成圆、平面翻折变形等经典 Manim 效果 |
+
+下面的交互预览直观对比了大角度旋转下 **左侧 `Transformed<Square, Rigid>` 刚体位姿插值** 与 **右侧 `.bake()` 后 `VItem` 逐点线性 Morph** 的差异（可拖动进度条观察中间帧）：
+
+#ranim.example("doc_transformed", "pose_vs_morph")
 
 ## 5. 能力转发与渲染边界
 

@@ -1,4 +1,5 @@
 #import "../_components/pele/lib.not" as pele;
+#import "../_components/ranim/lib.not" as ranim;
 # Eval：归一化进度与求值器
 
 在 Ranim 中，一段动画“每一刻长什么样”与它“摆在时间轴的第几秒、播多快”完全解耦。
@@ -118,6 +119,10 @@ let spring = Iterative::from_fn(
 
 - **复杂模拟实现命名 `IterativeEval` 结构体**：当存在重力常数、网格连接表等较多参数时，将参数作为结构体字段。所有可变演化数据都放在 `Output` 中，保证重置回放100%确定性。
 - **状态与几何分离**：上面的 `SpringState` 并不包含 `Circle` 或 `Line`。它原样进入求值帧后，只需在渲染侧为 `SpringState` 实现 [`Extract`](./render/extract.md)（把 `state.x` 画成方块和弹簧折线），就能将物理计算与视觉表现干净地分开（参考仓库的 `nbody` 与 `cloth_wrap` 示例）。
+
+下面的交互演示同屏对比了左侧闭式解 `Pure`（李萨如轨迹）与右侧步进积分 `Iterative`（非线性阻尼单摆，随意拖拽进度条即可触发快照重置回放）：
+
+#ranim.example("doc_eval", "pure_vs_iterative")
 
 ## 3. 从 `Eval` 进入 `Anim` 层
 

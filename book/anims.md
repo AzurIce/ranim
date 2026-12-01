@@ -1,3 +1,4 @@
+#import "./_components/ranim/lib.not" as ranim;
 # 内置动画配方（`ranim-anims`）
 
 `ranim-anims`（默认随 `ranim` 的 `anims` feature 启用，重导出于 `ranim::anims`）提供常用的具名动画配方。
@@ -17,6 +18,10 @@
 | **`Unwrite`** | `anims::creation::Unwrite` | `Write` 相同约束 | 空物件 `T::empty()` |
 | **`Rotate<A>`** | `anims::rotating::Rotate::new(angle, axis)`<br/>`Rotate::at(angle, axis, locator)` | `RotateTransform + ShiftTransformExt + Clone`，且 `A: Locate<T>` | 绕锚点旋转 `angle` 弧度后的物件 |
 | **`Orbit`** | `anims::camera::Orbit::new(target, angle)` | 仅限 `CameraFrame` | 在 Z-up 球坐标下绕 `target` 水平公转 `angle` 后的相机 |
+
+下面的交互预览依次演示了左列 `Create → Rotate`、中列 `Write → Morph`（正六边形变形为圆）与右列 `FadeIn → UnCreate`：
+
+#ranim.example("doc_anim", "recipes")
 
 ---
 

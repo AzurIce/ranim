@@ -363,3 +363,19 @@ required-features = ["anims", "render"]
 name = "solar_system"
 path = "examples/solar_system/main.rs"
 required-features = ["anims", "render", "typst"]
+
+# MARK: Doc & Book Examples
+[[example]]
+name = "doc_transformed"
+path = "examples/doc/transformed/main.rs"
+required-features = ["anims", "render"]
+
+[[example]]
+name = "doc_eval"
+path = "examples/doc/eval/main.rs"
+required-features = ["anims", "render"]
+
+[[example]]
+name = "doc_anim"
+path = "examples/doc/anim/main.rs"
+required-features = ["anims", "render"]

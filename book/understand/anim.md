@@ -1,4 +1,5 @@
 #import "../_components/pele/lib.not" as pele;
+#import "../_components/ranim/lib.not" as ranim;
 # Anim：保留式定义、绑定与编排
 
 Ranim 的一个场景就是一棵动画树。为了同时支持“像写代码一样顺序演化物件状态”“让预览器与 Inspector 无损检视作者意图”以及“在运行时高效求值与烘焙音频”，动画系统分为**定义期（开放）**与**运行期（封闭）**两层：
@@ -191,6 +192,10 @@ r.play(reveal);
 ```
 
 除 `.into_lagged(ratio)` 外，`AnimIterExt` 还提供 `.into_stack()` 与 `.into_seq()`（以及标准 `collect::<AnimStack>()` / `collect::<AnimSequence>()`）。若希望交错元素在各自播放完毕后消失而非保持末态，可将 `.with_trailing(LaggedFill::Empty)` 传入，或让子项以 `hide()` 结尾。
+
+下面的交互预览同屏展示了三排容器（上排 `AnimSequence` 顺序四步、中排 `AnimStack` 并行四项、下排 `AnimLagged` 交错淡入淡出），并默认展开了底部的动画时间轴面板以对照其轨道结构：
+
+#ranim.example("doc_anim", "containers", true)
 
 ## 4. 音频叶子、运行树与内省边界
 

@@ -8,8 +8,8 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use xtask_examples::{
-    CleanStats, RunStatus, build_examples_wasm, clean_website_examples, get_examples,
-    publish_website_outputs,
+    CleanStats, RunStatus, build_book_examples_wasm, build_examples_wasm, clean_website_examples,
+    get_examples, publish_website_outputs,
 };
 
 #[derive(Parser)]
@@ -27,12 +27,15 @@ struct Args {
 enum Commands {
     /// Generate example pages and data through Notist SSG JSON Lines events.
     Site,
-    /// Build individual WASM examples for the website or rustdoc.
+    /// Build individual WASM examples for the website, Book, or rustdoc.
     Build {
+        /// Scan `book/` for referenced examples and output into `book/static` (or `--out-dir`).
+        #[arg(long)]
+        book: bool,
         /// Output root; packages go under examples/<name>/pkg.
         #[arg(long)]
         out_dir: Option<PathBuf>,
-        /// Build only these examples. Defaults to all WASM examples.
+        /// Build only these examples. Defaults to showcase examples, all examples (when `--out-dir` is set), or Book-referenced examples (`--book`).
         #[arg(value_name = "EXAMPLES")]
         examples: Vec<String>,
     },
@@ -82,8 +85,13 @@ fn main() -> ExitCode {
     let xtask_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = xtask_root.join("../../");
 
-    if let Commands::Build { examples, out_dir } = &args.command {
-        return build_examples_wasm_cmd(&workspace_root, examples, out_dir.as_deref());
+    if let Commands::Build {
+        book,
+        examples,
+        out_dir,
+    } = &args.command
+    {
+        return build_examples_wasm_cmd(&workspace_root, *book, examples, out_dir.as_deref());
     }
 
     if let Commands::Publish = args.command {
@@ -134,10 +142,20 @@ fn main() -> ExitCode {
         }
     }
 
-    let total_cnt = all_examples.len();
+    let total_cnt = if filter.is_empty() {
+        all_examples.iter().filter(|e| !e.is_doc()).count()
+    } else {
+        all_examples.len()
+    };
     let selected: Vec<_> = all_examples
         .into_iter()
-        .filter(|example| filter.is_empty() || filter.contains(&example.name))
+        .filter(|example| {
+            if filter.is_empty() {
+                !example.is_doc()
+            } else {
+                filter.contains(&example.name)
+            }
+        })
         .collect();
 
     if !filter.is_empty() {
@@ -242,12 +260,18 @@ fn main() -> ExitCode {
 
 fn build_examples_wasm_cmd(
     workspace_root: &Path,
+    book: bool,
     examples: &[String],
     out_dir: Option<&Path>,
 ) -> ExitCode {
     let started = Instant::now();
     println!("构建 WASM examples…");
-    if let Err(err) = build_examples_wasm(workspace_root, examples, out_dir) {
+    let res = if book {
+        build_book_examples_wasm(workspace_root, examples, out_dir)
+    } else {
+        build_examples_wasm(workspace_root, examples, out_dir)
+    };
+    if let Err(err) = res {
         eprintln!("构建 WASM examples 失败: {err:#}");
         return ExitCode::FAILURE;
     }

@@ -63,6 +63,13 @@ doc-examples:
 book:
     {{ notist }} build -p ranim-book
 
+book-wasm *EXAMPLES:
+    CARGO_BUILD_JOBS={{ cargo_jobs }} cargo examples build --book {{ EXAMPLES }}
+
+# Build WASM packages referenced by the Book (or selected examples), then serve it locally.
+book-preview *EXAMPLES: (book-wasm EXAMPLES)
+    {{ notist }} serve -p ranim-book
+
 # Build both independent publications without rendering or uploading example media.
 publications:
     {{ notist }} build --workspace

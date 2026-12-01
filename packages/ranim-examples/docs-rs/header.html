@@ -8,7 +8,8 @@
     ]);
     for (const viewport of document.querySelectorAll('ranim-viewport[data-module-path]')) {
       viewport.parentElement.querySelector('ranim-controls').target = viewport;
-      const example = viewport.dataset.modulePath.split('::')[1];
+      const parts = viewport.dataset.modulePath.split('::');
+      const example = parts[1] === 'doc' ? `doc_${parts[2]}` : parts[1];
       viewport.setAttribute('src', `${rootPath}ranim_examples/examples/${example}/pkg/ranim_example.js`);
     }
   }
