@@ -313,6 +313,38 @@ impl VPointVec {
         flags
     }
 
+    /// Returns whether the subpath covering `range_end` (in `0.0..=1.0`, matching
+    /// [`Self::get_partial`]) is closed in `self`.
+    pub fn is_subpath_closed_at(&self, range_end: f64) -> bool {
+        if self.len() < 3 {
+            return false;
+        }
+        let flags = self.get_closepath_flags();
+        let max_anchor_idx = self.len() / 2;
+        let (end_index, end_residue) = interpolate_usize(0, max_anchor_idx, range_end);
+        let point_idx = if end_residue > 0.0 || end_index == 0 {
+            end_index * 2
+        } else {
+            (end_index - 1) * 2
+        };
+        flags
+            .get(point_idx.min(flags.len() - 1))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Returns the closing handle and anchor `[mid, start]` for the last subpath,
+    /// or `None` if it has fewer than one segment or is already closed.
+    pub fn last_subpath_closing_segment(&self) -> Option<[DVec3; 2]> {
+        let last = self.get_subpaths().pop()?;
+        let (&start, &end) = (last.first()?, last.last()?);
+        if last.len() >= 3 && !relative_eq!(start, end) {
+            Some([(start + end) / 2.0, start])
+        } else {
+            None
+        }
+    }
+
     /// Put the start and end points of the item on the given points.
     pub fn put_start_and_end_on(&mut self, start: DVec3, end: DVec3) -> &mut Self {
         let (cur_start, cur_end) = (

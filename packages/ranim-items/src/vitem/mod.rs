@@ -279,8 +279,14 @@ impl Partial for VItem {
         }
     }
     fn get_partial_closed(&self, range: std::ops::Range<f64>) -> Self {
-        let mut partial = self.get_partial(range);
-        partial.close();
+        let mut partial = self.get_partial(range.clone());
+        let has_fill = partial.fill_rgbas.iter().any(|c| c.0.w > 0.0);
+        if has_fill
+            && self.vpoints.is_subpath_closed_at(range.end)
+            && let Some(seg) = partial.vpoints.last_subpath_closing_segment()
+        {
+            partial.extend_vpoints(&seg);
+        }
         partial
     }
 }
@@ -371,5 +377,57 @@ mod tests {
             let distance = (*point - origin).dot(normal).abs();
             assert!(distance < 1e-5, "point is {distance} away from its plane");
         }
+    }
+
+    #[test]
+    fn get_partial_closed_preserves_open_and_hollow_paths() {
+        use ranim_core::{
+            color::AlphaColor,
+            glam::dvec3,
+            traits::{FillColor, Partial},
+            utils::bezier::PathBuilder,
+        };
+
+        // 1. Open cubic curve must stay open during partial creation.
+        let mut pb = PathBuilder::new();
+        pb.move_to(dvec3(0.0, 0.0, 0.0)).cubic_to(
+            dvec3(0.5, 1.5, 0.0),
+            dvec3(1.5, 1.5, 0.0),
+            dvec3(2.0, 0.0, 0.0),
+        );
+        let open_curve = VItem::from_vpoints(pb.vpoints().to_vec());
+        let open_partial = open_curve.get_partial(0.0..0.5);
+        let open_partial_closed = open_curve.get_partial_closed(0.0..0.5);
+        assert_eq!(open_partial_closed, open_partial);
+        assert!(
+            open_partial_closed
+                .vpoints
+                .get_closepath_flags()
+                .iter()
+                .all(|&c| !c)
+        );
+
+        // 2. Closed hollow shape (no fill) must not add a stroked closing chord.
+        let hollow_square = VItem::from(Square::new(2.0));
+        assert_eq!(
+            hollow_square.get_partial_closed(0.0..0.5),
+            hollow_square.get_partial(0.0..0.5)
+        );
+
+        // 3. Closed filled shape closes its partial subpath so fill remains visible.
+        let mut filled_square = VItem::from(Square::new(2.0));
+        filled_square.set_fill_color(AlphaColor::from_rgba8(16, 185, 129, 255));
+        let filled_partial = filled_square.get_partial_closed(0.0..0.5);
+        assert!(
+            filled_partial
+                .vpoints
+                .get_closepath_flags()
+                .iter()
+                .all(|&c| c)
+        );
+        assert_eq!(
+            filled_partial.vpoints.first(),
+            filled_partial.vpoints.last()
+        );
     }
 }
