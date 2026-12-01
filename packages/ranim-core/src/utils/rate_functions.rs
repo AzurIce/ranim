@@ -57,21 +57,39 @@ pub fn ease_in_cubic(t: f64) -> f64 {
 
 /// Ease-out cubic rate function
 ///
-/// t * (t - 1.0) * (t - 1.0) + 1.0
+/// (t - 1.0).powi(3) + 1.0
 #[inline]
 pub fn ease_out_cubic(t: f64) -> f64 {
-    t * (t - 1.0) * (t - 1.0) + 1.0
+    (t - 1.0).powi(3) + 1.0
 }
 
 /// Ease-in-out cubic rate function
 ///
 /// when t < 0.5: 4.0 * t * t * t
-/// when t >= 0.5: 1.0 - 4.0 * (t - 1.0) * (t - 1.0) * (t - 1.0)
+/// when t >= 0.5: 1.0 + 4.0 * (t - 1.0).powi(3)
 #[inline]
 pub fn ease_in_out_cubic(t: f64) -> f64 {
     if t < 0.5 {
         4.0 * t * t * t
     } else {
-        1.0 - 4.0 * (t - 1.0) * (t - 1.0) * (t - 1.0)
+        1.0 + 4.0 * (t - 1.0).powi(3)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ease_in_out_cubic, ease_out_cubic};
+
+    #[test]
+    fn cubic_easing_key_points() {
+        let samples = [0.0, 0.25, 0.5, 0.75, 1.0];
+        assert_eq!(
+            samples.map(ease_out_cubic),
+            [0.0, 0.578125, 0.875, 0.984375, 1.0]
+        );
+        assert_eq!(
+            samples.map(ease_in_out_cubic),
+            [0.0, 0.0625, 0.5, 0.9375, 1.0]
+        );
     }
 }
