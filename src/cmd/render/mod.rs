@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 
 use crate::cmd::render::file_writer::OutputFormatExt;
 use crate::{Output, Scene, SceneConstructor};
+use anyhow::{Context, Result, ensure};
 use bevy_app::SubApp;
 use file_writer::{FileWriter, FileWriterBuilder};
 use indicatif::{ProgressState, ProgressStyle};
@@ -60,8 +61,7 @@ pub fn render_scene_output(
 /// A single rendering job: one [`Output`] plus whether capture marks should
 /// be processed after the main pass.
 ///
-/// The CLI currently only creates full-scene jobs. Time-range and still-frame
-/// rendering will extend this type together with the debug rendering commands.
+/// Used for full-scene video exports.
 pub struct RenderJob {
     /// Output settings used for this job.
     pub output: Output,
@@ -175,6 +175,79 @@ pub fn render_scene_job(
     }
 }
 
+/// A position on the scene timeline or in the exported video.
+pub(super) enum StillFrame {
+    Time(f64),
+    Index(u64),
+}
+
+impl StillFrame {
+    pub(super) fn filename(&self, scene: &str) -> String {
+        match self {
+            Self::Time(sec) => format!("{scene}_at_{sec}s.png"),
+            Self::Index(frame) => format!("{scene}_frame_{frame:04}.png"),
+        }
+    }
+
+    fn seconds(&self, total_secs: f64, fps: u32) -> Result<f64> {
+        match *self {
+            Self::Time(sec) => {
+                ensure!(
+                    (0.0..=total_secs).contains(&sec) && sec.is_finite(),
+                    "expected a finite time between 0 and {total_secs} seconds, got {sec}"
+                );
+                Ok(sec)
+            }
+            Self::Index(index) => {
+                let count = frame_count(total_secs, fps);
+                ensure!(
+                    index < count,
+                    "frame {index} is out of range: the scene renders {count} frames at {fps} fps (zero-based)"
+                );
+                Ok(frame_seconds(index, total_secs, fps))
+            }
+        }
+    }
+}
+
+// Keep frame indices identical to the video and its numbered PNG sequence.
+// A duration between frame ticks gets an additional sample at the exact end.
+fn frame_count(total_secs: f64, fps: u32) -> u64 {
+    let raw_frames = total_secs * f64::from(fps);
+    let n = raw_frames.ceil() as u64;
+    if (raw_frames - raw_frames.round()).abs() < 1e-9 {
+        n
+    } else {
+        n + 1
+    }
+}
+
+fn frame_seconds(index: u64, total_secs: f64, fps: u32) -> f64 {
+    (index as f64 / f64::from(fps)).min(total_secs)
+}
+
+pub(super) fn render_still(
+    scene: &Scene,
+    setup: &RenderSetup,
+    output: &Output,
+    frame: StillFrame,
+    path: &Path,
+) -> Result<()> {
+    ensure!(
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
+        "expected a .png output path, got {}",
+        path.display()
+    );
+    let timeline = scene.build_scene();
+    let sec = frame.seconds(timeline.total_secs(), output.fps)?;
+    let mut store = EvaluatedFrame::default();
+    timeline.eval_at_sec(sec, &mut store);
+    let mut worker = RenderWorker::new(scene, setup, output, 1);
+    worker.render_store(&mut store);
+    worker.save_image(0, path)
+}
+
 /// Default logic grid resolution (Hz), per the time model design.
 const DEFAULT_LOGIC_FPS: f64 = 120.0;
 
@@ -228,7 +301,7 @@ pub struct RenderWorker {
 impl RenderWorker {
     /// Creates a new [`RenderWorker`].
     ///
-    /// This checks for or downloads `ffmpeg`, initializes the wgpu context and the
+    /// This initializes the wgpu context and the
     /// render sub-app (configured by `setup`), and configures the video writer from [`Output`].
     ///
     /// # Panics
@@ -237,26 +310,6 @@ impl RenderWorker {
     pub fn new(scene: &Scene, setup: &RenderSetup, output: &Output, buffer_count: usize) -> Self {
         assert!(buffer_count >= 1, "buffer_count must be at least 1");
         let scene_name = scene.name.clone();
-        info!("Checking ffmpeg...");
-        let t = Instant::now();
-        if let Ok(ffmpeg_path) = which::which("ffmpeg") {
-            info!("ffmpeg found at {ffmpeg_path:?}");
-        } else {
-            use std::path::Path;
-
-            info!(
-                "ffmpeg not found from path env, searching in {:?}...",
-                Path::new("./").canonicalize().unwrap()
-            );
-            if Path::new("./ffmpeg").exists() {
-                info!("ffmpeg found at current working directory")
-            } else {
-                info!("ffmpeg not found at current working directory, downloading...");
-                download_ffmpeg("./").expect("failed to download ffmpeg");
-            }
-        }
-        trace!("Check ffmmpeg cost: {:?}", t.elapsed());
-
         let t = Instant::now();
         info!("Creating wgpu context...");
         let ctx = pollster::block_on(WgpuContext::new());
@@ -440,13 +493,18 @@ impl RenderWorker {
     /// Save frame from the given target as a PNG image.
     pub fn save_frame_from(&mut self, target_idx: usize, frame_number: u64) {
         let path = self.save_frame_dir().join(format!("{frame_number:04}.png"));
-        let dir = path.parent().unwrap();
-        if !dir.exists() || !dir.is_dir() {
-            std::fs::create_dir_all(dir).unwrap();
+        self.save_image(target_idx, &path).unwrap();
+    }
+
+    fn save_image(&mut self, target_idx: usize, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)
+                .with_context(|| format!("creating image directory {}", dir.display()))?;
         }
-        // Data is already in cpu buffer after finish_readback, this won't trigger GPU work
-        let buffer = self.render_textures[target_idx].get_rendered_texture_img_buffer(&self.ctx);
-        buffer.save(path).unwrap();
+        self.render_textures[target_idx]
+            .get_rendered_texture_img_buffer(&self.ctx)
+            .save(path)
+            .with_context(|| format!("saving frame to {}", path.display()))
     }
 
     /// Capture frame to image file (sync path, uses target 0).
@@ -462,12 +520,7 @@ impl RenderWorker {
         } else {
             path.to_path_buf()
         };
-        let dir = path.parent().unwrap();
-        if !dir.exists() || !dir.is_dir() {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        let buffer = self.render_textures[0].get_rendered_texture_img_buffer(&self.ctx);
-        buffer.save(path).unwrap();
+        self.save_image(0, &path).unwrap();
     }
 }
 
@@ -518,16 +571,7 @@ impl RanimRenderApp {
         let worker_thread = self.render_worker.take().unwrap().yeet();
 
         let total_secs = evaluator.total_secs();
-        let fps = self.fps as f64;
-        let raw_frames = total_secs * fps;
-        // Add an extra frame to sample the final state exactly,
-        // unless total_secs * fps is already an integer (last frame lands on total_secs).
-        let n = raw_frames.ceil() as u64;
-        let num_frames = if (raw_frames - raw_frames.round()).abs() < 1e-9 {
-            n
-        } else {
-            n + 1
-        };
+        let num_frames = frame_count(total_secs, self.fps);
         let style =             ProgressStyle::with_template(
                 "[{elapsed_precise}] [{wide_bar:.cyan/blue}] frame {human_pos}/{human_len} (eta {eta}) {msg}",
             )
@@ -542,7 +586,7 @@ impl RanimRenderApp {
         span.pb_set_length(num_frames);
 
         (0..num_frames)
-            .map(|f| (f as f64 / fps).min(total_secs))
+            .map(|f| frame_seconds(f, total_secs, self.fps))
             .enumerate()
             .for_each(|(i, sec)| {
                 worker_thread.sync_and_submit(|store| {
@@ -679,7 +723,25 @@ pub fn download_ffmpeg(target_dir: impl AsRef<Path>) -> Result<PathBuf, anyhow::
 
 #[cfg(test)]
 mod tests {
-    use super::render_output_basename;
+    use super::{StillFrame, render_output_basename};
+
+    #[test]
+    fn still_positions_match_export_boundaries() {
+        let frame = |i, duration| StillFrame::Index(i).seconds(duration, 4);
+        assert_eq!(frame(0, 1.0).unwrap(), 0.0);
+        assert_eq!(frame(3, 1.0).unwrap(), 0.75);
+        assert!(frame(4, 1.0).is_err());
+        assert_eq!(frame(5, 1.1).unwrap(), 1.1);
+        assert!(frame(6, 1.1).is_err());
+        assert!(frame(0, 0.0).is_err());
+
+        let at = |sec| StillFrame::Time(sec).seconds(1.0, 4);
+        assert_eq!(at(0.123).unwrap(), 0.123);
+        assert_eq!(at(1.0).unwrap(), 1.0);
+        for invalid in [-0.1, 1.01, f64::NAN, f64::INFINITY] {
+            assert!(at(invalid).is_err());
+        }
+    }
 
     #[test]
     fn render_output_basename_substitutes_template_placeholders() {

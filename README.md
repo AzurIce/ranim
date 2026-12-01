@@ -218,7 +218,7 @@ and select **App**. See [examples](./examples/README.md) for layout and commands
 | --- | --- |
 | `preview [SCENE]` | Interactive native preview; defaults to the first scene |
 | `output [SCENES...]` | Render declared outputs and capture marks; defaults to all scenes |
-| `render <SCENE>` | One default-settings export, ignoring declared outputs and captures |
+| `render <SCENE>` | Export a default-settings video, or a single PNG with `--at SECONDS` or `--frame INDEX` |
 | `app` | Read-only scene browser and retained definition tree inspector |
 | `inspect scenes\|tree\|frame` | Inspect registration, animation trees, or evaluated items |
 
@@ -227,6 +227,7 @@ cargo run -- preview hello
 cargo run -- output hello
 cargo run -- app
 cargo run -- inspect frame hello --at 1.5
+cargo run -- render hello --at 1.5 -o check.png
 cargo run --example hello_ranim -- preview  # repository example
 ```
 

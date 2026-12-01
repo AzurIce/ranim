@@ -1,12 +1,15 @@
 //! The command line interface served by [`run_cli`].
 
+use std::path::PathBuf;
+
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use tracing::{error, info};
 
 use crate::{App, AppExt, Output, RanimApp, Scene, app::render_setup_of};
 
 use super::inspect::{self, InspectCommand};
+use super::render::{StillFrame, render_still};
 
 /// Initialize tracing logging for a project binary.
 ///
@@ -137,6 +140,18 @@ pub fn preview_command(app: RanimApp, scene_name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+#[derive(Args, Debug)]
+#[group(id = "still", multiple = false)]
+struct FrameSelector {
+    /// Render a PNG at this exact scene time in seconds
+    #[arg(long, value_name = "SECONDS")]
+    at: Option<f64>,
+
+    /// Render a PNG of this zero-based frame of the default 60 fps export
+    #[arg(long, value_name = "INDEX")]
+    frame: Option<u64>,
+}
+
 #[derive(Subcommand, Debug)]
 enum Commands {
     /// Browse registered scenes and inspect their animation trees
@@ -155,13 +170,20 @@ enum Commands {
         #[arg(long, default_value_t = 2)]
         buffer_count: usize,
     },
-    /// Render a single scene once with default output settings (`1920x1080`, 60 fps, mp4)
+    /// Render a scene at 1920x1080 as a 60 fps video or a single PNG
     Render {
         /// Scene name to render
         scene: String,
 
+        #[command(flatten)]
+        selector: FrameSelector,
+
+        /// PNG path (defaults to a file named for the scene and position under ./output)
+        #[arg(short, long, value_name = "PATH", requires = "still")]
+        output: Option<PathBuf>,
+
         /// Number of GPU readback buffers (higher = more parallelism, more VRAM)
-        #[arg(long, default_value_t = 2)]
+        #[arg(long, default_value_t = 2, conflicts_with = "still")]
         buffer_count: usize,
     },
     /// Inspect scenes, animation trees, or evaluated frames without rendering
@@ -191,8 +213,27 @@ impl ProjectCli {
             } => output_command(&app, &scenes, buffer_count),
             Commands::Render {
                 scene,
+                selector,
+                output,
                 buffer_count,
-            } => render_command(&app, &scene, buffer_count),
+            } => {
+                let frame = selector
+                    .at
+                    .map(StillFrame::Time)
+                    .or_else(|| selector.frame.map(StillFrame::Index));
+                if let Some(frame) = frame {
+                    let scene = select_scene(&app, Some(&scene))?;
+                    let settings = Output::default();
+                    let path = output.unwrap_or_else(|| {
+                        PathBuf::from(&settings.dir).join(frame.filename(&scene.name))
+                    });
+                    render_still(&scene, &render_setup_of(&app), &settings, frame, &path)?;
+                    println!("{}", path.display());
+                    Ok(())
+                } else {
+                    render_command(&app, &scene, buffer_count)
+                }
+            }
             Commands::Inspect { command } => inspect::inspect_command(&app, command),
         }
     }
@@ -288,9 +329,15 @@ mod tests {
             cli.command,
             Commands::Render {
                 scene,
-                buffer_count: 4
+                buffer_count: 4,
+                ..
             } if scene == "intro"
         ));
+
+        assert!(parse(&["demo", "render", "intro", "--frame", "0", "-o", "frame.png"]).is_ok());
+        assert!(parse(&["demo", "render", "intro", "--at", "1.25"]).is_ok());
+        assert!(parse(&["demo", "render", "intro", "--frame", "0", "--at", "1.25"]).is_err());
+        assert!(parse(&["demo", "render", "intro", "-o", "frame.png"]).is_err());
 
         #[cfg(feature = "cmd-preview")]
         {

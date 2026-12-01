@@ -139,6 +139,9 @@ impl FileWriterBuilder {
             info!("using ffmpeg found from path env");
             Command::new("ffmpeg")
         } else {
+            if !std::path::Path::new("./ffmpeg").exists() {
+                super::download_ffmpeg("./").expect("failed to download ffmpeg");
+            }
             info!("using ffmpeg from current working dir");
             Command::new("./ffmpeg")
         };

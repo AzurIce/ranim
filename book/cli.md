@@ -28,7 +28,7 @@ fn main() {
 <project> <command>
 ├── preview   启动交互预览 app（需要 cmd-preview feature）
 ├── output    渲染场景声明的所有 #[output(...)]（成片输出）
-├── render    用默认输出设置快速渲染一个场景一次（冒烟）
+├── render    按默认设置渲染一个场景的视频，或导出指定帧的 PNG
 ├── app       浏览和检查已注册场景（需要 cmd-app feature）
 └── inspect   不渲染，纯 CPU 检查场景 / 动画树 / 单帧物件
 ```
@@ -141,6 +141,23 @@ output/hello_1920x1080_60/<filename>     TimeMark::Capture 截图
 它**不读取**任何 `#[output(...)]` 声明，也**不处理** `TimeMark::Capture`。适合
 迭代中只想快速看整体效果的情况；正式验收仍应使用 `output`。
 
+### 按时间或帧号导出 PNG
+
+```bash
+cargo run -- render hello --at 1.5 -o check.png
+cargo run -- render hello --frame 90
+```
+
+`--at` 直接采样指定秒数，接受从 0 到场景结束时刻（含）的有限值。
+`--frame` 对应默认 60 fps 视频中从 0 开始的帧号，例如第 90 号帧对应 1.5 秒。
+两者择一。帧号越界会报错；要查看时间线的精确结束状态可用 `--at`。
+
+单帧模式使用项目的渲染插件和一个 GPU 回读缓冲，只渲染一张 1920×1080 PNG，无需 ffmpeg。
+成功后标准输出给出图片路径，可直接交给图片查看工具。
+`-o` / `--output` 接受相对当前工作目录或绝对的 `.png` 路径，自动创建父目录。
+上例分别写入 `check.png` 和 `./output/hello_frame_0090.png`。
+按时间导出的默认路径为 `./output/hello_at_1.5s.png`。
+
 ## `inspect`
 
 纯 CPU 检查，不创建 GPU context，可以在无 GPU 的环境运行。所有子命令支持
@@ -203,6 +220,8 @@ inspect scenes   确认场景与输出配置
 inspect tree     确认动画组织、时间范围、rate_func / enabled
       │
 inspect frame    在关键时刻确认物件、几何、z-order 与颜色（不上 GPU）
+      │
+render --at      对照同一时刻的 PNG，确认实际画面
       │
 render           快速冒烟，看整体效果
       │
