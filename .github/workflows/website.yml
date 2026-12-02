@@ -85,14 +85,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/notist
-          key: notist-${{ runner.os }}-${{ steps.notist-rev.outputs.rev }}
+          key: notist-ssg-${{ runner.os }}-${{ steps.notist-rev.outputs.rev }}
 
       - name: Install locked notist binary
         if: steps.cache-notist.outputs.cache-hit != 'true'
         run: |
           cargo install --git https://github.com/AzurIce/notist \
             --rev "${{ steps.notist-rev.outputs.rev }}" \
-            --locked --no-default-features \
+            --locked --no-default-features --features ssg \
             --root ~/.local/notist \
             notist-cli
 
