@@ -36,40 +36,61 @@
             align-items: center;
             justify-content: space-between;
             gap: 0.35rem;
-            padding: 0.2rem 0.35rem;
+            padding: 0.3rem 0.45rem;
+            border-radius: 0.35rem;
             cursor: pointer;
             list-style: none;
             user-select: none;
+            transition: background-color 0.15s ease;
 
             &::-webkit-details-marker {
                 display: none;
             }
 
+            &:hover {
+                background-color: rgba(0, 0, 0, 0.04);
+            }
+
+            &.active {
+                background-color: rgba(255, 122, 73, 0.15);
+                box-shadow: inset 0 0 0 1px rgba(255, 122, 73, 0.35);
+
+                &::before,
+                .outline-group__title,
+                .outline-group__count {
+                    color: rgb(194, 65, 12);
+                }
+            }
+
             &::before {
                 content: "▸";
+                display: inline-block;
+                width: 0.75rem;
+                text-align: center;
                 font-size: 0.72rem;
+                line-height: 1;
                 color: #9ca3af;
-                transition: transform 0.15s ease;
+                transition: transform 0.15s ease, color 0.15s ease;
                 flex-shrink: 0;
             }
         }
 
-        &[open] > &__summary::before {
+        &[open] > .outline-group__summary::before {
             transform: rotate(90deg);
         }
 
         &__title {
             flex: 1;
-            padding: 0.15rem 0.2rem !important;
-            font-size: 0.78rem !important;
-            font-weight: 700 !important;
+            padding: 0;
+            font-size: 0.8rem;
+            font-weight: 700;
             letter-spacing: 0.01em;
-            color: #374151 !important;
+            color: #374151;
             text-decoration: none;
 
             &:hover {
-                color: #111827 !important;
-                background: transparent !important;
+                color: #111827;
+                background: transparent;
             }
         }
 
@@ -77,7 +98,7 @@
             font-size: 0.7rem;
             color: #9ca3af;
             font-weight: 500;
-            padding: 0 0.25rem;
+            padding: 0 0.2rem;
         }
     }
 
