@@ -33,3 +33,41 @@ impl bevy_app::Plugin for RanimItemsPlugin {
         app.add_plugins((CameraFramePlugin, VItemPlugin, MeshItemPlugin));
     }
 }
+
+#[cfg(all(test, feature = "render"))]
+mod shader_tests {
+    use ranim_render::ShaderRegistry;
+
+    #[test]
+    fn item_wesl_entries_compile_and_mesh_shading_is_overridable() {
+        let mut shaders = ShaderRegistry::with_builtins();
+        crate::vitem::render::register_shaders(&mut shaders);
+        crate::mesh::render::register_shaders(&mut shaders);
+
+        for (entry, expected_fn) in [
+            ("ranim_items::vitem::compute", "fn cs_main"),
+            ("ranim_items::vitem::render", "fn fs_main"),
+            ("ranim_items::mesh::depth", "fn fs_depth"),
+            ("ranim_items::mesh::color", "fn fs_color"),
+        ] {
+            let wgsl = shaders
+                .compile(entry)
+                .unwrap_or_else(|err| panic!("failed to compile `{entry}`:\n{err}"));
+            assert!(wgsl.contains(expected_fn), "{entry} missing {expected_fn}");
+        }
+
+        // Depth pass stays decoupled from OIT (@group(0)) and shading.
+        let depth_wgsl = shaders.compile("ranim_items::mesh::depth").unwrap();
+        assert!(!depth_wgsl.contains("@group(0)"));
+
+        // Overriding `ranim_items::mesh::shading` before `register_shaders` wins over the default.
+        let mut custom = ShaderRegistry::with_builtins();
+        custom.register(
+            "ranim_items::mesh::shading",
+            "import super::base::MeshSurface;\nfn shade(surface: MeshSurface) -> vec4<f32> { return surface.base_color; }",
+        );
+        crate::mesh::render::register_shaders(&mut custom);
+        let unlit_wgsl = custom.compile("ranim_items::mesh::color").unwrap();
+        assert!(!unlit_wgsl.contains("0.35"));
+    }
+}

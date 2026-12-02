@@ -4,9 +4,9 @@ use bevy_ecs::prelude::*;
 
 use super::{RenderVItem, buffer::VItemsBuffer};
 use ranim_render::{
-    ResolutionInfo,
+    ResolutionInfo, ShaderRegistry,
     primitives::viewport::{ViewportBindGroup, ViewportGpuPacket},
-    resource::{GpuResource, OUTPUT_TEXTURE_FORMAT, PipelinesPool},
+    resource::PipelinesPool,
     schedule::{FrameTarget, RenderContext, RenderProfiler},
     utils::WgpuContext,
     world::SceneOrder,
@@ -29,6 +29,7 @@ pub(crate) fn prepare_vitems(
 pub(crate) fn compute(
     mut render: RenderContext,
     ctx: Res<WgpuContext>,
+    shaders: Res<ShaderRegistry>,
     pipelines: Res<PipelinesPool>,
     merged: Res<VItemsBuffer>,
     profiler: Res<RenderProfiler>,
@@ -43,7 +44,8 @@ pub(crate) fn compute(
             timestamp_writes: None,
         });
     profiler.scope_pass("vitem::compute", &mut pass, |pass| {
-        pass.set_pipeline(&pipelines.get_or_init::<VItemComputePipeline>(&ctx));
+        let pipeline = pipelines.get_or_init_with(|| VItemComputePipeline::new(&ctx, &shaders));
+        pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, merged.compute_bind_group.as_ref().unwrap(), &[]);
         pass.dispatch_workgroups(merged.total_points().div_ceil(256), 1, 1);
     });
@@ -53,6 +55,7 @@ pub(crate) fn compute(
 pub(crate) fn depth(
     mut render: RenderContext,
     ctx: Res<WgpuContext>,
+    shaders: Res<ShaderRegistry>,
     pipelines: Res<PipelinesPool>,
     resolution: Res<ResolutionInfo>,
     target: Res<FrameTarget>,
@@ -81,7 +84,8 @@ pub(crate) fn depth(
             multiview_mask: None,
         });
     profiler.scope_pass("vitem::depth", &mut pass, |pass| {
-        pass.set_pipeline(&pipelines.get_or_init::<VItemDepthPipeline>(&ctx));
+        let pipeline = pipelines.get_or_init_with(|| VItemDepthPipeline::new(&ctx, &shaders));
+        pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, resolution.bind_group(), &[]);
         pass.set_bind_group(1, viewport.bind_group(), &[]);
         pass.set_bind_group(2, merged.render_bind_group.as_ref().unwrap(), &[]);
@@ -93,6 +97,7 @@ pub(crate) fn depth(
 pub(crate) fn color(
     mut render: RenderContext,
     ctx: Res<WgpuContext>,
+    shaders: Res<ShaderRegistry>,
     pipelines: Res<PipelinesPool>,
     resolution: Res<ResolutionInfo>,
     target: Res<FrameTarget>,
@@ -103,6 +108,7 @@ pub(crate) fn color(
     if merged.item_count() == 0 {
         return;
     }
+    let format = target.color_format();
     let mut pass = render
         .encoder()
         .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -129,7 +135,9 @@ pub(crate) fn color(
             multiview_mask: None,
         });
     profiler.scope_pass("vitem::color", &mut pass, |pass| {
-        pass.set_pipeline(&pipelines.get_or_init::<VItemColorPipeline>(&ctx));
+        let pipeline =
+            pipelines.get_or_init_with(|| VItemColorPipeline::new(&ctx, &shaders, format));
+        pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, resolution.bind_group(), &[]);
         pass.set_bind_group(1, viewport.bind_group(), &[]);
         pass.set_bind_group(2, merged.render_bind_group.as_ref().unwrap(), &[]);
@@ -150,11 +158,13 @@ impl Deref for VItemComputePipeline {
     }
 }
 
-impl GpuResource for VItemComputePipeline {
-    fn new(ctx: &WgpuContext) -> Self {
-        let module = &ctx
-            .device
-            .create_shader_module(wgpu::include_wgsl!("./shaders/vitem_compute.wgsl"));
+impl VItemComputePipeline {
+    pub fn new(ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
+        let module = &shaders.create_shader_module(
+            ctx,
+            Some("RenderVItem Compute Shader"),
+            "ranim_items::vitem::compute",
+        );
         let layout = ctx
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -189,11 +199,17 @@ impl Deref for VItemColorPipeline {
     }
 }
 
-impl GpuResource for VItemColorPipeline {
-    fn new(ctx: &WgpuContext) -> Self {
-        let module = &ctx
-            .device
-            .create_shader_module(wgpu::include_wgsl!("./shaders/vitem.wgsl"));
+impl VItemColorPipeline {
+    pub fn new(
+        ctx: &WgpuContext,
+        shaders: &ShaderRegistry,
+        color_format: wgpu::TextureFormat,
+    ) -> Self {
+        let module = &shaders.create_shader_module(
+            ctx,
+            Some("RenderVItem Render Shader"),
+            "ranim_items::vitem::render",
+        );
         let layout = ctx
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -221,7 +237,7 @@ impl GpuResource for VItemColorPipeline {
                     entry_point: Some("fs_main"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: OUTPUT_TEXTURE_FORMAT,
+                        format: color_format,
                         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -262,11 +278,13 @@ impl Deref for VItemDepthPipeline {
     }
 }
 
-impl GpuResource for VItemDepthPipeline {
-    fn new(ctx: &WgpuContext) -> Self {
-        let module = &ctx
-            .device
-            .create_shader_module(wgpu::include_wgsl!("./shaders/vitem.wgsl"));
+impl VItemDepthPipeline {
+    pub fn new(ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
+        let module = &shaders.create_shader_module(
+            ctx,
+            Some("RenderVItem Render Shader"),
+            "ranim_items::vitem::render",
+        );
         let layout = ctx
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

@@ -1,41 +1,8 @@
-// === Shared bindings (group 0: resolution/OIT, group 1: camera) ===
-
-@group(0) @binding(0) var<uniform> frame: vec3<u32>;
-@group(0) @binding(1) var<storage, read_write> pixel_count: array<atomic<u32>>;
-@group(0) @binding(2) var<storage, read_write> oit_colors: array<u32>;
-@group(0) @binding(3) var<storage, read_write> oit_depths: array<f32>;
-
-struct CameraUniforms {
-    proj_mat: mat4x4<f32>,
-    view_mat: mat4x4<f32>,
-    half_frame_size: vec2<f32>,
-    // Per-order depth bias epsilon: later items are pulled toward the camera
-    // so coplanar surfaces resolve by scene insertion order.
-    bias_epsilon: f32,
-    _pad: u32,
-}
-@group(1) @binding(0) var<uniform> cam_uniforms: CameraUniforms;
-
-// Pulls a fragment's depth toward the camera by its item's scene order.
-// Within DEPTH_ORDER_SPAN (normalized depth) this makes insertion order the
-// tie-breaker for coplanar surfaces; farther items keep true depth ordering.
-fn ordered_depth(frag_z: f32, order: f32) -> f32 {
-    return frag_z - cam_uniforms.bias_epsilon * order;
-}
+import ranim_render::frame::{FragmentOutput, output_color_or_oit};
+import ranim_render::view::{cam_uniforms, ordered_depth};
+import super::base::{ItemInfo, PlaneData, basis_from_normal};
 
 // === Merged VItem data (group 2) ===
-
-struct ItemInfo {
-    point_offset: u32,
-    point_count: u32,
-    attr_offset: u32,
-    attr_count: u32,
-}
-
-struct PlaneData {
-    normal: vec4<f32>,
-    origin: vec4<f32>,
-}
 
 @group(2) @binding(0) var<storage> item_infos: array<ItemInfo>;
 @group(2) @binding(1) var<storage> planes: array<PlaneData>;
@@ -77,12 +44,7 @@ fn item_stroke_width(info: ItemInfo, anchor_idx: u32) -> f32 {
     return stroke_widths[info.attr_offset + anchor_idx];
 }
 
-// === SDF math (same as original) ===
-
-fn pack_color(color: vec4<f32>) -> u32 {
-    let c = vec4<u32>(color * 255.0);
-    return (c.r) | (c.g << 8u) | (c.b << 16u) | (c.a << 24u);
-}
+// === SDF math ===
 
 fn cross_2d(a: vec2<f32>, b: vec2<f32>) -> f32 {
     return a.x * b.y - a.y * b.x;
@@ -263,43 +225,16 @@ fn render(pos: vec2<f32>, info: ItemInfo) -> vec4<f32> {
 
 // === Fragment shaders ===
 
-struct FragmentOutput {
-    @location(0) color: vec4<f32>,
-    @builtin(frag_depth) depth: f32,
-}
-
 @fragment
 fn fs_main(
     @builtin(position) frag_pos: vec4<f32>,
     @location(0) pos: vec2<f32>,
     @location(1) @interpolate(flat) instance_id: u32,
 ) -> FragmentOutput {
-    var out: FragmentOutput;
     let info = item_infos[instance_id];
     let color = render(pos, info);
     let depth = ordered_depth(frag_pos.z, planes[instance_id].origin.w);
-
-    if (color.a >= 0.99) {
-        out.color = color;
-        out.depth = depth;
-        return out;
-    }
-
-    let coords = vec2<u32>(floor(frag_pos.xy));
-    let pixel_idx = coords.y * frame.x + coords.x;
-
-    let layer_idx = atomicAdd(&pixel_count[pixel_idx], 1u);
-
-    if (layer_idx < frame.z) {
-        let buffer_idx = pixel_idx * frame.z + layer_idx;
-        oit_colors[buffer_idx] = pack_color(color);
-        oit_depths[buffer_idx] = depth;
-    }
-
-    discard;
-    out.color = vec4<f32>(0.0, 0.0, 0.0, 0.0);
-    out.depth = 1.0;
-    return out;
+    return output_color_or_oit(frag_pos, color, depth);
 }
 
 @fragment
@@ -316,18 +251,6 @@ fn fs_depth_only(
     }
 
     return ordered_depth(frag_pos.z, planes[instance_id].origin.w);
-}
-
-struct Basis {
-    u: vec3<f32>,
-    v: vec3<f32>,
-}
-
-fn basis_from_normal(n: vec3<f32>) -> Basis {
-    let arbitrary = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), abs(n.x) > 0.99);
-    let basis_u = normalize(cross(n, arbitrary));
-    let basis_v = cross(n, basis_u);
-    return Basis(basis_u, basis_v);
 }
 
 // === Vertex shader ===

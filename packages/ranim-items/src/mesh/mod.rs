@@ -7,7 +7,7 @@ use ranim_core::{
     anchor::Aabb,
     color::{AlphaColor, Srgb},
     components::{PointVec, rgba::Rgba},
-    glam::DVec3,
+    glam::{DVec2, DVec3},
     traits::{Alignable, ApplyTransform, Empty, FillColor, Interpolatable, Opacity},
 };
 
@@ -61,6 +61,9 @@ pub struct MeshItem {
     /// Per-vertex normals for smooth shading.
     /// All-zero (or empty) → shader falls back to flat shading via `dpdx`/`dpdy`.
     pub vertex_normals: PointVec<DVec3>,
+    /// Per-vertex texture coordinates (`[0, 1] × [0, 1]` by convention).
+    /// Empty or shorter than `points` → padded with `(0, 0)` on upload.
+    pub vertex_uvs: PointVec<DVec2>,
 }
 
 impl MeshItem {
@@ -72,6 +75,7 @@ impl MeshItem {
             triangle_indices: Vec::new(),
             vertex_colors: vec![Rgba::default(); len].into(),
             vertex_normals: vec![DVec3::ZERO; len].into(),
+            vertex_uvs: vec![DVec2::ZERO; len].into(),
         }
     }
 
@@ -83,7 +87,14 @@ impl MeshItem {
             triangle_indices,
             vertex_colors: vec![Rgba::default(); len].into(),
             vertex_normals: vec![DVec3::ZERO; len].into(),
+            vertex_uvs: vec![DVec2::ZERO; len].into(),
         }
+    }
+
+    /// Set per-vertex UV coordinates.
+    pub fn with_uvs(mut self, uvs: Vec<DVec2>) -> Self {
+        self.vertex_uvs = uvs.into();
+        self
     }
 
     /// Set all vertex colors to the same value.
@@ -103,6 +114,7 @@ impl From<MeshItem> for render::RenderMeshItem {
             transform: ranim_core::glam::Mat4::IDENTITY,
             vertex_colors: value.vertex_colors.iter().copied().collect(),
             vertex_normals: value.vertex_normals.iter().map(|n| n.as_vec3()).collect(),
+            vertex_uvs: value.vertex_uvs.iter().map(|uv| uv.as_vec2()).collect(),
         }
     }
 }
@@ -141,12 +153,14 @@ impl Alignable for MeshItem {
         self.points.is_aligned(&other.points)
             && self.vertex_colors.is_aligned(&other.vertex_colors)
             && self.vertex_normals.is_aligned(&other.vertex_normals)
+            && self.vertex_uvs.is_aligned(&other.vertex_uvs)
     }
 
     fn align_with(&mut self, other: &mut Self) {
         self.points.align_with(&mut other.points);
         self.vertex_colors.align_with(&mut other.vertex_colors);
         self.vertex_normals.align_with(&mut other.vertex_normals);
+        self.vertex_uvs.align_with(&mut other.vertex_uvs);
     }
 }
 
@@ -161,6 +175,7 @@ impl Interpolatable for MeshItem {
             },
             vertex_colors: self.vertex_colors.lerp(&target.vertex_colors, t),
             vertex_normals: self.vertex_normals.lerp(&target.vertex_normals, t),
+            vertex_uvs: self.vertex_uvs.lerp(&target.vertex_uvs, t),
         }
     }
 }
@@ -216,6 +231,7 @@ impl Empty for MeshItem {
             triangle_indices: Vec::new(),
             vertex_colors: Vec::new().into(),
             vertex_normals: Vec::new().into(),
+            vertex_uvs: Vec::new().into(),
         }
     }
 }

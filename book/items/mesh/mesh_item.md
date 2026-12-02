@@ -12,6 +12,8 @@ pub struct MeshItem {
     pub vertex_colors: PointVec<Rgba>,
     /// 逐顶点平滑法线；全零时自动回退为 flat shading
     pub vertex_normals: PointVec<DVec3>,
+    /// 逐顶点纹理坐标（[0, 1] x [0, 1] 约定；Surface 与 glTF 导入会自动填充）
+    pub vertex_uvs: PointVec<DVec2>,
 }
 ```
 

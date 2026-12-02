@@ -39,6 +39,7 @@ fn project() -> ranim::RanimApp {
         composable_choreography,
         ellipse,
         extract_vitem_visualize,
+        frosted_wire_glass,
         gltf_showcase,
         hanoi,
         hello_ranim,

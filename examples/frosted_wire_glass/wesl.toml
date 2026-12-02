@@ -1,0 +1,6 @@
+edition = "2026_pre"
+
+[dependencies]
+ranim_render = { path = "../../packages/ranim-render" }
+ranim_items = { path = "../../packages/ranim-items" }
+frosted_wire_glass = { path = "." }

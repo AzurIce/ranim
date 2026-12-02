@@ -19,6 +19,8 @@ pub struct RenderMeshItem {
     pub vertex_colors: Vec<Rgba>,
     /// 逐顶点法线；全零或为空时自动回退到 flat shading
     pub vertex_normals: Vec<Vec3>,
+    /// 逐顶点纹理坐标（@location(4)，默认 [0, 1]^2）
+    pub vertex_uvs: Vec<Vec2>,
 }
 ```
 
@@ -37,3 +39,13 @@ flowchart LR
 1. **`RenderSchedule::Extract`**：`MeshItemPlugin` 注册裸 `MeshItem`、`Surface` 与 `Sphere` 的提取器（`Node<MeshItem>` 或 `Transformed<MeshItem, G>` 则在宿主注册对应完整类型的 `ExtractPlugin` 后递归落到同一提取逻辑）。
 2. **`RenderSchedule::Prepare`（`prepare_mesh_items`）**：查询所有 `(&SceneOrder, &RenderMeshItem)`，按 `SceneOrder` 升序将所有网格的顶点、颜色、法线、重映射后的全局三角形索引合并进 `MeshItemsBuffer`，并为每个顶点记录所属 `mesh_id`（索引对应的 `transform` 矩阵与 `scene_order` 深度偏置）。
 3. **`ViewPhase::Depth` & `ViewPhase::Color`**：分别以 `mesh::depth` 和 `mesh::color` 计时域发起单次合批 `draw_indexed(0..total_indices, 0, 0..1)`。因为所有插件的 `Depth` 均先于 `Color` 执行，三维球体能够准确遮挡后方的矢量文字，半透明布料曲面也能与半透明矢量圆盘在 `ViewPhase::Resolve` 中按真实像素深度正确混合。
+
+## 3. 可插拔着色与自定义光照
+
+`MeshItemColorPipeline` 的片元着色通过 WESL 模块 `ranim_items::mesh::shading` 暴露统一入口：
+
+```wgsl
+fn shade(surface: MeshSurface) -> vec4<f32>
+```
+
+其中 `MeshSurface`（定义于 `ranim_items::mesh::base`）打包了 `world_pos`、`world_normal`、`base_color`、`uv` 与 `mesh_id`。当渲染世界中安装了 `LightingBindings` Resource 时，`MeshItemColorPipeline` 会自动将其绑定到 `@group(1)`（替代仅含相机的默认绑定组）；因此外部光照插件只需提供 `LightingBindings` 并通过 `ShaderRegistry::register("ranim_items::mesh::shading", ...)` 覆写着色函数，即可为全部 `MeshItem` 替换光照模型（完整范例见 `examples/frosted_wire_glass`）。

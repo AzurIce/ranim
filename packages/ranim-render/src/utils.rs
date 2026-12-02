@@ -53,8 +53,10 @@ impl WgpuContext {
     }
 }
 
+/// A typed single-value GPU buffer (typically a uniform buffer) backed by a
+/// CPU mirror and instrumented by the upload probe.
 #[allow(unused)]
-pub(crate) struct WgpuBuffer<T: bytemuck::Pod + bytemuck::Zeroable + Debug> {
+pub struct WgpuBuffer<T: bytemuck::Pod + bytemuck::Zeroable + Debug> {
     label: Option<&'static str>,
     buffer: wgpu::Buffer,
     usage: wgpu::BufferUsages,
@@ -69,7 +71,8 @@ impl<T: bytemuck::Pod + bytemuck::Zeroable + Debug> AsRef<wgpu::Buffer> for Wgpu
 
 #[allow(unused)]
 impl<T: bytemuck::Pod + bytemuck::Zeroable + Debug> WgpuBuffer<T> {
-    pub(crate) fn new_init(
+    /// Allocate and initialize a typed GPU buffer with `data`.
+    pub fn new_init(
         ctx: &WgpuContext,
         label: Option<&'static str>,
         usage: wgpu::BufferUsages,
@@ -94,11 +97,18 @@ impl<T: bytemuck::Pod + bytemuck::Zeroable + Debug> WgpuBuffer<T> {
         }
     }
 
-    pub(crate) fn get(&self) -> &T {
+    /// Borrow the underlying [`wgpu::Buffer`].
+    pub fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
+    }
+
+    /// Borrow the CPU-side cached value.
+    pub fn get(&self) -> &T {
         &self.inner
     }
 
-    pub(crate) fn set(&mut self, ctx: &WgpuContext, data: T) {
+    /// Upload a new value to the GPU buffer.
+    pub fn set(&mut self, ctx: &WgpuContext, data: T) {
         let start = Instant::now();
         {
             let mut view = ctx

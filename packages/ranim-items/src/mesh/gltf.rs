@@ -354,11 +354,20 @@ where
         None => vec![Rgba::default(); points.len()],
     };
 
+    let vertex_uvs: Vec<ranim_core::glam::DVec2> = match reader.read_tex_coords(0) {
+        Some(uvs) => uvs
+            .into_f32()
+            .map(|uv| ranim_core::glam::dvec2(uv[0] as f64, uv[1] as f64))
+            .collect(),
+        None => vec![ranim_core::glam::DVec2::ZERO; points.len()],
+    };
+
     MeshItem {
         points: points.into(),
         triangle_indices,
         vertex_colors: vertex_colors.into(),
         vertex_normals: vertex_normals.into(),
+        vertex_uvs: vertex_uvs.into(),
     }
 }
 

@@ -1,0 +1,5 @@
+edition = "2026_pre"
+
+[dependencies]
+ranim_render = { path = "../ranim-render" }
+ranim_items = { path = "." }

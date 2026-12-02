@@ -200,11 +200,13 @@ impl ranim::render::extract::Extract for ClothState {
         }
 
         let vertex_colors = vec![Rgba::from(manim::WHITE.with_alpha(1.0)); points.len()];
+        let vertex_uvs = vec![ranim::glam::DVec2::ZERO; points.len()];
         let cloth = MeshItem {
             points: points.into(),
             triangle_indices: self.cloth_indices.clone(),
             vertex_colors: vertex_colors.into(),
             vertex_normals: normals.into(),
+            vertex_uvs: vertex_uvs.into(),
         };
 
         let ball = self

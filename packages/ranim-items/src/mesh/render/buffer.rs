@@ -1,7 +1,7 @@
 use super::RenderMeshItem;
 use bytemuck::{Pod, Zeroable};
 use ranim_core::components::rgba::Rgba;
-use ranim_core::glam::Vec3;
+use ranim_core::glam::{Vec2, Vec3};
 use ranim_render::utils::{WgpuContext, WgpuVecBuffer};
 
 #[repr(C)]
@@ -20,6 +20,8 @@ pub struct MeshItemsBuffer {
     pub(crate) vertex_colors_buffer: WgpuVecBuffer<Rgba>,
     /// Per-vertex normals (vertex buffer) — all-zero → flat shading fallback
     pub(crate) vertex_normals_buffer: WgpuVecBuffer<Vec3>,
+    /// Per-vertex UVs (vertex buffer)
+    pub(crate) vertex_uvs_buffer: WgpuVecBuffer<Vec2>,
     /// Merged triangle indices (index buffer)
     pub(crate) indices_buffer: WgpuVecBuffer<u32>,
 
@@ -57,6 +59,7 @@ impl MeshItemsBuffer {
                 vertex_usage,
                 1,
             ),
+            vertex_uvs_buffer: WgpuVecBuffer::new(ctx, Some("MeshVertexUvs"), vertex_usage, 1),
             indices_buffer: WgpuVecBuffer::new(ctx, Some("MeshIndices"), index_usage, 1),
             transforms_buffer: WgpuVecBuffer::new(ctx, Some("MeshTransforms"), storage_ro, 1),
             orders_buffer: WgpuVecBuffer::new(ctx, Some("MeshOrders"), storage_ro, 1),
@@ -93,6 +96,7 @@ impl MeshItemsBuffer {
         let mut all_mesh_ids = Vec::with_capacity(total_vertices);
         let mut all_vertex_colors = Vec::with_capacity(total_vertices);
         let mut all_vertex_normals = Vec::with_capacity(total_vertices);
+        let mut all_vertex_uvs = Vec::with_capacity(total_vertices);
         let mut all_indices = Vec::with_capacity(total_indices);
 
         let mut vertex_offset: u32 = 0;
@@ -120,6 +124,16 @@ impl MeshItemsBuffer {
                     .extend(std::iter::repeat_n(Vec3::ZERO, vc as usize - normals_len));
             }
 
+            // Pad UVs with zero if shorter than points
+            let uvs = &mesh.vertex_uvs;
+            let uvs_len = uvs.len();
+            if uvs_len >= vc as usize {
+                all_vertex_uvs.extend_from_slice(&uvs[..vc as usize]);
+            } else {
+                all_vertex_uvs.extend_from_slice(uvs);
+                all_vertex_uvs.extend(std::iter::repeat_n(Vec2::ZERO, vc as usize - uvs_len));
+            }
+
             all_indices.extend(mesh.triangle_indices.iter().map(|&i| i + vertex_offset));
 
             vertex_offset += vc;
@@ -134,6 +148,7 @@ impl MeshItemsBuffer {
         self.mesh_ids_buffer.set(ctx, &all_mesh_ids);
         self.vertex_colors_buffer.set(ctx, &all_vertex_colors);
         self.vertex_normals_buffer.set(ctx, &all_vertex_normals);
+        self.vertex_uvs_buffer.set(ctx, &all_vertex_uvs);
         self.indices_buffer.set(ctx, &all_indices);
 
         // Storage buffers (bind group recreated on realloc)
@@ -153,7 +168,7 @@ impl MeshItemsBuffer {
         self.total_indices
     }
 
-    pub fn vertex_buffer_layouts() -> [wgpu::VertexBufferLayout<'static>; 4] {
+    pub fn vertex_buffer_layouts() -> [wgpu::VertexBufferLayout<'static>; 5] {
         [
             // Slot 0: positions (vec3<f32>)
             wgpu::VertexBufferLayout {
@@ -193,6 +208,16 @@ impl MeshItemsBuffer {
                     format: wgpu::VertexFormat::Float32x3,
                     offset: 0,
                     shader_location: 3,
+                }],
+            },
+            // Slot 4: vertex_uv (vec2<f32>)
+            wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Vec2>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &[wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: 0,
+                    shader_location: 4,
                 }],
             },
         ]
