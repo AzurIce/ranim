@@ -371,26 +371,38 @@ path = "examples/frosted_wire_glass/main.rs"
 required-features = ["anims", "render"]
 
 # MARK: Website Example Metadata
+# 1. 入门与基础 (basics)
 [package.metadata.example.hello_ranim]
-category = "getting_started"
+category = "basics"
 title = "Hello Ranim"
 description = "最简入门场景：创建图形、变换与淡出动画"
 
 [package.metadata.example.basic]
-category = "getting_started"
+category = "basics"
 title = "Basic"
 description = "基础图元、文本与常用动画配方组合"
 
+[package.metadata.example.composable_choreography]
+category = "basics"
+title = "Composable Choreography"
+description = "保留式动画工厂与嵌套 seq! / stack! 组合编排"
+
+[package.metadata.example.animating_pi]
+category = "basics"
+title = "Animating Pi"
+description = "10×10 π 符号网格的复指数映射（z → exp(z)）变形动画"
+
 [package.metadata.example.palettes]
-category = "getting_started"
+category = "basics"
 title = "Palettes"
 description = "内置 Manim 与常用调色板色彩展示"
 
 [package.metadata.example.output_formats]
-category = "getting_started"
+category = "basics"
 title = "Output Formats"
 description = "同时导出 MP4、WebM 与 GIF 多种视频格式"
 
+# 2. 2D 矢量与排版 (2d)
 [package.metadata.example.arc]
 category = "2d"
 title = "Arc"
@@ -411,6 +423,16 @@ category = "2d"
 title = "Regular Polygon"
 description = "正多边形顶点构造与形态变化"
 
+[package.metadata.example.aabb]
+category = "2d"
+title = "AABB"
+description = "16 种 2D 几何原语旋转与实时 AABB 包围盒可视化"
+
+[package.metadata.example.ranim_logo]
+category = "2d"
+title = "Ranim Logo"
+description = "Ranim 标志矢量绘制与路径编排"
+
 [package.metadata.example.text_item]
 category = "2d"
 title = "Text Item"
@@ -419,42 +441,28 @@ description = "基于 Typst 的中英文矢量排版与书写动画"
 [package.metadata.example.typst_timer]
 category = "2d"
 title = "Typst Timer"
-description = "动态 Typst 公式与实时计时器渲染"
+description = "对比字形图集与逐帧重编译的动态 Typst 计时器"
 
-[package.metadata.example.ranim_logo]
-category = "2d"
-title = "Ranim Logo"
-description = "Ranim 标志矢量绘制与路径编排"
-
-[package.metadata.example.frosted_wire_glass]
+# 3. 3D 网格与相机 (3d)
+[package.metadata.example.tetrahedron_spheres]
 category = "3d"
-title = "Frosted Wire Glass"
-description = "三轴渲染扩展综合样例：自定义光照、深度感知压花夹丝玻璃（含雨滴）与后处理"
-
-[package.metadata.example.gltf_showcase]
-category = "3d"
-title = "glTF Showcase"
-description = "glTF 3D 模型场景树导入与平滑光照渲染"
+title = "Tetrahedron Spheres"
+description = "正四面体与平滑球体三维几何组合及刚体公转"
 
 [package.metadata.example.mesh_morph]
 category = "3d"
 title = "Mesh Morph"
-description = "三维参数曲面跨拓扑连续变形动画"
+description = "三维参数曲面（球体→环面→圆盘）跨拓扑连续变形"
 
 [package.metadata.example.perlin_terrain]
 category = "3d"
 title = "Perlin Terrain"
 description = "程序化柏林噪声、分形与水力侵蚀三维地形"
 
-[package.metadata.example.cloth_wrap]
+[package.metadata.example.gltf_showcase]
 category = "3d"
-title = "Cloth Wrap"
-description = "半透明三维布料曲面与 OIT 混合展示"
-
-[package.metadata.example.tetrahedron_spheres]
-category = "3d"
-title = "Tetrahedron Spheres"
-description = "正四面体与平滑球体三维几何组合"
+title = "glTF Showcase"
+description = "glTF 3D 模型场景树导入与平滑光照渲染"
 
 [package.metadata.example.perspective_blend]
 category = "3d"
@@ -466,51 +474,44 @@ category = "3d"
 title = "Z-Fighting & Order"
 description = "共面深度偏置、景深精度与半透明混合验证"
 
-[package.metadata.example.composable_choreography]
-category = "animation"
-title = "Composable Choreography"
-description = "保留式动画定义、串并联编排与错峰节奏控制"
+# 4. 物理与迭代模拟 (simulation)
+[package.metadata.example.iterative_spring]
+category = "simulation"
+title = "Iterative Spring"
+description = "基于 Iterative 闭包的弹簧阻尼动力学步进动画"
 
+[package.metadata.example.nbody]
+category = "simulation"
+title = "N-Body Simulation"
+description = "迭代物理步进驱动的多体引力模拟"
+
+[package.metadata.example.cloth_wrap]
+category = "simulation"
+title = "Cloth Wrap"
+description = "基于 Iterative 的无重力弹簧布料球体碰撞模拟"
+
+[package.metadata.example.solar_system]
+category = "simulation"
+title = "Solar System"
+description = "三维太阳系轨道运行与统一轨道求值器"
+
+# 5. 算法可视化 (algorithms)
 [package.metadata.example.bubble_sort]
-category = "animation"
+category = "algorithms"
 title = "Bubble Sort"
 description = "冒泡排序过程可视化与时间线编排"
 
 [package.metadata.example.selective_sort]
-category = "animation"
+category = "algorithms"
 title = "Selection Sort"
 description = "选择排序算法步骤动画演示"
 
 [package.metadata.example.hanoi]
-category = "animation"
+category = "algorithms"
 title = "Tower of Hanoi"
 description = "汉诺塔递归求解动画演示"
 
-[package.metadata.example.aabb]
-category = "animation"
-title = "AABB"
-description = "实时包围盒计算与变换跟踪可视化"
-
-[package.metadata.example.animating_pi]
-category = "animation"
-title = "Animating Pi"
-description = "圆周率近似过程与数学公式同步动画"
-
-[package.metadata.example.nbody]
-category = "animation"
-title = "N-Body Simulation"
-description = "迭代物理步进驱动的多体引力模拟"
-
-[package.metadata.example.iterative_spring]
-category = "animation"
-title = "Iterative Spring"
-description = "弹簧阻尼动力学迭代求值动画"
-
-[package.metadata.example.solar_system]
-category = "animation"
-title = "Solar System"
-description = "三维太阳系轨道运行与相机跟随"
-
+# 6. 音频与音画同步 (audio)
 [package.metadata.example.audio_demo]
 category = "audio"
 title = "Audio Demo"
@@ -521,10 +522,16 @@ category = "audio"
 title = "MIDI Visualizer"
 description = "MIDI 乐谱解析、合成音频与滚动钢琴卷帘可视化"
 
+# 7. 渲染扩展与着色器 (rendering)
 [package.metadata.example.extract_vitem_visualize]
-category = "audio"
+category = "rendering"
 title = "Extract VItem Visualize"
-description = "VItem 控制点提取与矢量路径结构剖析"
+description = "Level 1 渲染扩展：自定义 Extract 同时可视化 VItem 贝塞尔控制点与手柄"
+
+[package.metadata.example.frosted_wire_glass]
+category = "rendering"
+title = "Frosted Wire Glass"
+description = "Level 3 三轴渲染扩展：自定义光照、深度感知压花夹丝玻璃（含雨滴）与后处理"
 
 # MARK: Doc & Book Examples
 [[example]]

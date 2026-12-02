@@ -28,10 +28,10 @@
 //! command does not compile WASM, render scenes, upload media or change render
 //! provenance; it only prepares the site's documents, data and browser assets.
 use crate::{
-    Example, OutputFile, PREVIEW_COMPONENTS, get_examples, render_state::RenderState,
-    rewrite_readme_links, shadow::Shadow, split_output_files,
+    get_examples, render_state::RenderState, rewrite_readme_links, shadow::Shadow,
+    split_output_files, Example, OutputFile, PREVIEW_COMPONENTS,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -122,30 +122,36 @@ struct CategoryEntry {
 
 fn category_meta(slug: &str) -> (usize, String, &'static str) {
     match slug {
-        "getting_started" => (
+        "basics" => (
             0,
             "入门与基础".into(),
-            "快速了解场景编排、调色板与多格式导出",
+            "基础场景、组合式编排、复变映射、调色板与多格式导出",
         ),
         "2d" => (
             1,
             "2D 矢量与排版".into(),
-            "二次贝塞尔几何、文字与 Typst 数学公式",
+            "二次贝塞尔几何原语、包围盒、文字与 Typst 数学公式",
         ),
         "3d" => (
             2,
-            "3D 网格与着色器".into(),
-            "参数曲面、glTF 模型、深度精度与自定义渲染管线扩展",
+            "3D 网格与相机".into(),
+            "参数曲面、glTF 模型、透视投影与深度顺序",
         ),
-        "animation" => (
+        "simulation" => (
             3,
-            "动画编排与模拟".into(),
-            "组合式动画、迭代物理模拟与算法可视化",
+            "物理与迭代模拟".into(),
+            "基于 Iterative 状态步进的弹簧、多体、布料与轨道模拟",
         ),
-        "audio" => (
+        "algorithms" => (
             4,
-            "音频与引擎机制".into(),
-            "音频平面、MIDI 同步与提取管线可视化",
+            "算法可视化".into(),
+            "排序、汉诺塔等经典算法与数据结构动画",
+        ),
+        "audio" => (5, "音频与音画同步".into(), "音频平面合成与 MIDI 时间线同步"),
+        "rendering" => (
+            6,
+            "渲染扩展与着色器".into(),
+            "自定义 Extract、ECS 渲染插件、WESL 着色器与后处理",
         ),
         other => (99, other.to_string(), ""),
     }
@@ -505,7 +511,7 @@ fn page(example: &Example, shadow: &Shadow) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RunStatus, clean_website_examples};
+    use crate::{clean_website_examples, RunStatus};
 
     struct Fixture(PathBuf);
     impl Fixture {
@@ -616,12 +622,10 @@ path = "examples/hidden/main.rs"
         assert!(page.contains("https://media.objects.example/fixture/objects/sha256/aa/"));
         assert_eq!(result.data["custom"]["value"], 42);
         assert!(result.data.contains_key("hidden"));
-        assert!(
-            result.data["foo"]["code"]
-                .as_str()
-                .unwrap()
-                .contains("pub fn original()")
-        );
+        assert!(result.data["foo"]["code"]
+            .as_str()
+            .unwrap()
+            .contains("pub fn original()"));
         let sources = result.data["foo"]["sources"].as_array().unwrap();
         assert_eq!(sources.len(), 2);
         assert_eq!(sources[0]["name"], "scenes.rs");
@@ -637,12 +641,10 @@ path = "examples/hidden/main.rs"
         assert_eq!(result.data["foo"]["wasm"], false);
         assert!(!fixture.0.join("website/content/examples").exists());
         assert!(!fixture.0.join("website/data").exists());
-        assert!(
-            !fixture
-                .0
-                .join("website/static/examples/foo/movie.mp4")
-                .exists()
-        );
+        assert!(!fixture
+            .0
+            .join("website/static/examples/foo/movie.mp4")
+            .exists());
         let asset = fixture.0.join("website/static/examples/foo/chart.png");
         let modified = asset.metadata().unwrap().modified().unwrap();
         prepare(&fixture.0, SiteInput::default()).unwrap();
@@ -673,19 +675,15 @@ path = "examples/hidden/main.rs"
         );
         let input = prepare(&fixture.0, SiteInput::default()).unwrap();
         assert_eq!(input.data["foo"]["hash"], examples[0].hash);
-        assert!(
-            input.data["foo"]["code"]
-                .as_str()
-                .unwrap()
-                .contains("pub fn updated()")
-        );
+        assert!(input.data["foo"]["code"]
+            .as_str()
+            .unwrap()
+            .contains("pub fn updated()"));
         assert_eq!(input.data["foo"]["wasm"], true);
         assert_eq!(fs::read(state).unwrap(), before);
-        assert!(
-            !RenderState::load(&fixture.0)
-                .unwrap()
-                .is_current(&get_examples(&fixture.0).unwrap()[0])
-        );
+        assert!(!RenderState::load(&fixture.0)
+            .unwrap()
+            .is_current(&get_examples(&fixture.0).unwrap()[0]));
         assert!(!fixture.0.join("website/data").exists());
     }
 
@@ -716,18 +714,14 @@ path = "examples/hidden/main.rs"
         assert_eq!(stats.renders, 1);
         assert_eq!(stats.outputs, 1);
         assert!(!fixture.0.join("website/static/examples/foo").exists());
-        assert!(
-            fixture
-                .0
-                .join("website/static/examples/hidden/pkg/app.js")
-                .exists()
-        );
-        assert!(
-            !RenderState::load(&fixture.0)
-                .unwrap()
-                .hashes
-                .contains_key("foo")
-        );
+        assert!(fixture
+            .0
+            .join("website/static/examples/hidden/pkg/app.js")
+            .exists());
+        assert!(!RenderState::load(&fixture.0)
+            .unwrap()
+            .hashes
+            .contains_key("foo"));
     }
 
     fn responses(requests: &[Value]) -> Vec<Value> {
@@ -754,11 +748,9 @@ path = "examples/hidden/main.rs"
         assert_eq!(output[0]["version"], 2);
         assert_eq!(output[0]["event"], "before_compile");
         assert_eq!(output[0]["documents"]["index.md"], "Home");
-        assert!(
-            output[0]["documents"]
-                .get("examples/geometry/foo.md")
-                .is_some()
-        );
+        assert!(output[0]["documents"]
+            .get("examples/geometry/foo.md")
+            .is_some());
         assert!(output[0].get("data").is_none());
         assert!(output[0].get("files").is_none());
         assert!(output[0].get("input").is_none());
@@ -779,11 +771,9 @@ path = "examples/hidden/main.rs"
             output[1]["files"].as_object().unwrap().len(),
             PREVIEW_COMPONENTS.len() + 2
         );
-        assert!(
-            output
-                .iter()
-                .all(|response| response.get("errors").is_none())
-        );
+        assert!(output
+            .iter()
+            .all(|response| response.get("errors").is_none()));
 
         let mut without_files = fixture.template_request();
         without_files.as_object_mut().unwrap().remove("files");
@@ -816,12 +806,10 @@ path = "examples/hidden/main.rs"
         let mut invalid = fixture.template_request();
         invalid["documents"] = serde_json::json!({});
         let output = responses(&[fixture.request(), invalid]);
-        assert!(
-            output[1]["errors"][0]
-                .as_str()
-                .unwrap()
-                .contains("unknown field")
-        );
+        assert!(output[1]["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("unknown field"));
     }
 
     #[test]
@@ -846,12 +834,10 @@ path = "examples/hidden/main.rs"
         }
         let other = Fixture::new();
         let output = responses(&[fixture.request(), other.template_request()]);
-        assert!(
-            output[1]["errors"][0]
-                .as_str()
-                .unwrap()
-                .contains("root changed")
-        );
+        assert!(output[1]["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("root changed"));
     }
 
     #[test]
@@ -863,12 +849,10 @@ path = "examples/hidden/main.rs"
         );
         let output = responses(&[fixture.request(), fixture.template_request()]);
         assert_eq!(output.len(), 1);
-        assert!(
-            output[0]["errors"][0]
-                .as_str()
-                .unwrap()
-                .contains("unsupported oid")
-        );
+        assert!(output[0]["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("unsupported oid"));
         for input in [
             serde_json::to_vec(&fixture.request()).unwrap(),
             b"not json\n".to_vec(),
