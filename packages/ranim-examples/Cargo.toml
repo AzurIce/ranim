@@ -25,6 +25,7 @@ required-features = ["cmd-app"]
 [dependencies]
 anyhow = { version = "1.0.104", optional = true }
 bevy_app.workspace = true
+bevy_ecs.workspace = true
 ranim = { workspace = true, features = ["anims", "items", "typst", "gltf"] }
 ranim-core.workspace = true
 ranim-items.workspace = true

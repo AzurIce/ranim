@@ -5699,6 +5699,7 @@ version = "0.2.1"
 dependencies = [
  "anyhow",
  "bevy_app",
+ "bevy_ecs",
  "getrandom 0.4.3",
  "itertools 0.15.0",
  "midly",

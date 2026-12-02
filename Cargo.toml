@@ -365,6 +365,11 @@ name = "solar_system"
 path = "examples/solar_system/main.rs"
 required-features = ["anims", "render", "typst"]
 
+[[example]]
+name = "frosted_wire_glass"
+path = "examples/frosted_wire_glass/main.rs"
+required-features = ["anims", "render"]
+
 # MARK: Doc & Book Examples
 [[example]]
 name = "doc_transformed"

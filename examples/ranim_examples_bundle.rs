@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 #![allow(dead_code)]
 #![allow(unused_imports)]
 #![allow(rustdoc::private_intra_doc_links)]
@@ -31,6 +32,8 @@ pub mod composable_choreography;
 pub mod ellipse;
 #[path = "extract_vitem_visualize/scenes.rs"]
 pub mod extract_vitem_visualize;
+#[path = "frosted_wire_glass/scenes.rs"]
+pub mod frosted_wire_glass;
 #[path = "gltf_showcase/scenes.rs"]
 pub mod gltf_showcase;
 #[path = "hanoi/scenes.rs"]

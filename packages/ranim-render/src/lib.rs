@@ -34,9 +34,13 @@ use bevy_ecs::prelude::*;
 use glam::{UVec3, uvec3};
 use ranim_core::frame::EvaluatedFrame;
 
+pub use bevy_app;
+pub use bevy_ecs;
+pub use bytemuck;
 pub use primitives::viewport::LightingBindings;
 pub use setup::RenderSetup;
 pub use shader::ShaderRegistry;
+pub use wgpu;
 
 use crate::{
     primitives::viewport::{ViewportGpuPacket, ViewportUniform},
