@@ -370,6 +370,162 @@ name = "frosted_wire_glass"
 path = "examples/frosted_wire_glass/main.rs"
 required-features = ["anims", "render"]
 
+# MARK: Website Example Metadata
+[package.metadata.example.hello_ranim]
+category = "getting_started"
+title = "Hello Ranim"
+description = "最简入门场景：创建图形、变换与淡出动画"
+
+[package.metadata.example.basic]
+category = "getting_started"
+title = "Basic"
+description = "基础图元、文本与常用动画配方组合"
+
+[package.metadata.example.palettes]
+category = "getting_started"
+title = "Palettes"
+description = "内置 Manim 与常用调色板色彩展示"
+
+[package.metadata.example.output_formats]
+category = "getting_started"
+title = "Output Formats"
+description = "同时导出 MP4、WebM 与 GIF 多种视频格式"
+
+[package.metadata.example.arc]
+category = "2d"
+title = "Arc"
+description = "圆弧原语构造与角度/半径动画"
+
+[package.metadata.example.arc_between_points]
+category = "2d"
+title = "Arc Between Points"
+description = "两点间圆弧连接与曲率控制"
+
+[package.metadata.example.ellipse]
+category = "2d"
+title = "Ellipse"
+description = "椭圆几何原语与描边填充过渡"
+
+[package.metadata.example.regular_polygon]
+category = "2d"
+title = "Regular Polygon"
+description = "正多边形顶点构造与形态变化"
+
+[package.metadata.example.text_item]
+category = "2d"
+title = "Text Item"
+description = "基于 Typst 的中英文矢量排版与书写动画"
+
+[package.metadata.example.typst_timer]
+category = "2d"
+title = "Typst Timer"
+description = "动态 Typst 公式与实时计时器渲染"
+
+[package.metadata.example.ranim_logo]
+category = "2d"
+title = "Ranim Logo"
+description = "Ranim 标志矢量绘制与路径编排"
+
+[package.metadata.example.frosted_wire_glass]
+category = "3d"
+title = "Frosted Wire Glass"
+description = "三轴渲染扩展综合样例：自定义光照、深度感知压花夹丝玻璃（含雨滴）与后处理"
+
+[package.metadata.example.gltf_showcase]
+category = "3d"
+title = "glTF Showcase"
+description = "glTF 3D 模型场景树导入与平滑光照渲染"
+
+[package.metadata.example.mesh_morph]
+category = "3d"
+title = "Mesh Morph"
+description = "三维参数曲面跨拓扑连续变形动画"
+
+[package.metadata.example.perlin_terrain]
+category = "3d"
+title = "Perlin Terrain"
+description = "程序化柏林噪声、分形与水力侵蚀三维地形"
+
+[package.metadata.example.cloth_wrap]
+category = "3d"
+title = "Cloth Wrap"
+description = "半透明三维布料曲面与 OIT 混合展示"
+
+[package.metadata.example.tetrahedron_spheres]
+category = "3d"
+title = "Tetrahedron Spheres"
+description = "正四面体与平滑球体三维几何组合"
+
+[package.metadata.example.perspective_blend]
+category = "3d"
+title = "Perspective Blend"
+description = "正交投影与透视投影平滑过渡"
+
+[package.metadata.example.z_fighting]
+category = "3d"
+title = "Z-Fighting & Order"
+description = "共面深度偏置、景深精度与半透明混合验证"
+
+[package.metadata.example.composable_choreography]
+category = "animation"
+title = "Composable Choreography"
+description = "保留式动画定义、串并联编排与错峰节奏控制"
+
+[package.metadata.example.bubble_sort]
+category = "animation"
+title = "Bubble Sort"
+description = "冒泡排序过程可视化与时间线编排"
+
+[package.metadata.example.selective_sort]
+category = "animation"
+title = "Selection Sort"
+description = "选择排序算法步骤动画演示"
+
+[package.metadata.example.hanoi]
+category = "animation"
+title = "Tower of Hanoi"
+description = "汉诺塔递归求解动画演示"
+
+[package.metadata.example.aabb]
+category = "animation"
+title = "AABB"
+description = "实时包围盒计算与变换跟踪可视化"
+
+[package.metadata.example.animating_pi]
+category = "animation"
+title = "Animating Pi"
+description = "圆周率近似过程与数学公式同步动画"
+
+[package.metadata.example.nbody]
+category = "animation"
+title = "N-Body Simulation"
+description = "迭代物理步进驱动的多体引力模拟"
+
+[package.metadata.example.iterative_spring]
+category = "animation"
+title = "Iterative Spring"
+description = "弹簧阻尼动力学迭代求值动画"
+
+[package.metadata.example.solar_system]
+category = "animation"
+title = "Solar System"
+description = "三维太阳系轨道运行与相机跟随"
+
+[package.metadata.example.audio_demo]
+category = "audio"
+title = "Audio Demo"
+description = "音频平面合成与音画时间线同步"
+
+[package.metadata.example.midi_visualizer]
+category = "audio"
+title = "MIDI Visualizer"
+description = "MIDI 乐谱解析、合成音频与滚动钢琴卷帘可视化"
+
+[package.metadata.example.extract_vitem_visualize]
+category = "audio"
+title = "Extract VItem Visualize"
+description = "VItem 控制点提取与矢量路径结构剖析"
+
 # MARK: Doc & Book Examples
 [[example]]
 name = "doc_transformed"

@@ -1,24 +1,41 @@
-<sl-tab-group>
-  {% if example.output_files %}<sl-tab slot="nav" panel="preview">Preview</sl-tab>{% endif %}
-  {% if example.wasm %}<sl-tab slot="nav" panel="app">App</sl-tab>{% endif %}
-  {% if example.output_files %}
-    <sl-tab-panel name="preview">
-      {% for output in example.output_files %}
-        {% if output.kind is starting_with(pat='video/') %}<video controls><source src="{{output.url}}" type="{{output.kind}}">您的浏览器不支持视频标签。</video>
-        {% else %}<img src="{{output.url}}" alt="{{example.name}} 示例输出">{% endif %}
-      {% endfor %}
-    </sl-tab-panel>
-  {% endif %}
-  {% if example.wasm %}
-    <sl-tab-panel name="app">
-      <div class="ranim-preview">
-        <ranim-viewport src="{{url(path='examples/' ~ example.name ~ '/pkg/ranim_example.js')}}"></ranim-viewport>
-        <ranim-controls></ranim-controls>
-      </div>
-    </sl-tab-panel>
-  {% endif %}
-</sl-tab-group>
-{% for source in example.sources %}
-<p><code>{{source.name}}</code>（{{source.label}}）</p>
-<pre><code class="language-rust">{{source.code}}</code></pre>
+{% set_global has_video = false %}
+{% for output in example.output_files %}
+  {% if output.kind is starting_with(pat='video/') %}{% set_global has_video = true %}{% endif %}
 {% endfor %}
+<section id="preview" class="example-stage">
+  <sl-tab-group class="example-stage__tabs">
+    {% if example.output_files %}<sl-tab slot="nav" panel="preview">Preview</sl-tab>{% endif %}
+    {% if example.wasm %}<sl-tab slot="nav" panel="app">Interactive App</sl-tab>{% endif %}
+    {% if example.output_files %}
+      <sl-tab-panel name="preview">
+        <div class="example-stage__media">
+          {% for output in example.output_files %}
+            {% if output.kind is starting_with(pat='video/') %}
+              <video controls playsinline preload="metadata"{% if example.preview_imgs and loop.first %} poster="{{example.preview_imgs[0]}}"{% endif %}>
+                <source src="{{output.url}}" type="{{output.kind}}">
+                您的浏览器不支持视频标签。
+              </video>
+            {% elif output.kind == 'image/gif' or not has_video %}
+              <img src="{{output.url}}" alt="{{example.title}} 示例输出">
+            {% endif %}
+          {% endfor %}
+          {% if has_video and example.preview_imgs | length > 1 %}
+            <div class="example-stage__stills">
+              {% for img in example.preview_imgs %}
+                <img src="{{img}}" alt="{{example.title}} 关键帧 {{loop.index}}" loading="lazy">
+              {% endfor %}
+            </div>
+          {% endif %}
+        </div>
+      </sl-tab-panel>
+    {% endif %}
+    {% if example.wasm %}
+      <sl-tab-panel name="app">
+        <div class="ranim-preview">
+          <ranim-viewport src="{{url(path='examples/' ~ example.name ~ '/pkg/ranim_example.js')}}"></ranim-viewport>
+          <ranim-controls></ranim-controls>
+        </div>
+      </sl-tab-panel>
+    {% endif %}
+  </sl-tab-group>
+</section>

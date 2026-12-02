@@ -1,0 +1,21 @@
+{% if example.sources %}
+<section id="source" class="example-source">
+  <div class="example-source__header">
+    <h2>源码</h2>
+    {% if example.github_url %}<a class="example-pill example-pill--link" href="{{example.github_url}}" target="_blank" rel="noreferrer">在 GitHub 查看目录 ↗</a>{% endif %}
+  </div>
+  <sl-tab-group class="example-source__tabs">
+    {% for source in example.sources %}
+      <sl-tab slot="nav" panel="src-{{loop.index0}}">
+        <span class="example-source__filename">{{source.name}}</span>
+        {% if source.label %}<span class="example-source__label">{{source.label}}</span>{% endif %}
+      </sl-tab>
+    {% endfor %}
+    {% for source in example.sources %}
+      <sl-tab-panel name="src-{{loop.index0}}">
+        <pre class="example-source__code"><code class="language-{{source.lang}}">{{source.code}}</code></pre>
+      </sl-tab-panel>
+    {% endfor %}
+  </sl-tab-group>
+</section>
+{% endif %}

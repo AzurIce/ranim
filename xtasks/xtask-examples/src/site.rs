@@ -88,6 +88,13 @@ struct Response {
 #[derive(Serialize)]
 struct ExampleData<'a> {
     name: &'a str,
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    category: String,
+    category_title: String,
+    features: &'a [String],
+    github_url: String,
     code: &'a str,
     sources: Vec<SourceFile>,
     hash: &'a str,
@@ -98,9 +105,136 @@ struct ExampleData<'a> {
 
 #[derive(Serialize)]
 struct SourceFile {
-    name: &'static str,
-    label: &'static str,
+    name: String,
+    label: String,
+    lang: &'static str,
     code: String,
+}
+
+#[derive(Serialize)]
+struct CategoryEntry {
+    slug: String,
+    path: String,
+    title: String,
+    description: String,
+    order: usize,
+}
+
+fn category_meta(slug: &str) -> (usize, String, &'static str) {
+    match slug {
+        "getting_started" => (
+            0,
+            "入门与基础".into(),
+            "快速了解场景编排、调色板与多格式导出",
+        ),
+        "2d" => (
+            1,
+            "2D 矢量与排版".into(),
+            "二次贝塞尔几何、文字与 Typst 数学公式",
+        ),
+        "3d" => (
+            2,
+            "3D 网格与着色器".into(),
+            "参数曲面、glTF 模型、深度精度与自定义渲染管线扩展",
+        ),
+        "animation" => (
+            3,
+            "动画编排与模拟".into(),
+            "组合式动画、迭代物理模拟与算法可视化",
+        ),
+        "audio" => (
+            4,
+            "音频与引擎机制".into(),
+            "音频平面、MIDI 同步与提取管线可视化",
+        ),
+        other => (99, other.to_string(), ""),
+    }
+}
+
+fn collect_example_sources(dir: &Path) -> Result<Vec<SourceFile>> {
+    let mut sources = Vec::new();
+    let scenes_path = dir.join("scenes.rs");
+    sources.push(SourceFile {
+        name: "scenes.rs".into(),
+        label: "共享场景与项目装配".into(),
+        lang: "rust",
+        code: fs::read_to_string(&scenes_path)
+            .with_context(|| format!("failed to read {}", scenes_path.display()))?,
+    });
+
+    // Collect any additional Rust modules in the example directory (e.g. render.rs, foliage.rs).
+    let mut extra_rs = Vec::new();
+    for entry in fs::read_dir(dir).with_context(|| format!("failed to read {}", dir.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".rs") && name != "scenes.rs" && name != "main.rs" {
+            extra_rs.push((name.to_string(), path));
+        }
+    }
+    extra_rs.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, path) in extra_rs {
+        let label = match name.as_str() {
+            "render.rs" => "渲染扩展",
+            "foliage.rs" => "程序化网格",
+            "midi.rs" => "MIDI 解析",
+            "visual.rs" => "视觉构建",
+            _ => "辅助模块",
+        };
+        sources.push(SourceFile {
+            name,
+            label: label.into(),
+            lang: "rust",
+            code: fs::read_to_string(&path)
+                .with_context(|| format!("failed to read {}", path.display()))?,
+        });
+    }
+
+    // Collect WESL/WGSL shaders under shaders/ when present.
+    let shaders_dir = dir.join("shaders");
+    if shaders_dir.is_dir() {
+        let mut shaders = Vec::new();
+        for entry in fs::read_dir(&shaders_dir)
+            .with_context(|| format!("failed to read {}", shaders_dir.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.ends_with(".wesl") || name.ends_with(".wgsl") {
+                shaders.push((format!("shaders/{name}"), path));
+            }
+        }
+        shaders.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, path) in shaders {
+            sources.push(SourceFile {
+                name,
+                label: "着色器".into(),
+                lang: "wgsl",
+                code: fs::read_to_string(&path)
+                    .with_context(|| format!("failed to read {}", path.display()))?,
+            });
+        }
+    }
+
+    let main_path = dir.join("main.rs");
+    sources.push(SourceFile {
+        name: "main.rs".into(),
+        label: "平台入口".into(),
+        lang: "rust",
+        code: fs::read_to_string(&main_path)
+            .with_context(|| format!("failed to read {}", main_path.display()))?,
+    });
+    Ok(sources)
 }
 
 /// Answer each JSONL event immediately; state belongs to this build only.
@@ -196,11 +330,15 @@ pub fn exchange(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> 
     Ok(())
 }
 
-fn index(title: &str) -> Result<String> {
-    Ok(format!(
-        "@!(title: {}, template: \"examples\")\n",
+fn index(title: &str, description: Option<&str>) -> Result<String> {
+    let mut attrs = format!(
+        "title: {}, template: \"examples\"",
         serde_json::to_string(title)?
-    ))
+    );
+    if let Some(desc) = description.filter(|d| !d.is_empty()) {
+        attrs.push_str(&format!(", description: {}", serde_json::to_string(desc)?));
+    }
+    Ok(format!("@!({attrs})\n"))
 }
 
 /// Prepare current inputs without generating per-example source or data files.
@@ -221,7 +359,10 @@ fn prepare(root: &Path, mut input: SiteInput) -> Result<SiteInput> {
         .retain(|path, _| !path.starts_with("examples/"));
     input
         .documents
-        .insert("examples/index.md".into(), index("例子")?);
+        .insert("examples/index.md".into(), index("例子", None)?);
+
+    let mut categories: BTreeMap<String, CategoryEntry> = BTreeMap::new();
+
     for example in &examples {
         if example.is_doc() {
             continue;
@@ -243,19 +384,28 @@ fn prepare(root: &Path, mut input: SiteInput) -> Result<SiteInput> {
                 })
             })
             .collect::<Result<_>>()?;
+        let example_dir = example
+            .path
+            .parent()
+            .context("example source has no parent")?;
+        let rel_dir = example_dir
+            .strip_prefix(root)
+            .unwrap_or(example_dir)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let category_slug = example.group.to_string_lossy().replace('\\', "/");
+        let (_, category_title, _) = category_meta(&category_slug);
+
         let data = ExampleData {
             name: &example.name,
+            title: example.display_title(),
+            description: example.meta.description.as_deref(),
+            category: category_slug.clone(),
+            category_title,
+            features: &example.required_features,
+            github_url: format!("https://github.com/AzurIce/ranim/tree/main/{rel_dir}"),
             code: &example.code,
-            sources: [("scenes.rs", "共享场景与项目装配"), ("main.rs", "平台入口")]
-                .into_iter()
-                .map(|(name, label)| {
-                    Ok(SourceFile {
-                        name,
-                        label,
-                        code: fs::read_to_string(example.path.with_file_name(name))?,
-                    })
-                })
-                .collect::<Result<_>>()?,
+            sources: collect_example_sources(example_dir)?,
             hash: state
                 .hashes
                 .get(&example.name)
@@ -278,13 +428,20 @@ fn prepare(root: &Path, mut input: SiteInput) -> Result<SiteInput> {
         let mut directory = PathBuf::from("examples");
         for component in example.group.components() {
             directory.push(component);
-            let key = format!(
-                "{}/index.md",
-                directory.to_string_lossy().replace('\\', "/")
-            );
+            let slug = component.as_os_str().to_string_lossy().to_string();
+            let (order, cat_title, cat_desc) = category_meta(&slug);
+            let dir_path = directory.to_string_lossy().replace('\\', "/");
+            let key = format!("{dir_path}/index.md");
             input
                 .documents
-                .insert(key, index(&component.as_os_str().to_string_lossy())?);
+                .insert(key, index(&cat_title, Some(cat_desc))?);
+            categories.entry(dir_path.clone()).or_insert(CategoryEntry {
+                slug,
+                path: dir_path,
+                title: cat_title,
+                description: cat_desc.to_string(),
+                order,
+            });
         }
         let path = directory
             .join(format!("{}.md", example.name))
@@ -292,12 +449,29 @@ fn prepare(root: &Path, mut input: SiteInput) -> Result<SiteInput> {
             .replace('\\', "/");
         input.documents.insert(path, page(example, &shadow)?);
     }
+
+    let mut ordered_categories: Vec<CategoryEntry> = categories.into_values().collect();
+    ordered_categories.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.slug.cmp(&b.slug)));
+    input.data.insert(
+        "example_categories".into(),
+        serde_json::to_value(ordered_categories)?,
+    );
     Ok(input)
 }
 
 fn page(example: &Example, shadow: &Shadow) -> Result<String> {
+    let title = serde_json::to_string(&example.display_title())?;
     let name = serde_json::to_string(&example.name)?;
-    let mut text = format!("@!(title: {name}, template: \"example\", example: {name})\n");
+    let mut attrs = format!("title: {title}, template: \"example\", example: {name}");
+    if let Some(desc) = example
+        .meta
+        .description
+        .as_deref()
+        .filter(|d| !d.is_empty())
+    {
+        attrs.push_str(&format!(", description: {}", serde_json::to_string(desc)?));
+    }
+    let mut text = format!("@!({attrs})\n");
     let directory = example
         .path
         .parent()

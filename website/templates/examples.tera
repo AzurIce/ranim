@@ -1,7 +1,19 @@
 {% extends "layouts/three-col" %}
 {% block content %}
-  <article class="markdown-body examples-article">
-    {% include "components/breadcrumbs" %}
+  <article class="markdown-body examples-article examples-gallery">
+    <header class="examples-gallery__header">
+      {% include "components/breadcrumbs" %}
+      <h1>{{page.title}}</h1>
+      {% if page.attrs.description %}<p class="examples-gallery__desc">{{page.attrs.description}}</p>
+      {% elif directory.path == "examples" %}<p class="examples-gallery__desc">按主题分类浏览 Ranim 的 2D 矢量、3D 渲染扩展、动画编排与音频样例。</p>{% endif %}
+      {% if site.data.example_categories and directory.path == "examples" %}
+        <div class="examples-gallery__jumps">
+          {% for cat in site.data.example_categories %}
+            {% if site.directories[cat.path] %}<a class="example-pill example-pill--link" href="#cat-{{cat.slug}}">{{cat.title}}</a>{% endif %}
+          {% endfor %}
+        </div>
+      {% endif %}
+    </header>
     {{page.html | safe}}
     {% include "components/cards" %}
     <div class="examples-list">{{<example_cards directory={directory} site={site}/>}}</div>

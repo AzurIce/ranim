@@ -1,9 +1,30 @@
 {% extends "layouts/three-col" %}
 {% block content %}
+  {% set example = site.data[page.attrs.example] %}
   <article class="markdown-body examples-article">
-    {% include "components/breadcrumbs" %}
-    {{page.html | safe}}
-    {% set example = site.data[page.attrs.example] %}
+    <header class="example-header">
+      <div class="example-header__top">
+        {% include "components/breadcrumbs" %}
+        {% if example.github_url %}<a class="example-header__github" href="{{example.github_url}}" target="_blank" rel="noreferrer">GitHub ↗</a>{% endif %}
+      </div>
+      <h1 class="example-header__title">{{example.title}}</h1>
+      {% if example.description %}<p class="example-header__desc">{{example.description}}</p>{% endif %}
+      <div class="example-header__meta">
+        {% if example.category_title %}<span class="example-pill example-pill--accent">{{example.category_title}}</span>{% endif %}
+        {% if example.wasm %}<span class="example-pill example-pill--wasm">WebGPU / WASM</span>{% endif %}
+        {% for feat in example.features %}<span class="example-pill">{{feat}}</span>{% endfor %}
+      </div>
+    </header>
+
     {% include "components/player" %}
+
+    {% set notes_html = page.html | trim %}
+    {% if notes_html %}
+      <section id="notes" class="example-notes">
+        {{page.html | safe}}
+      </section>
+    {% endif %}
+
+    {% include "components/source_tabs" %}
   </article>
 {% endblock content %}
