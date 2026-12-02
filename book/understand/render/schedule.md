@@ -14,7 +14,7 @@ flowchart TB
 
     subgraph RG_INNER["RenderGraph 内部串联步骤"]
         direction TB
-        B["begin_frame：创建 wgpu::CommandEncoder"] --> V["RenderSchedule::View（5 个按序 chain 的 ViewPhase）"]
+        B["begin_frame：创建 wgpu::CommandEncoder"] --> V["RenderSchedule::View（8 个公共 ViewPhase + 私有 ViewFinalize）"]
         V --> S["submit：解析 profiler 查询并提交队列"]
         S --> FN["finish_frame：可选 GPU 计时轮询 + 标记输出纹理 dirty"]
     end
@@ -23,39 +23,47 @@ flowchart TB
 
     subgraph VP["RenderSchedule::View 内的公共阶段（ViewPhase）"]
         direction LR
-        C1["1. Clear<br/>清空颜色与深度附件"] --> C2["2. Compute<br/>前置计算着色器"]
-        C2 --> C3["3. Depth<br/>所有管线不透明深度预写"]
-        C3 --> C4["4. Color<br/>不透明着色 + 透明片元写入 OIT"]
-        C4 --> C5["5. Resolve<br/>全屏排序合成 OIT 半透明层"]
+        C1["1. Clear<br/>清屏与深度重置"] --> C2["2. Compute<br/>前置计算着色器"]
+        C2 --> C3["3. Depth<br/>不透明深度预写"]
+        C3 --> C4["4. Color<br/>着色 + OIT 收集"]
+        C4 --> C5["5. Resolve<br/>OIT 排序合成"]
+        C5 --> C6["6. Transmissive<br/>折射/透射材质"]
+        C6 --> C7["7. PostProcess<br/>全屏乒乓后处理"]
+        C7 --> C8["8. Overlay<br/>HUD/屏幕叠加层"]
     end
 """#)
 
-### 为什么所有插件共享 `Compute → Depth → Color → Resolve`？
+### 为什么所有插件共享有序的 `ViewPhase`？
 
-Ranim 同时支持 2D/3D 矢量路径（SDF）、3D 三角网格以及任意用户自定义管线。如果每个插件各自独立清屏、独立跑完深度和半透明混合，不同图元类型之间的前后穿插与半透明交叠就会出错。
+Ranim 同时支持 2D/3D 矢量路径（SDF）、3D 三角网格以及任意用户自定义管线（折射材质、后处理、屏幕叠加层）。如果每个插件各自独立清屏、独立跑完深度和半透明混合，不同图元类型之间的前后穿插与半透明交叠就会出错。
 
-通过将 `RenderSchedule::View` 拆为五个全局串联（`.chain()`）的 `ViewPhase`：
+通过将 `RenderSchedule::View` 拆为八个全局串联（`.chain()`）的公共 `ViewPhase`（末尾附带私有 `ViewFinalize`）：
 
 1. **`ViewPhase::Clear`（内置）**：统一将 `FrameTarget` 的颜色附件清为场景 `clear_color`，共享深度附件（`Depth32Float`）清为 `1.0`；
 2. **`ViewPhase::Compute`**：执行绘制前所需的 GPU 计算（例如 `VItemPlugin` 在此计算每条贝塞尔路径的投影与屏幕空间紧包围盒）；
 3. **`ViewPhase::Depth`**：**所有图元插件先只写共享深度缓冲**（不透明片元写入深度，半透明片元跳过）。当进入下一阶段时，深度缓冲里已经是全场景所有不透明几何的精确最近表面；
 4. **`ViewPhase::Color`**：各图元插件读取共享深度缓冲绘制颜色——不透明片元直接写入 `FrameTarget::render_view()`；半透明片元先测试不被前方不透明几何遮挡，再通过原子操作压入 `ResolutionInfo` 的共享 OIT k-buffer 存储缓冲；
-5. **`ViewPhase::Resolve`（内置）**：全屏 Pass 读取每个像素收集到的半透明片元层，按深度从后往前做 `OVER` 混合并叠合到颜色附件上。
+5. **`ViewPhase::Resolve`（内置）**：全屏 Pass 读取每个像素收集到的半透明片元层，按深度从后往前做 `OVER` 混合并叠合到颜色附件上；
+6. **`ViewPhase::Transmissive`**：绘制依赖已合成背景颜色的折射/透射材质（如磨砂玻璃、水面）。插件可调用 `FrameTarget::snapshot_color` 抓取场景颜色，并以只读深度附件配合 `FrameTarget::depth_texture_view` 在同一 Pass 内兼顾前景遮挡与背景深度采样；
+7. **`ViewPhase::PostProcess`**：可组合的全屏后处理阶段（暗角、辉光、色调映射等）。各插件通过 `FrameTarget::post_process_write` 获取 `(source, destination)` 乒乓视图，彼此无需协调中间纹理；若总计触发了奇数次乒乓切换，末尾私有 `ViewFinalize` 会自动将结果拷回调用方输出纹理；
+8. **`ViewPhase::Overlay`**：位于后处理之后的屏幕空间叠加层（HUD、字幕、水印），不受后处理滤镜影响。
 
-因此，**只要你的自定义管线遵守 `Depth` 与 `Color` 阶段约定，它就能自动与内置的 `VItem` 和 `MeshItem` 实现像素级准确的相互遮挡与跨管线半透明合成**，且无需关心插件之间的注册先后顺序。
+因此，**只要你的自定义管线遵守对应 `ViewPhase` 约定，就能与内置 `VItem` / `MeshItem` 及其他扩展插件无缝协作**，且无需关心插件之间的注册先后顺序。
 
 ## 2. 渲染世界内置资源与系统参数速查
 
-在 `RenderSchedule` 的任意系统中，可以直接通过 Bevy ECS 参数注入以下基础设施（均位于 `ranim_render`）：
+在 `RenderSchedule` 的任意系统中，可以直接通过 Bevy ECS 参数注入以下基础设施（均位于 `ranim_render`，且 `ranim_render` 已 re-export `bevy_app`、`bevy_ecs`、`bytemuck`、`wgpu`）：
 
 | 资源 / SystemParam | 类型与主要接口 | 用途 |
 |---|---|---|
 | **`Res<WgpuContext>`** | `ctx.device` / `ctx.queue` / `ctx.adapter` | 访问当前渲染实例的 wgpu 设备与命令队列 |
-| **`Res<PipelinesPool>`** | `pipelines.get_or_init::<P>(&ctx) -> Arc<P>` | 按类型懒初始化并缓存实现了 `GpuResource` 的管线或布局对象 |
+| **`Res<ShaderRegistry>`** | `register_default` / `register` / `create_shader_module` / `set_feature` | 运行时 WESL 着色器模块注册表与按需链接器；支持跨 crate `import` 与内置插槽覆写 |
+| **`Res<PipelinesPool>`** | `get_or_init::<P>(&ctx)` / `get_or_init_with(\|\| ...)` | 按类型懒初始化并缓存管线对象（依赖 `ShaderRegistry` 或 `LightingBindings` 时使用 `get_or_init_with`） |
 | **`Res<RenderDimensions>`** | `width: u32`, `height: u32` | 当前渲染目标的像素宽高 |
-| **`Res<FrameTarget>`** | `target.render_view()`（`Rgba8UnormSrgb`）<br/>`target.depth_stencil_view()`（`Depth32Float`） | 当前帧的颜色渲染目标视图与共享深度模板视图 |
-| **`Res<ResolutionInfo>`** | `resolution.bind_group()`（惯例为 `@group(0)`） | 包含屏幕尺寸/OIT 层数 Uniform，以及 3 个可读写 OIT Storage Buffers（像素计数、打包颜色、深度） |
-| **`Res<ViewportGpuPacket>`** | `viewport.bind_group()`（惯例为 `@group(1)`） | 由 `CameraFramePlugin` 在 `Prepare` 阶段更新：相机 `proj` / `view` 矩阵、半视口尺寸与 `SceneOrder` 深度偏置步长 |
+| **`ResMut<FrameTarget>`** | `render_view()` / `color_format()`<br/>`depth_stencil_view()` / `depth_texture_view()`<br/>`snapshot_color(&ctx, enc)` / `post_process_write(&ctx)` | 当前帧的颜色与深度视图、背景抓取快照（GrabPass）及后处理乒乓缓冲管理 |
+| **`Res<ResolutionInfo>`** | `resolution.bind_group()`（惯例为 `@group(0)`） | 屏幕尺寸/OIT 层数 Uniform，以及 3 个可读写 OIT Storage Buffers（像素计数、打包颜色、深度） |
+| **`Res<ViewportGpuPacket>`** | `viewport.bind_group()` / `viewport.uniform_buffer()`<br/>`ViewportUniform::as_bind_group_layout_entry(0)` | 由 `CameraFramePlugin` 在 `Prepare` 更新：相机 `proj` / `view` / `inv_view_proj`、`cam_pos`、半视口尺寸与 `SceneOrder` 深度偏置步长 |
+| **`Option<Res<LightingBindings>>`** | `lighting.layout()` / `lighting.bind_group()`（`@group(1)`） | 可选的自定义光照绑定组资源；存在时替代默认 `@group(1)`（要求 `@binding(0)` 保留相机 Uniform，`@binding(1..)` 挂载自定义光源） |
 | **`RenderContext<'w>`** | `render.encoder() -> &mut CommandEncoder` | 在 `View` 阶段获取当前帧唯一的命令编码器，用于 `begin_compute_pass` 或 `begin_render_pass` |
 | **`Res<RenderProfiler>`** | `profiler.scope_pass("label", &mut pass, \|pass\| ...)` | 为 Compute / Render Pass 包裹运行时开关的 GPU 计时域（关闭时零开销直通，开启时自动显示在 Preview 的 GPU Profiler 面板中） |
 | **`SceneOrder`**（组件） | `Query<(&SceneOrder, &MyComponent)>` | 由框架在 `Extract` 与 `Prepare` 之间自动生成；`Prepare` 系统应显式按 `order.0` 排序后再打包上传，切勿依赖 ECS Query 迭代顺序 |
@@ -227,4 +235,19 @@ impl Plugin for GlowPlugin {
 }
 ```
 
-如果你的自定义管线存在不透明几何，按同样方式再注册一个只写 `target.depth_stencil_view()` 的系统到 `.in_set(ViewPhase::Depth)` 即可与全场景图元实现双向深度遮挡。下一节剖析的两个内置插件正是这一模式的完整生产级实现。
+如果你的自定义管线存在不透明几何，按同样方式再注册一个只写 `target.depth_stencil_view()` 的系统到 `.in_set(ViewPhase::Depth)` 即可与全场景图元实现双向深度遮挡。
+
+## 4. WESL 模块化着色器与三轴渲染扩展
+
+所有内置着色器均采用 **WESL**（WGSL Extended Shading Language）组织在各 crate 根目录的 `shaders/` 下，并在运行时统一注册进 `ShaderRegistry` Resource（命名空间与 Cargo crate 1:1 对应：`ranim_render::*`、`ranim_items::*`）：
+
+- **复用引擎模块**：下游着色器可直接 `import ranim_render::view::{cam_uniforms, camera_world_pos, world_pos_from_depth};`、`import ranim_render::fullscreen::{FullscreenVertexOutput, fullscreen_vertex};` 或 `import ranim_items::mesh::base::MeshSurface;`；在 crate 根目录放置 `wesl.toml` 声明 `[dependencies]` 即可获得 `wgsl-analyzer` 零报错静态检查与跨包跳转。
+- **顺序无关的插槽覆写**：内置着色器一律使用 `shaders.register_default(path, src)` 注册；插件调用 `shaders.register(path, src)` 即可覆写对应模块，无论插件在 `RanimItemsPlugin` 之前还是之后添加，用户覆写始终生效。
+
+在此基础上，外部插件可以沿三条正交轴扩展管线（完整综合样例见仓库 `examples/frosted_wire_glass`）：
+
+1. **自定义光照系统**：插入 `LightingBindings` 接管 `@group(1)`（`@binding(0)` 复用 `ViewportGpuPacket::uniform_buffer()`，`@binding(1..)` 挂载自定义光源缓冲，把 `@group(3)` 完整留给材质），并调用 `shaders.register("ranim_items::mesh::shading", ...)` 替换 `shade(surface: MeshSurface) -> vec4<f32>`，即可零侵入切换整个场景的 3D 网格光照模型。
+2. **自定义透射 / 折射材质**：将绘制系统挂入 `ViewPhase::Transmissive`，先用 `target.snapshot_color(&ctx, encoder)` 抓取已合成的背景（同时包含 3D `MeshItem` 与 2D `VItem`/OIT），再在 Render Pass 中使用**只读深度附件**（`depth_ops: None` + `depth_write_enabled: Some(false)`）并绑定 `target.depth_texture_view()`，即可在单次 Pass 中同时完成前景硬件深度遮挡与背景光学深度重建（`world_pos_from_depth`）。
+3. **可组合全屏后处理**：将全屏 Pass 挂入 `ViewPhase::PostProcess` 并调用 `target.post_process_write(&ctx)` 读写乒乓缓冲；多个后处理插件可直接叠加，引擎私有 `ViewFinalize` 会在需要时自动回写最终输出纹理。
+
+下一节剖析的两个内置插件正是这套 Schedule 与 `ShaderRegistry` 的完整生产级实现。

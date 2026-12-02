@@ -29,7 +29,7 @@ pub struct RenderVItem {
 #pele.diagram(r#"""
 flowchart LR
     EX["Extract<br/>VItem / 几何原语 / SvgItem / 文字<br/>──► RenderVItem 组件"] --> PR["Prepare<br/>按 SceneOrder 排序打包进 VItemsBuffer<br/>推导局部法向并逆转置变换到世界空间"]
-    PR --> CP["ViewPhase::Compute<br/>vitem_compute.wgsl<br/>投影控制点 + atomicMin/Max 求紧包围盒"]
+    PR --> CP["ViewPhase::Compute<br/>ranim_items::vitem::compute<br/>投影控制点 + atomicMin/Max 求紧包围盒"]
     CP --> DP["ViewPhase::Depth<br/>draw(0..4, 0..N)<br/>不透明区域写深度缓冲"]
     DP --> CL["ViewPhase::Color<br/>draw(0..4, 0..N)<br/>解析三次方程精确贝塞尔 SDF + 写 OIT"]
 """#)

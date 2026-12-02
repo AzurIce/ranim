@@ -12,7 +12,7 @@ flowchart LR
     subgraph Sub["独立渲染 SubApp（RanimRenderApp）"]
         EX["RenderSchedule::Extract<br/>ExtractPlugin&lt;T&gt;"] --> SO["resolve_scene_order<br/>生成连续 SceneOrder"]
         SO --> PR["RenderSchedule::Prepare<br/>打包上传 GPU Buffer"]
-        PR --> VW["RenderSchedule::View<br/>Clear → Compute → Depth → Color → Resolve"]
+        PR --> VW["RenderSchedule::View<br/>Clear → Compute → Depth → Color → Resolve → Transmissive → PostProcess → Overlay"]
     end
     EF <-->|"swap 零拷贝交换批次"| EX
     RS -.->|"每次初始化 GPU 时重放安装"| Sub
@@ -68,5 +68,5 @@ render_app.render_frame(&mut render_textures, clear_color, &mut frame);
 ## 章节导航
 
 - **[EvaluatedFrame 与值级 Extract](./extract.md)**：帧批次存储、递归值级提取、`ExtractContext` 实体持久化与 `ExtractPlugin<T>` 的精确类型注册规则。
-- **[Schedule 渲染管线与自定义扩展](./schedule.md)**：`RenderSchedule` 与 `ViewPhase` 的完整生命周期、渲染世界内置资源表，以及从“组合图元”到“自定义 WGSL Pass”的三层扩展指南。
+- **[Schedule 渲染管线与自定义扩展](./schedule.md)**：`RenderSchedule` 与 8 阶段 `ViewPhase` 的完整生命周期、渲染世界内置资源、`ShaderRegistry`（WESL）着色器扩展，以及光照 / 透射 / 后处理三轴扩展指南。
 - **[内置管线剖析：RenderVItem](./vitem.md)** 与 **[RenderMeshItem](./mesh_item.md)**：剖析内置矢量与三维网格插件是如何构建在这套 Schedule 之上的。

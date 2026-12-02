@@ -5,6 +5,9 @@
 //! - [`render::glass`]: `ViewPhase::Transmissive` depth-aware blur pyramid, baked Smooth Voronoi
 //!   embossed normals, interlayer wire refraction, dual-lobe GGX specular, and raindrops.
 //! - [`render::vignette`]: `ViewPhase::PostProcess` ping-pong vignetting.
+//!
+//! Inspired by [`@neilsonks`](https://x.com/neilsonks) and the shader breakdown
+//! [热门 Shader 解析 01｜夹丝磨砂玻璃](https://www.bilibili.com/video/BV1Z918z2EwR/).
 
 #[path = "foliage.rs"]
 pub mod foliage;

@@ -2,7 +2,10 @@
 
 一个综合验证 Ranim **ECS 渲染插件扩展架构**与 **WESL 运行时着色器注册表**的 3D 样例：在无需修改引擎源码的前提下，通过 3 个解耦的渲染插件同时实现**自定义光照系统**、**深度感知夹丝压花磨砂玻璃**（含雨滴消雾）与**全屏后处理**。
 
-灵感来自 `@neilsonks` 的夹丝压花玻璃交互展示以及 B 站视频「热门 Shader 解析 01｜夹丝磨砂玻璃」。
+灵感与参考：
+- X 作者 neilson（[`@neilsonks`](https://x.com/neilsonks)）的夹丝压花玻璃交互展示
+- B 站视频：[热门 Shader 解析 01｜夹丝磨砂玻璃（Hankz__）](https://www.bilibili.com/video/BV1Z918z2EwR/)
+- 雨滴高度场与有限差分法线借鉴自 Martijn Steinrucken（BigWings）的 [Heartfelt](https://www.shadertoy.com/view/ltffzl)
 
 ## 模块结构
 
