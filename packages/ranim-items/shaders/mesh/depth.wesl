@@ -7,8 +7,9 @@ fn vs_main(
     @location(1) mesh_id: u32,
     @location(2) vertex_color: vec4<f32>,
     @location(3) vertex_normal: vec3<f32>,
+    @location(4) vertex_uv: vec2<f32>,
 ) -> MeshVertexOutput {
-    return mesh_vertex(position, mesh_id, vertex_color, vertex_normal);
+    return mesh_vertex(position, mesh_id, vertex_color, vertex_normal, vertex_uv);
 }
 
 @fragment
@@ -18,6 +19,7 @@ fn fs_depth(
     @location(1) world_pos: vec3<f32>,
     @location(2) vertex_color: vec4<f32>,
     @location(3) world_normal: vec3<f32>,
+    @location(4) uv: vec2<f32>,
 ) -> @builtin(frag_depth) f32 {
     // Only write depth for opaque objects
     if (vertex_color.a < 0.99) {

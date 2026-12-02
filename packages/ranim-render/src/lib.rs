@@ -34,6 +34,7 @@ use bevy_ecs::prelude::*;
 use glam::{UVec3, uvec3};
 use ranim_core::frame::EvaluatedFrame;
 
+pub use primitives::viewport::LightingBindings;
 pub use setup::RenderSetup;
 pub use shader::ShaderRegistry;
 
@@ -95,6 +96,7 @@ pub fn build_render_app(ctx: &WgpuContext, width: u32, height: u32, oit_layers: 
         .insert_resource(ViewportGpuPacket::new(ctx, &ViewportUniform::default()))
         .insert_resource(RenderProfiler::new(ctx))
         .insert_resource(ShaderRegistry::with_builtins())
+        .init_resource::<FrameTarget>()
         .init_resource::<PipelinesPool>()
         .init_resource::<EvaluatedFrame>();
     install_schedules(&mut render_app);
@@ -177,7 +179,9 @@ pub trait RenderAppExt {
 
 impl RenderAppExt for SubApp {
     fn set_frame_target(&mut self, render_textures: &RenderTextures, clear_color: wgpu::Color) {
-        self.insert_resource(FrameTarget::new(render_textures, clear_color));
+        self.world_mut()
+            .resource_mut::<FrameTarget>()
+            .bind(render_textures, clear_color);
     }
 
     fn render_frame(
@@ -190,7 +194,9 @@ impl RenderAppExt for SubApp {
             frame,
             &mut self.world_mut().resource_mut::<EvaluatedFrame>(),
         );
-        self.insert_resource(FrameTarget::new(render_textures, clear_color));
+        self.world_mut()
+            .resource_mut::<FrameTarget>()
+            .bind(render_textures, clear_color);
         self.update();
         std::mem::swap(
             frame,

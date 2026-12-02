@@ -10,6 +10,15 @@ struct MeshVertexOutput {
     @location(1) world_pos: vec3<f32>,
     @location(2) vertex_color: vec4<f32>,
     @location(3) world_normal: vec3<f32>,
+    @location(4) uv: vec2<f32>,
+}
+
+struct MeshSurface {
+    world_pos: vec3<f32>,
+    world_normal: vec3<f32>,
+    base_color: vec4<f32>,
+    uv: vec2<f32>,
+    mesh_id: u32,
 }
 
 fn mesh_vertex(
@@ -17,6 +26,7 @@ fn mesh_vertex(
     mesh_id: u32,
     vertex_color: vec4<f32>,
     vertex_normal: vec3<f32>,
+    vertex_uv: vec2<f32>,
 ) -> MeshVertexOutput {
     var out: MeshVertexOutput;
 
@@ -38,6 +48,7 @@ fn mesh_vertex(
     out.world_pos = pos_world.xyz;
     out.vertex_color = vertex_color;
     out.world_normal = normal_transform * vertex_normal;
+    out.uv = vertex_uv;
 
     return out;
 }

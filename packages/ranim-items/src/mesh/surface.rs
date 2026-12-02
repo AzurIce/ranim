@@ -6,7 +6,7 @@ use ranim_render::extract::{Extract, ExtractContext};
 use ranim_core::{
     color::{self, AlphaColor, Srgb},
     components::rgba::Rgba,
-    glam::DVec3,
+    glam::{DVec2, DVec3},
     traits::{ApplyTransform, FillColor, Interpolatable, Opacity},
 };
 
@@ -191,6 +191,19 @@ impl Opacity for Surface {
 
 impl From<Surface> for MeshItem {
     fn from(value: Surface) -> Self {
+        let (nu, nv) = value.resolution;
+        let mut vertex_uvs = Vec::with_capacity(value.vertices.len());
+        if nu >= 2 && nv >= 2 && (nu as usize) * (nv as usize) == value.vertices.len() {
+            for i in 0..nu {
+                let u = i as f64 / (nu - 1) as f64;
+                for j in 0..nv {
+                    let v = j as f64 / (nv - 1) as f64;
+                    vertex_uvs.push(DVec2::new(u, v));
+                }
+            }
+        } else {
+            vertex_uvs.resize(value.vertices.len(), DVec2::ZERO);
+        }
         MeshItem {
             points: value.vertices.into(),
             triangle_indices: value.triangle_indices,
@@ -201,6 +214,7 @@ impl From<Surface> for MeshItem {
                 .collect::<Vec<_>>()
                 .into(),
             vertex_normals: value.vertex_normals.into(),
+            vertex_uvs: vertex_uvs.into(),
         }
     }
 }
@@ -248,6 +262,10 @@ mod tests {
         assert_eq!(surface.vertices[2], dvec3(0.0, 1.0, 0.0));
         assert_eq!(surface.vertices[6], dvec3(1.0, 0.0, 0.0));
         assert_eq!(surface.vertices[8], dvec3(1.0, 1.0, 0.0));
+        assert_eq!(mesh.vertex_uvs[0], DVec2::new(0.0, 0.0));
+        assert_eq!(mesh.vertex_uvs[2], DVec2::new(0.0, 1.0));
+        assert_eq!(mesh.vertex_uvs[6], DVec2::new(1.0, 0.0));
+        assert_eq!(mesh.vertex_uvs[8], DVec2::new(1.0, 1.0));
     }
 
     #[test]

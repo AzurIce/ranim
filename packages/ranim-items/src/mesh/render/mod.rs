@@ -5,7 +5,7 @@ mod pipeline;
 
 use ranim_core::{
     components::rgba::Rgba,
-    glam::{Mat4, Vec3},
+    glam::{Mat4, Vec2, Vec3},
 };
 
 pub(crate) fn register_shaders(shaders: &mut ranim_render::ShaderRegistry) {
@@ -70,6 +70,9 @@ pub struct RenderMeshItem {
     /// Per-vertex normals for smooth shading.
     /// All-zero (or empty) → shader falls back to flat shading via `dpdx`/`dpdy`.
     pub vertex_normals: Vec<Vec3>,
+    /// Per-vertex texture coordinates.
+    /// Empty (or shorter than `points`) → padded with `Vec2::ZERO`.
+    pub vertex_uvs: Vec<Vec2>,
 }
 
 impl Default for RenderMeshItem {
@@ -80,6 +83,7 @@ impl Default for RenderMeshItem {
             transform: Mat4::IDENTITY,
             vertex_colors: vec![Rgba::default(); 3],
             vertex_normals: vec![Vec3::ZERO; 3],
+            vertex_uvs: vec![Vec2::ZERO; 3],
         }
     }
 }

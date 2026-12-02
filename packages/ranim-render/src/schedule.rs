@@ -3,7 +3,7 @@ use bevy_ecs::{prelude::*, schedule::ScheduleLabel, system::SystemParam};
 
 use crate::{
     pipelines::oit_resolve,
-    resource::{RenderTextureState, RenderTextures},
+    resource::{OUTPUT_TEXTURE_FORMAT, RenderTextureState, RenderTextures},
     utils::WgpuContext,
     world::resolve_scene_order,
 };
@@ -41,7 +41,22 @@ pub enum ViewPhase {
     Color,
     /// Resolve the accumulated transparent fragments.
     Resolve,
+    /// Draw transmissive or refractive surfaces (such as frosted glass or water)
+    /// that read the resolved scene color via [`FrameTarget::snapshot_color`]
+    /// while testing against the shared depth buffer.
+    Transmissive,
+    /// Run full-screen post-processing passes via
+    /// [`FrameTarget::post_process_write`].
+    PostProcess,
+    /// Draw screen-space overlays (HUD, subtitles, watermarks) after
+    /// post-processing.
+    Overlay,
 }
+
+/// Internal trailing set in [`RenderSchedule::View`] that copies the active
+/// ping-pong buffer back to the caller's output texture when needed.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct ViewFinalize;
 
 #[derive(Resource, Clone, Copy)]
 pub struct RenderDimensions {
@@ -49,34 +64,259 @@ pub struct RenderDimensions {
     pub height: u32,
 }
 
-#[derive(Resource)]
-pub struct FrameTarget {
-    pub(crate) render_view: wgpu::TextureView,
-    pub(crate) depth_stencil_view: wgpu::TextureView,
-    pub(crate) depth_bind_group: wgpu::BindGroup,
+/// Read/write views returned by [`FrameTarget::post_process_write`].
+pub struct PostProcessWrite<'a> {
+    /// Read-only view of the previous pass's rendered color image
+    /// (`TEXTURE_BINDING`).
+    pub source: &'a wgpu::TextureView,
+    /// Color attachment view for writing the post-processed result
+    /// (`RENDER_ATTACHMENT`).
+    pub destination: &'a wgpu::TextureView,
+}
+
+struct OutputTarget {
+    texture: wgpu::Texture,
+    render_view: wgpu::TextureView,
+    depth_stencil_view: wgpu::TextureView,
+    depth_texture_view: wgpu::TextureView,
+    depth_bind_group: wgpu::BindGroup,
+    format: wgpu::TextureFormat,
+    size: wgpu::Extent3d,
     clear_color: wgpu::Color,
     texture_state: RenderTextureState,
 }
 
-impl FrameTarget {
-    /// Color attachment for this frame's draw passes.
-    pub fn render_view(&self) -> &wgpu::TextureView {
-        &self.render_view
-    }
+struct ScratchColor {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: wgpu::Extent3d,
+    format: wgpu::TextureFormat,
+}
 
-    /// Depth attachment shared by the frame's depth and color passes.
-    pub fn depth_stencil_view(&self) -> &wgpu::TextureView {
-        &self.depth_stencil_view
-    }
-
-    pub(crate) fn new(textures: &RenderTextures, clear_color: wgpu::Color) -> Self {
+impl ScratchColor {
+    fn new(
+        ctx: &WgpuContext,
+        label: &'static str,
+        size: wgpu::Extent3d,
+        format: wgpu::TextureFormat,
+        usage: wgpu::TextureUsages,
+    ) -> Self {
+        let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(format),
+            ..Default::default()
+        });
         Self {
+            texture,
+            view,
+            size,
+            format,
+        }
+    }
+
+    fn matches(&self, size: wgpu::Extent3d, format: wgpu::TextureFormat) -> bool {
+        self.size == size && self.format == format
+    }
+}
+
+/// Active color and depth targets for the current frame, plus lazily allocated
+/// scratch buffers for scene-color snapshots (GrabPass) and ping-pong
+/// post-processing.
+#[derive(Resource, Default)]
+pub struct FrameTarget {
+    output: Option<OutputTarget>,
+    ping_pong: Option<ScratchColor>,
+    snapshot: Option<ScratchColor>,
+    active_is_ping_pong: bool,
+}
+
+impl FrameTarget {
+    fn output(&self) -> &OutputTarget {
+        self.output
+            .as_ref()
+            .expect("frame target was not bound before rendering")
+    }
+
+    /// Bind this frame's caller-owned output textures while preserving any
+    /// lazily allocated scratch textures across frames.
+    pub(crate) fn bind(&mut self, textures: &RenderTextures, clear_color: wgpu::Color) {
+        let texture: wgpu::Texture = (**textures.render_texture).clone();
+        let size = texture.size();
+        self.output = Some(OutputTarget {
+            texture,
             render_view: textures.render_view.clone(),
             depth_stencil_view: textures.depth_stencil_view.clone(),
+            depth_texture_view: textures.depth_texture_view.clone(),
             depth_bind_group: textures.depth_bind_group.clone(),
+            format: OUTPUT_TEXTURE_FORMAT,
+            size,
             clear_color,
             texture_state: textures.state(),
+        });
+        self.active_is_ping_pong = false;
+    }
+
+    /// Active color attachment for this frame's draw passes.
+    ///
+    /// Automatically tracks the latest target across ping-pong
+    /// [`Self::post_process_write`] passes.
+    pub fn render_view(&self) -> &wgpu::TextureView {
+        if self.active_is_ping_pong {
+            &self
+                .ping_pong
+                .as_ref()
+                .expect("ping-pong buffer must exist when active")
+                .view
+        } else {
+            &self.output().render_view
         }
+    }
+
+    /// Texture format of the active color target.
+    ///
+    /// Pipelines should query this instead of hardcoding a format so future HDR
+    /// targets remain compatible.
+    pub fn color_format(&self) -> wgpu::TextureFormat {
+        self.output().format
+    }
+
+    /// Depth attachment shared by the frame's depth, color, and transmissive passes.
+    pub fn depth_stencil_view(&self) -> &wgpu::TextureView {
+        &self.output().depth_stencil_view
+    }
+
+    /// Read-only `DepthOnly` texture view of the shared depth buffer, suitable
+    /// for sampling in transmissive or post-processing shaders.
+    pub fn depth_texture_view(&self) -> &wgpu::TextureView {
+        &self.output().depth_texture_view
+    }
+
+    /// Copy the currently rendered color image into a lazily allocated
+    /// readable snapshot texture and return its view (`TEXTURE_BINDING`).
+    ///
+    /// Intended for refractive / transmissive materials (such as frosted glass
+    /// or water) that need to sample the background behind them while drawing
+    /// into [`Self::render_view`].
+    pub fn snapshot_color(
+        &mut self,
+        ctx: &WgpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> &wgpu::TextureView {
+        let (size, format) = {
+            let out = self.output();
+            (out.size, out.format)
+        };
+        if !self
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.matches(size, format))
+        {
+            self.snapshot = Some(ScratchColor::new(
+                ctx,
+                "FrameTarget Snapshot Color Texture",
+                size,
+                format,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            ));
+        }
+        let src_texture = if self.active_is_ping_pong {
+            &self
+                .ping_pong
+                .as_ref()
+                .expect("ping-pong buffer must exist when active")
+                .texture
+        } else {
+            &self.output().texture
+        };
+        let snapshot = self.snapshot.as_ref().unwrap();
+        encoder.copy_texture_to_texture(
+            src_texture.as_image_copy(),
+            snapshot.texture.as_image_copy(),
+            size,
+        );
+        &snapshot.view
+    }
+
+    /// Advance the ping-pong color buffers for a full-screen post-processing
+    /// pass, returning the readable previous frame (`source`) and the next
+    /// color attachment (`destination`).
+    ///
+    /// Multiple post-processing plugins in [`ViewPhase::PostProcess`] can each
+    /// call this independently without coordinating intermediate textures; if an
+    /// odd number of post-processing passes run, the framework copies the final
+    /// result back into the caller's output texture before submission.
+    pub fn post_process_write(&mut self, ctx: &WgpuContext) -> PostProcessWrite<'_> {
+        let (size, format) = {
+            let out = self.output();
+            (out.size, out.format)
+        };
+        if !self
+            .ping_pong
+            .as_ref()
+            .is_some_and(|p| p.matches(size, format))
+        {
+            self.ping_pong = Some(ScratchColor::new(
+                ctx,
+                "FrameTarget PingPong Color Texture",
+                size,
+                format,
+                wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::COPY_DST,
+            ));
+        }
+        self.active_is_ping_pong = !self.active_is_ping_pong;
+        let out = self.output.as_ref().unwrap();
+        let ping_pong = self.ping_pong.as_ref().unwrap();
+        if self.active_is_ping_pong {
+            PostProcessWrite {
+                source: &out.render_view,
+                destination: &ping_pong.view,
+            }
+        } else {
+            PostProcessWrite {
+                source: &ping_pong.view,
+                destination: &out.render_view,
+            }
+        }
+    }
+
+    pub(crate) fn depth_bind_group(&self) -> &wgpu::BindGroup {
+        &self.output().depth_bind_group
+    }
+
+    pub(crate) fn clear_color(&self) -> wgpu::Color {
+        self.output().clear_color
+    }
+
+    pub(crate) fn mark_dirty(&self) {
+        self.output().texture_state.mark_dirty();
+    }
+
+    pub(crate) fn finalize(&self, encoder: &mut wgpu::CommandEncoder) {
+        if !self.active_is_ping_pong {
+            return;
+        }
+        let out = self.output();
+        let ping_pong = self
+            .ping_pong
+            .as_ref()
+            .expect("ping-pong buffer must exist when active");
+        encoder.copy_texture_to_texture(
+            ping_pong.texture.as_image_copy(),
+            out.texture.as_image_copy(),
+            out.size,
+        );
     }
 }
 
@@ -166,6 +406,10 @@ pub(crate) fn install_schedules(app: &mut SubApp) {
             ViewPhase::Depth,
             ViewPhase::Color,
             ViewPhase::Resolve,
+            ViewPhase::Transmissive,
+            ViewPhase::PostProcess,
+            ViewPhase::Overlay,
+            ViewFinalize,
         )
             .chain(),
     );
@@ -174,6 +418,7 @@ pub(crate) fn install_schedules(app: &mut SubApp) {
         RenderSchedule::View,
         oit_resolve::resolve.in_set(ViewPhase::Resolve),
     );
+    app.add_systems(RenderSchedule::View, finalize_target.in_set(ViewFinalize));
 
     app.add_systems(
         RenderGraph,
@@ -202,15 +447,15 @@ fn clear(mut render: RenderContext, target: Res<FrameTarget>, profiler: Res<Rend
         label: Some("Clear Pass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             depth_slice: None,
-            view: &target.render_view,
+            view: target.render_view(),
             resolve_target: None,
             ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(target.clear_color),
+                load: wgpu::LoadOp::Clear(target.clear_color()),
                 store: wgpu::StoreOp::Store,
             },
         })],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: &target.depth_stencil_view,
+            view: target.depth_stencil_view(),
             depth_ops: Some(wgpu::Operations {
                 load: wgpu::LoadOp::Clear(1.0),
                 store: wgpu::StoreOp::Store,
@@ -224,6 +469,10 @@ fn clear(mut render: RenderContext, target: Res<FrameTarget>, profiler: Res<Rend
     let encoder = render.encoder();
     let mut pass = encoder.begin_render_pass(&pass_desc);
     profiler.scope_pass("clear", &mut pass, |_| ());
+}
+
+fn finalize_target(mut render: RenderContext, target: Res<FrameTarget>) {
+    target.finalize(render.encoder());
 }
 
 fn view_driver(world: &mut World) {
@@ -262,7 +511,7 @@ fn finish_frame(
             profiler.last_frame_scopes = Some(results);
         }
     }
-    target.texture_state.mark_dirty();
+    target.mark_dirty();
 }
 
 #[cfg(test)]
@@ -285,6 +534,10 @@ mod tests {
                 ViewPhase::Depth,
                 ViewPhase::Color,
                 ViewPhase::Resolve,
+                ViewPhase::Transmissive,
+                ViewPhase::PostProcess,
+                ViewPhase::Overlay,
+                ViewFinalize,
             )
                 .chain(),
         );
@@ -292,6 +545,12 @@ mod tests {
         app.add_systems(
             RenderSchedule::View,
             (
+                (|mut log: ResMut<ExecutionLog>| log.0.push("finalize")).in_set(ViewFinalize),
+                (|mut log: ResMut<ExecutionLog>| log.0.push("overlay")).in_set(ViewPhase::Overlay),
+                (|mut log: ResMut<ExecutionLog>| log.0.push("post_process"))
+                    .in_set(ViewPhase::PostProcess),
+                (|mut log: ResMut<ExecutionLog>| log.0.push("transmissive"))
+                    .in_set(ViewPhase::Transmissive),
                 (|mut log: ResMut<ExecutionLog>| log.0.push("resolve")).in_set(ViewPhase::Resolve),
                 (|mut log: ResMut<ExecutionLog>| log.0.push("color")).in_set(ViewPhase::Color),
                 (|mut log: ResMut<ExecutionLog>| log.0.push("depth")).in_set(ViewPhase::Depth),
@@ -302,7 +561,17 @@ mod tests {
         app.update();
         assert_eq!(
             app.world().resource::<ExecutionLog>().0,
-            ["clear", "compute", "depth", "color", "resolve"]
+            [
+                "clear",
+                "compute",
+                "depth",
+                "color",
+                "resolve",
+                "transmissive",
+                "post_process",
+                "overlay",
+                "finalize",
+            ]
         );
     }
 

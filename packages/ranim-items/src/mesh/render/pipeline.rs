@@ -4,9 +4,9 @@ use bevy_ecs::prelude::*;
 
 use super::{RenderMeshItem, buffer::MeshItemsBuffer};
 use ranim_render::{
-    ResolutionInfo, ShaderRegistry,
+    LightingBindings, ResolutionInfo, ShaderRegistry,
     primitives::viewport::{ViewportBindGroup, ViewportGpuPacket},
-    resource::{OUTPUT_TEXTURE_FORMAT, PipelinesPool},
+    resource::PipelinesPool,
     schedule::{FrameTarget, RenderContext, RenderProfiler},
     utils::WgpuContext,
     world::SceneOrder,
@@ -68,6 +68,7 @@ pub(crate) fn depth(
         pass.set_vertex_buffer(1, merged.mesh_ids_buffer.buffer().slice(..));
         pass.set_vertex_buffer(2, merged.vertex_colors_buffer.buffer().slice(..));
         pass.set_vertex_buffer(3, merged.vertex_normals_buffer.buffer().slice(..));
+        pass.set_vertex_buffer(4, merged.vertex_uvs_buffer.buffer().slice(..));
         pass.set_index_buffer(
             merged.indices_buffer.buffer().slice(..),
             wgpu::IndexFormat::Uint32,
@@ -85,12 +86,14 @@ pub(crate) fn color(
     resolution: Res<ResolutionInfo>,
     target: Res<FrameTarget>,
     viewport: Res<ViewportGpuPacket>,
+    lighting: Option<Res<LightingBindings>>,
     merged: Res<MeshItemsBuffer>,
     profiler: Res<RenderProfiler>,
 ) {
     if merged.item_count() == 0 {
         return;
     }
+    let format = target.color_format();
     let mut pass = render
         .encoder()
         .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -117,15 +120,26 @@ pub(crate) fn color(
             multiview_mask: None,
         });
     profiler.scope_pass("mesh::color", &mut pass, |pass| {
-        let pipeline = pipelines.get_or_init_with(|| MeshItemColorPipeline::new(&ctx, &shaders));
+        let pipeline = pipelines.get_or_init_with(|| {
+            MeshItemColorPipeline::new(
+                &ctx,
+                &shaders,
+                format,
+                lighting.as_deref().map(LightingBindings::layout),
+            )
+        });
+        let view_bind_group = lighting
+            .as_deref()
+            .map_or_else(|| viewport.bind_group(), LightingBindings::bind_group);
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, resolution.bind_group(), &[]);
-        pass.set_bind_group(1, viewport.bind_group(), &[]);
+        pass.set_bind_group(1, view_bind_group, &[]);
         pass.set_bind_group(2, merged.render_bind_group.as_ref().unwrap(), &[]);
         pass.set_vertex_buffer(0, merged.vertices_buffer.buffer().slice(..));
         pass.set_vertex_buffer(1, merged.mesh_ids_buffer.buffer().slice(..));
         pass.set_vertex_buffer(2, merged.vertex_colors_buffer.buffer().slice(..));
         pass.set_vertex_buffer(3, merged.vertex_normals_buffer.buffer().slice(..));
+        pass.set_vertex_buffer(4, merged.vertex_uvs_buffer.buffer().slice(..));
         pass.set_index_buffer(
             merged.indices_buffer.buffer().slice(..),
             wgpu::IndexFormat::Uint32,
@@ -146,19 +160,28 @@ impl Deref for MeshItemColorPipeline {
 }
 
 impl MeshItemColorPipeline {
-    pub fn new(ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
+    pub fn new(
+        ctx: &WgpuContext,
+        shaders: &ShaderRegistry,
+        color_format: wgpu::TextureFormat,
+        view_bgl: Option<&wgpu::BindGroupLayout>,
+    ) -> Self {
         let module = &shaders.create_shader_module(
             ctx,
             Some("RenderMeshItem Color Shader"),
             "ranim_items::mesh::color",
         );
+        let default_view_bgl = view_bgl
+            .is_none()
+            .then(|| ViewportBindGroup::bind_group_layout(ctx));
+        let group1_bgl = view_bgl.or(default_view_bgl.as_ref());
         let layout = ctx
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("RenderMeshItem Color Pipeline Layout"),
                 bind_group_layouts: &[
                     Some(&ResolutionInfo::create_bind_group_layout(ctx)),
-                    Some(&ViewportBindGroup::bind_group_layout(ctx)),
+                    group1_bgl,
                     Some(&MeshItemsBuffer::render_bind_group_layout(ctx)),
                 ],
                 immediate_size: 0,
@@ -180,7 +203,7 @@ impl MeshItemColorPipeline {
                     entry_point: Some("fs_color"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: OUTPUT_TEXTURE_FORMAT,
+                        format: color_format,
                         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],

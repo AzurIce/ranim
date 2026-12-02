@@ -64,7 +64,7 @@ mod shader_tests {
         let mut custom = ShaderRegistry::with_builtins();
         custom.register(
             "ranim_items::mesh::shading",
-            "fn shade(world_pos: vec3<f32>, world_normal: vec3<f32>, base_color: vec4<f32>) -> vec4<f32> { return base_color; }",
+            "import super::base::MeshSurface;\nfn shade(surface: MeshSurface) -> vec4<f32> { return surface.base_color; }",
         );
         crate::mesh::render::register_shaders(&mut custom);
         let unlit_wgsl = custom.compile("ranim_items::mesh::color").unwrap();

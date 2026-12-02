@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 
 use crate::{
     ResolutionInfo, ShaderRegistry, WgpuContext,
-    resource::{OUTPUT_TEXTURE_FORMAT, PipelinesPool},
+    resource::PipelinesPool,
     schedule::{FrameTarget, RenderContext, RenderProfiler},
 };
 
@@ -18,12 +18,13 @@ pub(crate) fn resolve(
     target: Res<FrameTarget>,
     profiler: Res<RenderProfiler>,
 ) {
+    let format = target.color_format();
     let mut pass = render
         .encoder()
         .begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("OIT Resolve Pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &target.render_view,
+                view: target.render_view(),
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
@@ -37,10 +38,11 @@ pub(crate) fn resolve(
             multiview_mask: None,
         });
     profiler.scope_pass("oit::resolve", &mut pass, |pass| {
-        let pipeline = pipelines.get_or_init_with(|| OITResolvePipeline::new(&ctx, &shaders));
+        let pipeline =
+            pipelines.get_or_init_with(|| OITResolvePipeline::new(&ctx, &shaders, format));
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &resolution.bind_group, &[]);
-        pass.set_bind_group(1, &target.depth_bind_group, &[]);
+        pass.set_bind_group(1, target.depth_bind_group(), &[]);
         pass.draw(0..3, 0..1);
     });
     drop(pass);
@@ -80,7 +82,11 @@ impl OITResolvePipeline {
 }
 
 impl OITResolvePipeline {
-    pub fn new(wgpu_ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
+    pub fn new(
+        wgpu_ctx: &WgpuContext,
+        shaders: &ShaderRegistry,
+        color_format: wgpu::TextureFormat,
+    ) -> Self {
         let WgpuContext { device, .. } = wgpu_ctx;
 
         let module = &shaders.create_shader_module(
@@ -112,7 +118,7 @@ impl OITResolvePipeline {
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: OUTPUT_TEXTURE_FORMAT,
+                    format: color_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],

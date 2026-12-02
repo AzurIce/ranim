@@ -6,7 +6,7 @@ use super::{RenderVItem, buffer::VItemsBuffer};
 use ranim_render::{
     ResolutionInfo, ShaderRegistry,
     primitives::viewport::{ViewportBindGroup, ViewportGpuPacket},
-    resource::{OUTPUT_TEXTURE_FORMAT, PipelinesPool},
+    resource::PipelinesPool,
     schedule::{FrameTarget, RenderContext, RenderProfiler},
     utils::WgpuContext,
     world::SceneOrder,
@@ -108,6 +108,7 @@ pub(crate) fn color(
     if merged.item_count() == 0 {
         return;
     }
+    let format = target.color_format();
     let mut pass = render
         .encoder()
         .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -134,7 +135,8 @@ pub(crate) fn color(
             multiview_mask: None,
         });
     profiler.scope_pass("vitem::color", &mut pass, |pass| {
-        let pipeline = pipelines.get_or_init_with(|| VItemColorPipeline::new(&ctx, &shaders));
+        let pipeline =
+            pipelines.get_or_init_with(|| VItemColorPipeline::new(&ctx, &shaders, format));
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, resolution.bind_group(), &[]);
         pass.set_bind_group(1, viewport.bind_group(), &[]);
@@ -198,7 +200,11 @@ impl Deref for VItemColorPipeline {
 }
 
 impl VItemColorPipeline {
-    pub fn new(ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
+    pub fn new(
+        ctx: &WgpuContext,
+        shaders: &ShaderRegistry,
+        color_format: wgpu::TextureFormat,
+    ) -> Self {
         let module = &shaders.create_shader_module(
             ctx,
             Some("RenderVItem Render Shader"),
@@ -231,7 +237,7 @@ impl VItemColorPipeline {
                     entry_point: Some("fs_main"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: OUTPUT_TEXTURE_FORMAT,
+                        format: color_format,
                         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
