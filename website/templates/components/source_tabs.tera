@@ -13,7 +13,7 @@
     {% endfor %}
     {% for source in example.sources %}
       <sl-tab-panel name="src-{{loop.index0}}">
-        <pre class="example-source__code"><code class="language-{{source.lang}}">{{source.code}}</code></pre>
+        <pre class="example-source__code"><code class="language-{{source.lang}}">{{source.code | highlight(lang=source.lang)}}</code></pre>
       </sl-tab-panel>
     {% endfor %}
   </sl-tab-group>
