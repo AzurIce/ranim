@@ -3,14 +3,16 @@ use std::ops::Deref;
 use bevy_ecs::prelude::*;
 
 use crate::{
-    ResolutionInfo, WgpuContext,
-    resource::{GpuResource, OUTPUT_TEXTURE_FORMAT, PipelinesPool},
+    ResolutionInfo, ShaderRegistry, WgpuContext,
+    resource::{OUTPUT_TEXTURE_FORMAT, PipelinesPool},
     schedule::{FrameTarget, RenderContext, RenderProfiler},
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve(
     mut render: RenderContext,
     ctx: Res<WgpuContext>,
+    shaders: Res<ShaderRegistry>,
     pipelines: Res<PipelinesPool>,
     resolution: Res<ResolutionInfo>,
     target: Res<FrameTarget>,
@@ -35,7 +37,8 @@ pub(crate) fn resolve(
             multiview_mask: None,
         });
     profiler.scope_pass("oit::resolve", &mut pass, |pass| {
-        pass.set_pipeline(&pipelines.get_or_init::<OITResolvePipeline>(&ctx));
+        let pipeline = pipelines.get_or_init_with(|| OITResolvePipeline::new(&ctx, &shaders));
+        pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &resolution.bind_group, &[]);
         pass.set_bind_group(1, &target.depth_bind_group, &[]);
         pass.draw(0..3, 0..1);
@@ -76,12 +79,15 @@ impl OITResolvePipeline {
     }
 }
 
-impl GpuResource for OITResolvePipeline {
-    fn new(wgpu_ctx: &WgpuContext) -> Self {
+impl OITResolvePipeline {
+    pub fn new(wgpu_ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
         let WgpuContext { device, .. } = wgpu_ctx;
 
-        let module =
-            &device.create_shader_module(wgpu::include_wgsl!("./shaders/oit_resolve.wgsl"));
+        let module = &shaders.create_shader_module(
+            wgpu_ctx,
+            Some("OIT Resolve Shader"),
+            "ranim_render::oit_resolve",
+        );
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("OIT Resolve Pipeline Layout"),

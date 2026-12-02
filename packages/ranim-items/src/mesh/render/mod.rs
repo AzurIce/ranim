@@ -8,9 +8,30 @@ use ranim_core::{
     glam::{Mat4, Vec3},
 };
 
+pub(crate) fn register_shaders(shaders: &mut ranim_render::ShaderRegistry) {
+    shaders
+        .register(
+            "ranim_items::mesh::base",
+            include_str!("../../../shaders/mesh/base.wesl"),
+        )
+        .register_default(
+            "ranim_items::mesh::shading",
+            include_str!("../../../shaders/mesh/shading.wesl"),
+        )
+        .register(
+            "ranim_items::mesh::depth",
+            include_str!("../../../shaders/mesh/depth.wesl"),
+        )
+        .register(
+            "ranim_items::mesh::color",
+            include_str!("../../../shaders/mesh/color.wesl"),
+        );
+}
+
 pub(super) fn install(app: &mut bevy_app::App) {
     use bevy_ecs::schedule::IntoScheduleConfigs;
     use ranim_render::{
+        ShaderRegistry,
         extract::ExtractPlugin,
         schedule::{RenderSchedule, ViewPhase},
         utils::WgpuContext,
@@ -18,6 +39,7 @@ pub(super) fn install(app: &mut bevy_app::App) {
 
     use super::{MeshItem, Sphere, Surface};
 
+    register_shaders(&mut app.world_mut().resource_mut::<ShaderRegistry>());
     let buffer = buffer::MeshItemsBuffer::new(app.world().resource::<WgpuContext>());
     app.insert_resource(buffer).add_plugins((
         ExtractPlugin::<MeshItem>::default(),

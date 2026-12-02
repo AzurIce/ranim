@@ -4,9 +4,9 @@ use bevy_ecs::prelude::*;
 
 use super::{RenderMeshItem, buffer::MeshItemsBuffer};
 use ranim_render::{
-    ResolutionInfo,
+    ResolutionInfo, ShaderRegistry,
     primitives::viewport::{ViewportBindGroup, ViewportGpuPacket},
-    resource::{GpuResource, OUTPUT_TEXTURE_FORMAT, PipelinesPool},
+    resource::{OUTPUT_TEXTURE_FORMAT, PipelinesPool},
     schedule::{FrameTarget, RenderContext, RenderProfiler},
     utils::WgpuContext,
     world::SceneOrder,
@@ -30,6 +30,7 @@ pub(crate) fn prepare_mesh_items(
 pub(crate) fn depth(
     mut render: RenderContext,
     ctx: Res<WgpuContext>,
+    shaders: Res<ShaderRegistry>,
     pipelines: Res<PipelinesPool>,
     resolution: Res<ResolutionInfo>,
     target: Res<FrameTarget>,
@@ -58,7 +59,8 @@ pub(crate) fn depth(
             multiview_mask: None,
         });
     profiler.scope_pass("mesh::depth", &mut pass, |pass| {
-        pass.set_pipeline(&pipelines.get_or_init::<MeshItemDepthPipeline>(&ctx));
+        let pipeline = pipelines.get_or_init_with(|| MeshItemDepthPipeline::new(&ctx, &shaders));
+        pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, resolution.bind_group(), &[]);
         pass.set_bind_group(1, viewport.bind_group(), &[]);
         pass.set_bind_group(2, merged.render_bind_group.as_ref().unwrap(), &[]);
@@ -78,6 +80,7 @@ pub(crate) fn depth(
 pub(crate) fn color(
     mut render: RenderContext,
     ctx: Res<WgpuContext>,
+    shaders: Res<ShaderRegistry>,
     pipelines: Res<PipelinesPool>,
     resolution: Res<ResolutionInfo>,
     target: Res<FrameTarget>,
@@ -114,7 +117,8 @@ pub(crate) fn color(
             multiview_mask: None,
         });
     profiler.scope_pass("mesh::color", &mut pass, |pass| {
-        pass.set_pipeline(&pipelines.get_or_init::<MeshItemColorPipeline>(&ctx));
+        let pipeline = pipelines.get_or_init_with(|| MeshItemColorPipeline::new(&ctx, &shaders));
+        pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, resolution.bind_group(), &[]);
         pass.set_bind_group(1, viewport.bind_group(), &[]);
         pass.set_bind_group(2, merged.render_bind_group.as_ref().unwrap(), &[]);
@@ -141,11 +145,13 @@ impl Deref for MeshItemColorPipeline {
     }
 }
 
-impl GpuResource for MeshItemColorPipeline {
-    fn new(ctx: &WgpuContext) -> Self {
-        let module = &ctx
-            .device
-            .create_shader_module(wgpu::include_wgsl!("./shaders/mesh_item.wgsl"));
+impl MeshItemColorPipeline {
+    pub fn new(ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
+        let module = &shaders.create_shader_module(
+            ctx,
+            Some("RenderMeshItem Color Shader"),
+            "ranim_items::mesh::color",
+        );
         let layout = ctx
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -213,11 +219,13 @@ impl Deref for MeshItemDepthPipeline {
     }
 }
 
-impl GpuResource for MeshItemDepthPipeline {
-    fn new(ctx: &WgpuContext) -> Self {
-        let module = &ctx
-            .device
-            .create_shader_module(wgpu::include_wgsl!("./shaders/mesh_item.wgsl"));
+impl MeshItemDepthPipeline {
+    pub fn new(ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
+        let module = &shaders.create_shader_module(
+            ctx,
+            Some("RenderMeshItem Depth Shader"),
+            "ranim_items::mesh::depth",
+        );
         let layout = ctx
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

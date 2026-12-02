@@ -44,6 +44,7 @@ tracing-subscriber = "0.3.23"
 itertools = "0.15.0"
 bytemuck = "1.25.2"
 wgpu = "30.0.1"
+wesl = "0.6.0"
 image = "0.25.10"
 derive_more = "2.1.1"
 bevy_ecs = { version = "0.20.0", default-features = false, features = ["std"] }

@@ -8,9 +8,26 @@ use ranim_core::{
     glam::{Mat4, Vec3, Vec4},
 };
 
+pub(crate) fn register_shaders(shaders: &mut ranim_render::ShaderRegistry) {
+    shaders
+        .register(
+            "ranim_items::vitem::base",
+            include_str!("../../../shaders/vitem/base.wesl"),
+        )
+        .register(
+            "ranim_items::vitem::compute",
+            include_str!("../../../shaders/vitem/compute.wesl"),
+        )
+        .register(
+            "ranim_items::vitem::render",
+            include_str!("../../../shaders/vitem/render.wesl"),
+        );
+}
+
 pub(super) fn install(app: &mut bevy_app::App) {
     use bevy_ecs::schedule::IntoScheduleConfigs;
     use ranim_render::{
+        ShaderRegistry,
         extract::ExtractPlugin,
         schedule::{RenderSchedule, ViewPhase},
         utils::WgpuContext,
@@ -18,6 +35,7 @@ pub(super) fn install(app: &mut bevy_app::App) {
 
     use super::{VItem, geometry::*, svg::SvgItem};
 
+    register_shaders(&mut app.world_mut().resource_mut::<ShaderRegistry>());
     let buffer = buffer::VItemsBuffer::new(app.world().resource::<WgpuContext>());
     app.insert_resource(buffer).add_plugins((
         ExtractPlugin::<VItem>::default(),

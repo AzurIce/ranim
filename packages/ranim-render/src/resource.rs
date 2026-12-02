@@ -25,7 +25,17 @@ pub struct PipelinesPool {
 }
 
 impl PipelinesPool {
+    /// Get a cached [`GpuResource`] or initialize it with `P::new(ctx)`.
     pub fn get_or_init<P: GpuResource + Send + Sync + 'static>(&self, ctx: &WgpuContext) -> Arc<P> {
+        self.get_or_init_with(|| P::new(ctx))
+    }
+
+    /// Get a cached pipeline resource by type `P` or initialize it with `init`.
+    ///
+    /// Prefer this over [`Self::get_or_init`] when pipeline construction reads
+    /// additional render-world resources such as [`crate::ShaderRegistry`] or
+    /// dynamic bind group layouts.
+    pub fn get_or_init_with<P: Send + Sync + 'static>(&self, init: impl FnOnce() -> P) -> Arc<P> {
         let id = std::any::TypeId::of::<P>();
         {
             let inner = self.inner.read().unwrap();
@@ -36,10 +46,7 @@ impl PipelinesPool {
         let mut inner = self.inner.write().unwrap();
         inner
             .entry(id)
-            .or_insert_with(|| {
-                let pipeline = P::new(ctx);
-                Arc::new(pipeline)
-            })
+            .or_insert_with(|| Arc::new(init()))
             .clone()
             .downcast::<P>()
             .unwrap()

@@ -20,6 +20,7 @@ glam = { workspace = true, features = ["bytemuck"] }
 pollster = "1.0.1"
 async-channel = "2.5.0"
 web-time.workspace = true
+wesl.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 wgpu.workspace = true

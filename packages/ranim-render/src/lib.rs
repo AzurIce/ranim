@@ -19,6 +19,8 @@ pub mod resource;
 /// Render schedules and ordered extension points.
 pub mod schedule;
 mod setup;
+/// Runtime WESL shader module registry and linker.
+pub mod shader;
 /// Upload instrumentation and experimental upload strategies
 /// (enabled via `RANIM_PROFILE_UPLOAD`).
 pub mod upload_probe;
@@ -33,6 +35,7 @@ use glam::{UVec3, uvec3};
 use ranim_core::frame::EvaluatedFrame;
 
 pub use setup::RenderSetup;
+pub use shader::ShaderRegistry;
 
 use crate::{
     primitives::viewport::{ViewportGpuPacket, ViewportUniform},
@@ -91,6 +94,7 @@ pub fn build_render_app(ctx: &WgpuContext, width: u32, height: u32, oit_layers: 
         .insert_resource(ResolutionInfo::new(ctx, width, height, oit_layers))
         .insert_resource(ViewportGpuPacket::new(ctx, &ViewportUniform::default()))
         .insert_resource(RenderProfiler::new(ctx))
+        .insert_resource(ShaderRegistry::with_builtins())
         .init_resource::<PipelinesPool>()
         .init_resource::<EvaluatedFrame>();
     install_schedules(&mut render_app);

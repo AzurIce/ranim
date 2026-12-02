@@ -2,10 +2,7 @@ use std::ops::Deref;
 
 use glam::Vec4;
 
-use crate::{
-    WgpuContext,
-    resource::{GpuResource, OUTPUT_TEXTURE_FORMAT},
-};
+use crate::{ShaderRegistry, WgpuContext, resource::OUTPUT_TEXTURE_FORMAT};
 
 #[allow(unused)]
 pub struct DebugPipeline {
@@ -19,11 +16,12 @@ impl Deref for DebugPipeline {
     }
 }
 
-impl GpuResource for DebugPipeline {
-    fn new(wgpu_ctx: &WgpuContext) -> Self {
+impl DebugPipeline {
+    pub fn new(wgpu_ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
         let WgpuContext { device, .. } = wgpu_ctx;
 
-        let module = &device.create_shader_module(wgpu::include_wgsl!("./shaders/debug.wgsl"));
+        let module =
+            &shaders.create_shader_module(wgpu_ctx, Some("Debug Shader"), "ranim_render::debug");
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Debug Pipeline Layout"),
