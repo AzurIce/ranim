@@ -17,7 +17,7 @@
     notist.url = "github:AzurIce/notist";
     # Includes the workspace hotpatch cascade fix missing from dx 0.7.10.
     dioxus = {
-      url = "github:DioxusLabs/dioxus/7bd964ae9469daafcb76b73556162d9082be255b";
+      url = "github:DioxusLabs/dioxus/d1d883956cb9d762e1f14d1429b03e3ccb4234ac";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.crane.follows = "crane";
       inputs.rust-overlay.follows = "rust-overlay";
@@ -47,8 +47,8 @@
         craneLib = (crane.mkLib pkgs).overrideToolchain (
           p:
           # Keep in sync with the CI lint/build jobs
-          # (.github/workflows/build.yml pins nightly-2026-10-01).
-          p.rust-bin.nightly."2026-10-01".default.override {
+          # (.github/workflows/build.yml pins nightly-2026-12-01).
+          p.rust-bin.nightly."2026-12-01".default.override {
             targets = [ "wasm32-unknown-unknown" ];
             extensions = [
               "rust-src"

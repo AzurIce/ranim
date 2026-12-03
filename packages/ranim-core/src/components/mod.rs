@@ -29,35 +29,32 @@ impl<T: Component + Interpolatable> PointVec<T> {
     /// This will interpolate the values at the start and end indices, and then
     /// return a new PointVec containing the interpolated values.
     pub fn get_partial(&self, range: std::ops::Range<f64>) -> Self {
-        let max_idx = self.len() - 2;
+        if self.len() < 2 {
+            return self.clone();
+        }
+        let max_idx = self.len() - 1;
 
         let (start_index, start_residue) = interpolate_usize(0, max_idx, range.start);
         let (end_index, end_residue) = interpolate_usize(0, max_idx, range.end);
         // trace!("max_idx: {max_idx}, range: {:?}, start: {} {}, end: {} {}", range, start_index, start_residue, end_index, end_residue);
         if start_index == end_index {
-            let start_v = self
-                .get(start_index)
-                .unwrap()
-                .lerp(self.get(start_index + 1).unwrap(), start_residue);
-            let end_v = self
-                .get(end_index)
-                .unwrap()
-                .lerp(self.get(end_index + 1).unwrap(), end_residue);
+            if start_index == max_idx {
+                let last = self[max_idx].clone();
+                return vec![last.clone(), last].into();
+            }
+            let start_v = self[start_index].lerp(&self[start_index + 1], start_residue);
+            let end_v = self[end_index].lerp(&self[end_index + 1], end_residue);
             vec![start_v, end_v]
         } else {
-            let start_v = self
-                .get(start_index)
-                .unwrap()
-                .lerp(self.get(start_index + 1).unwrap(), start_residue);
-            let end_v = self
-                .get(end_index)
-                .unwrap()
-                .lerp(self.get(end_index + 1).unwrap(), end_residue);
+            let start_v = self[start_index].lerp(&self[start_index + 1], start_residue);
 
-            let mut partial = Vec::with_capacity(end_index - start_index + 1 + 2);
+            let mut partial = Vec::with_capacity(end_index - start_index + 2);
             partial.push(start_v);
-            partial.extend_from_slice(self.get(start_index + 1..=end_index).unwrap());
-            partial.push(end_v);
+            partial.extend_from_slice(&self[start_index + 1..=end_index]);
+            if end_residue != 0.0 {
+                let end_v = self[end_index].lerp(&self[end_index + 1], end_residue);
+                partial.push(end_v);
+            }
             partial
         }
         .into()
@@ -195,5 +192,40 @@ mod test {
             dvec3(9.0, 9.25, 0.0),
         ]);
         assert_eq!(scale_origin, ans);
+    }
+
+    #[test]
+    fn point_vec_get_partial_matches_vpoint_anchor_count() {
+        use super::{PointVec, width::Width};
+
+        for num_segs in [1usize, 2, 4] {
+            let vpoints = VPointVec(
+                (0..=num_segs * 2)
+                    .map(|i| dvec3(i as f64, 0.0, 0.0))
+                    .collect(),
+            );
+            let attrs: PointVec<Width> = (0..=num_segs)
+                .map(|i| Width(1.0 + i as f32))
+                .collect::<Vec<_>>()
+                .into();
+
+            for (a, b) in [
+                (0.0, 0.25),
+                (0.0, 0.5),
+                (0.0, 0.75),
+                (0.0, 0.99),
+                (0.0, 1.0),
+                (0.25, 0.75),
+                (0.5, 1.0),
+            ] {
+                let pv = vpoints.get_partial(a..b);
+                let pa = attrs.get_partial(a..b);
+                assert_eq!(
+                    pa.len(),
+                    pv.len().div_ceil(2),
+                    "anchor mismatch for num_segs={num_segs}, range={a}..{b}"
+                );
+            }
+        }
     }
 }

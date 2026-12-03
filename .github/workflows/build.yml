@@ -20,7 +20,7 @@ jobs:
       - name: Install rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: nightly-2026-10-01
+          toolchain: nightly-2026-12-01
           targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2

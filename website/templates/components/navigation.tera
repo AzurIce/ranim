@@ -1,12 +1,38 @@
 {% component example_navigation(directory, site, page) %}
-{% for path in directory.directories %}
-  {% set child = site.directories[path] %}
-    <li>
-      {% if child.index %}<a href="{{url(path=child.index.route.url)}}" class="outline-item {% if page.route.path == child.index.route.path %}active{% endif %}">{{child.index.title}}</a>{% else %}<span>{{child.name}}</span>{% endif %}
-      <ul class="outline__nested">{{<example_navigation directory={child} site={site} page={page}/>}}</ul>
-    </li>
-{% endfor %}
-{% for entry in directory.pages %}
-  <li><a href="{{url(path=entry.route.url)}}" class="outline-item {% if page.route.path == entry.route.path %}active{% endif %}">{{entry.title}}</a></li>
-{% endfor %}
+{% if site.data.example_categories and directory.path == "examples" %}
+  {% for cat in site.data.example_categories %}
+    {% set child = site.directories[cat.path] %}
+    {% if child %}
+      <li class="outline-group-item">
+        <details class="outline-group" open>
+          <summary class="outline-group__summary {% if page.route.path == child.index.route.path %}active{% endif %}">
+            <a href="{{url(path=child.index.route.url)}}" class="outline-group__title">{{cat.title}}</a>
+            <span class="outline-group__count">{{child.pages | length}}</span>
+          </summary>
+          <ul class="outline__nested">
+            {% for entry in child.pages %}
+              <li><a href="{{url(path=entry.route.url)}}" class="outline-item {% if page.route.path == entry.route.path %}active{% endif %}">{{entry.title}}</a></li>
+            {% endfor %}
+          </ul>
+        </details>
+      </li>
+    {% endif %}
+  {% endfor %}
+{% else %}
+  {% for path in directory.directories %}
+    {% set child = site.directories[path] %}
+      <li class="outline-group-item">
+        <details class="outline-group" open>
+          <summary class="outline-group__summary {% if child.index and page.route.path == child.index.route.path %}active{% endif %}">
+            {% if child.index %}<a href="{{url(path=child.index.route.url)}}" class="outline-group__title">{{child.index.title}}</a>{% else %}<span class="outline-group__title">{{child.name}}</span>{% endif %}
+            <span class="outline-group__count">{{child.pages | length}}</span>
+          </summary>
+          <ul class="outline__nested">{{<example_navigation directory={child} site={site} page={page}/>}}</ul>
+        </details>
+      </li>
+  {% endfor %}
+  {% for entry in directory.pages %}
+    <li><a href="{{url(path=entry.route.url)}}" class="outline-item {% if page.route.path == entry.route.path %}active{% endif %}">{{entry.title}}</a></li>
+  {% endfor %}
+{% endif %}
 {% endcomponent example_navigation %}

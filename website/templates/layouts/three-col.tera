@@ -11,7 +11,25 @@
   <div class="content container">{% block content %}{% endblock content %}</div>
   <aside class="side right">
     <nav class="outline" aria-label="On this page"><div class="outline__content"><ul>
-      {% for heading in page.headings %}<li><a class="outline-item" href="#{{heading.anchor}}">{{heading.title}}</a></li>{% endfor %}
+      {% if page.attrs.example %}
+        <li><a class="outline-item" href="#preview">演示</a></li>
+        {% for heading in page.headings %}
+          {% if heading.level > 1 %}
+            <li><a class="outline-item outline-item--l{{heading.level}}" href="#{{heading.anchor}}">{{heading.title}}</a></li>
+          {% endif %}
+        {% endfor %}
+        <li><a class="outline-item" href="#source">源码</a></li>
+      {% else %}
+        {% if site.data.example_categories and directory and directory.path == "examples" %}
+          {% for cat in site.data.example_categories %}
+            {% if site.directories[cat.path] %}
+              <li><a class="outline-item" href="#cat-{{cat.slug}}">{{cat.title}}</a></li>
+            {% endif %}
+          {% endfor %}
+        {% else %}
+          {% for heading in page.headings %}<li><a class="outline-item" href="#{{heading.anchor}}">{{heading.title}}</a></li>{% endfor %}
+        {% endif %}
+      {% endif %}
     </ul></div></nav>
   </aside>
 {% endblock body %}

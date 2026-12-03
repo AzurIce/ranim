@@ -379,32 +379,73 @@ fn build_wasm_group(
     if !child.wait().context("failed to wait for Cargo")?.success() {
         bail!("failed to build WASM examples");
     }
-    for example in examples {
-        let target = &example.name;
-        let wasm_path = artifacts
-            .get(target)
-            .with_context(|| format!("Cargo did not report a WASM artifact for {target}"))?;
-        let pkg_dir = output_dir.join("examples").join(&example.name).join("pkg");
-        fs::create_dir_all(&pkg_dir)?;
-        println!("[2/3] running wasm-bindgen for {}", example.name);
-        let status = Command::new("wasm-bindgen")
-            .current_dir(root_dir)
-            .args([
-                "--target",
-                "web",
-                "--out-name",
-                EXAMPLES_WASM_MODULE,
-                "--out-dir",
-            ])
-            .arg(&pkg_dir)
-            .arg(wasm_path)
-            .status()
-            .context("failed to run wasm-bindgen; is it installed?")?;
-        if !status.success() {
-            bail!("wasm-bindgen failed for {}", example.name);
+    let concurrency = std::env::var("CARGO_BUILD_JOBS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+        })
+        .min(examples.len().max(1));
+
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let first_err: std::sync::Mutex<Option<anyhow::Error>> = std::sync::Mutex::new(None);
+
+    std::thread::scope(|scope| {
+        for _ in 0..concurrency {
+            scope.spawn(|| {
+                loop {
+                    if first_err.lock().unwrap().is_some() {
+                        break;
+                    }
+                    let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(example) = examples.get(idx) else {
+                        break;
+                    };
+                    let res = (|| -> Result<()> {
+                        let target = &example.name;
+                        let wasm_path = artifacts.get(target).with_context(|| {
+                            format!("Cargo did not report a WASM artifact for {target}")
+                        })?;
+                        let pkg_dir = output_dir.join("examples").join(&example.name).join("pkg");
+                        fs::create_dir_all(&pkg_dir)?;
+                        println!("[2/3] running wasm-bindgen for {}", example.name);
+                        let status = Command::new("wasm-bindgen")
+                            .current_dir(root_dir)
+                            .args([
+                                "--target",
+                                "web",
+                                "--out-name",
+                                EXAMPLES_WASM_MODULE,
+                                "--out-dir",
+                            ])
+                            .arg(&pkg_dir)
+                            .arg(wasm_path)
+                            .status()
+                            .context("failed to run wasm-bindgen; is it installed?")?;
+                        if !status.success() {
+                            bail!("wasm-bindgen failed for {}", example.name);
+                        }
+                        println!("[3/3] optimizing {} with wasm-opt", example.name);
+                        optimize_wasm(&pkg_dir.join(format!("{EXAMPLES_WASM_MODULE}_bg.wasm")))?;
+                        Ok(())
+                    })();
+                    if let Err(err) = res {
+                        let mut slot = first_err.lock().unwrap();
+                        if slot.is_none() {
+                            *slot = Some(err);
+                        }
+                        break;
+                    }
+                }
+            });
         }
-        println!("[3/3] optimizing {} with wasm-opt", example.name);
-        optimize_wasm(&pkg_dir.join(format!("{EXAMPLES_WASM_MODULE}_bg.wasm")))?;
+    });
+
+    if let Some(err) = first_err.into_inner().unwrap() {
+        return Err(err);
     }
     Ok(())
 }
@@ -488,6 +529,25 @@ impl Example {
     /// metadata) to serve the Book and rustdoc rather than the website gallery.
     pub fn is_doc(&self) -> bool {
         self.meta.doc || self.group.starts_with("doc")
+    }
+
+    /// Human-readable display title for website cards and navigation.
+    pub fn display_title(&self) -> String {
+        if let Some(title) = &self.meta.title {
+            return title.clone();
+        }
+        self.name
+            .split('_')
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     pub fn clean_output(&self, root_dir: impl AsRef<Path>) -> Result<()> {
@@ -868,11 +928,20 @@ pub fn clean_website_examples(
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct ExampleMeta {
     #[serde(default)]
-    hide: bool,
+    pub hide: bool,
     #[serde(default)]
-    doc: bool,
+    pub doc: bool,
     #[serde(default)]
-    standalone: bool,
+    pub standalone: bool,
+    /// Optional website category slug (overrides the directory-derived group).
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Optional human-readable display title for the website.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional concise one-line description shown on gallery cards and headers.
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 pub fn get_examples(root_dir: impl AsRef<Path>) -> Result<Vec<Example>> {
@@ -935,12 +1004,18 @@ pub fn get_examples(root_dir: impl AsRef<Path>) -> Result<Vec<Example>> {
                 code.push_str(&format!("`{file}`（{label}）\n\n```rust\n{source}```"));
             }
             let hash = base16ct::lower::encode_string(&hasher.finalize());
-            let group = path
+            let dir_group = path
                 .parent()
                 .and_then(|dir| dir.strip_prefix(&examples_root).ok())
                 .and_then(|relative| relative.parent())
                 .map(Path::to_path_buf)
                 .unwrap_or_default();
+            let group = meta
+                .category
+                .as_deref()
+                .filter(|c| !c.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or(dir_group);
             Ok(Example {
                 meta,
                 name,
@@ -1037,7 +1112,7 @@ mod test {
             .iter()
             .find(|example| example.name == "arc")
             .unwrap();
-        assert_eq!(arc.group, PathBuf::new());
+        assert_eq!(arc.group, PathBuf::from("2d"));
         assert_eq!(arc.path.file_name().unwrap(), "scenes.rs");
         assert!(arc.code.contains("fn arc(r: &mut RanimScene)"));
         assert!(arc.code.starts_with("`scenes.rs`"));
