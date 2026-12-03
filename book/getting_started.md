@@ -43,24 +43,15 @@ Ranim 引擎的扩展与资源组织基于 Bevy 的 App，并通过 `AppExt` tra
 - ...
 
 最终产生的 `RanimApp`，由 `ranim::cmd` 下的不同入口来消费：
-- `run_cli(app: RanimApp) -> Result<()>`
+- `fn run_cli(app: RanimApp) -> Result<()>`
 - `fn run_app(app: RanimApp) -> anyhow::Result<()>`
 - ...
 
-使用
-
-```bash
-cargo run --example getting_started -- preview
-```
-
-`App` 是 `bevy_app::App` 的再导出。Ranim 通过 `AppExt` 为它提供场景注册、查询和
-`build()` 方法；`build()` 接管 App，完成插件的 `finish` 和 `cleanup`，返回 `RanimApp`。
-该扩展 trait 由 `ranim::prelude::*` 导入。
-
-`ranim::cmd` 提供 `render_scene`、`preview_scene` 等原生渲染和预览入口。
-`ranim::cmd::run_cli` 负责解析命令行参数并调用对应功能，返回值由调用者处理：
-`cargo run -- preview` 打开预览，`cargo run -- output` 按 `#[output]` 配置导出；
-也可用 `render` 临时渲染单个场景，或用 `inspect` 查询场景、动画树和单帧数据。
+一般的方法是通过 `cmd::run_cli` 来支持在 `cargo run` 时提供参数已执行不同的能力：
+- `preview`：启动 egui 预览应用
+  如果为 ranim 启用了 `subsecond` feature，那么可以配合 `dioxus-cli` 通过 `dx serve --desktop --args preview` 实现热重载预览
+- `render <scene>`：渲染场景
+- `inspect`：// TODO: 补全
 
 `with` 来自 prelude 中的 `With` trait：接管一个值，将它的可变引用传入闭包，
 执行闭包后返回修改后的值。这里先创建物件，再在闭包中设置颜色。
