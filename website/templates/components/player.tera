@@ -4,10 +4,10 @@
 {% endfor %}
 <section id="preview" class="example-stage">
   <sl-tab-group class="example-stage__tabs">
-    {% if example.output_files %}<sl-tab slot="nav" panel="preview">Preview</sl-tab>{% endif %}
-    {% if example.wasm %}<sl-tab slot="nav" panel="app">Interactive App</sl-tab>{% endif %}
+    {% if example.output_files %}<sl-tab slot="nav" panel="preview" active>Preview</sl-tab>{% endif %}
+    {% if example.wasm %}<sl-tab slot="nav" panel="app"{% if not example.output_files %} active{% endif %}>Interactive App</sl-tab>{% endif %}
     {% if example.output_files %}
-      <sl-tab-panel name="preview">
+      <sl-tab-panel name="preview" active>
         <div class="example-stage__media">
           {% for output in example.output_files %}
             {% if output.kind is starting_with(pat='video/') %}
@@ -30,7 +30,7 @@
       </sl-tab-panel>
     {% endif %}
     {% if example.wasm %}
-      <sl-tab-panel name="app">
+      <sl-tab-panel name="app"{% if not example.output_files %} active{% endif %}>
         <div class="ranim-preview">
           <ranim-viewport src="{{url(path='examples/' ~ example.name ~ '/pkg/ranim_example.js')}}"></ranim-viewport>
           <ranim-controls></ranim-controls>

@@ -303,6 +303,9 @@
   &__tabs {
     --indicator-color: #ea580c;
     --track-width: 1px;
+    display: block;
+    max-width: 100%;
+    min-width: 0;
     border: 1px solid #e5e7eb;
     border-radius: 10px;
     background: #fff;
@@ -364,10 +367,21 @@
     width: 100%;
     max-width: 100%;
     margin: 0 !important;
+    padding: 0 !important;
     border: 0 !important;
     border-radius: 0 !important;
     max-height: 70vh;
-    overflow: auto;
+    overflow: auto !important;
+
+    > code {
+      display: block;
+      box-sizing: border-box;
+      width: max-content;
+      min-width: 100%;
+      max-width: none;
+      padding: 1rem !important;
+      overflow: visible;
+    }
   }
 }
 

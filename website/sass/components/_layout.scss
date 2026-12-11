@@ -74,12 +74,13 @@
     margin-left: auto;
     margin-right: auto;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
 
     .side {
       position: sticky;
       top: var(--header-height);
+      align-self: flex-start;
       width: 16rem;
       flex-shrink: 0;
       // min-width: 256px;
@@ -89,9 +90,15 @@
     .content {
       display: flex;
       flex: 1 1 auto;
+      min-width: 0;
       max-width: 100%;
       justify-content: center;
       overflow-x: hidden;
+      transition: opacity 120ms ease;
+
+      &.is-loading {
+        opacity: 0.6;
+      }
 
       padding-top: 1rem;
       padding-bottom: 64px;
@@ -120,7 +127,6 @@
     }
 
     .side.left {
-      align-self: flex-start; // need this for sticky to work
       display: none;
 
       @media (min-width: #{$md}) {
