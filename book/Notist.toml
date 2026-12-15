@@ -1,6 +1,10 @@
 [package]
 name = "ranim-book"
 
+[dependencies]
+pele = { git = "https://github.com/AzurIce/notist-components" }
+typst = { git = "https://github.com/AzurIce/notist-components" }
+
 [site]
 title = "Ranim Book"
 content = "."
@@ -14,8 +18,12 @@ scripts = ["version-select.js"]
 [site.extensions.builtins.book]
 select = true
 
+[[component]]
+name = "example"
+path = "_components/ranim/example/index.js"
+
 [[extensions]]
 kind = "replace"
-imports = { typst = "_components/typst/lib.not" }
+imports = { typst = "typst" }
 from = "notist.math"
 to = "typst.math"

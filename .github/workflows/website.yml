@@ -96,6 +96,18 @@ jobs:
             --root ~/.local/notist \
             notist-cli
 
+      - name: Cache Notist packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/notist/git
+          key: notist-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Notist.lock') }}
+          restore-keys: |
+            notist-pkgs-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Fetch Notist packages
+        if: hashFiles('Notist.lock') != ''
+        run: "$HOME/.local/notist/bin/notist" fetch
+
       - name: Build website
         run: NOTIST="$HOME/.local/notist/bin/notist" just website
 

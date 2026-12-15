@@ -1,4 +1,4 @@
-#import "../_components/pele/lib.not" as pele;
+#import "pele" as pele
 #import "../_components/ranim/lib.not" as ranim;
 # Anim：保留式定义、绑定与编排
 

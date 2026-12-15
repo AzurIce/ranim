@@ -337,14 +337,16 @@ pub fn exchange(mut reader: impl BufRead, mut writer: impl Write) -> Result<()> 
 }
 
 fn index(title: &str, description: Option<&str>) -> Result<String> {
-    let mut attrs = format!(
+    let mut fields = format!(
         "title: {}, template: \"examples\"",
         serde_json::to_string(title)?
     );
     if let Some(desc) = description.filter(|d| !d.is_empty()) {
-        attrs.push_str(&format!(", description: {}", serde_json::to_string(desc)?));
+        fields.push_str(&format!(", description: {}", serde_json::to_string(desc)?));
     }
-    Ok(format!("@!({attrs})\n"))
+    Ok(format!(
+        "#import \"notist/ssg\": Page\n@!Page {{ {fields} }}\n"
+    ))
 }
 
 /// Prepare current inputs without generating per-example source or data files.
@@ -468,16 +470,18 @@ fn prepare(root: &Path, mut input: SiteInput) -> Result<SiteInput> {
 fn page(example: &Example, shadow: &Shadow) -> Result<String> {
     let title = serde_json::to_string(&example.display_title())?;
     let name = serde_json::to_string(&example.name)?;
-    let mut attrs = format!("title: {title}, template: \"example\", example: {name}");
+    let mut page_fields = format!("title: {title}, template: \"example\"");
     if let Some(desc) = example
         .meta
         .description
         .as_deref()
         .filter(|d| !d.is_empty())
     {
-        attrs.push_str(&format!(", description: {}", serde_json::to_string(desc)?));
+        page_fields.push_str(&format!(", description: {}", serde_json::to_string(desc)?));
     }
-    let mut text = format!("@!({attrs})\n");
+    let mut text = format!(
+        "#import \"notist/ssg\": Page\n@!Page {{ {page_fields} }}\n@!{{ example: {name} }}\n"
+    );
     let directory = example
         .path
         .parent()

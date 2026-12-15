@@ -128,7 +128,7 @@ shadow refs，不需要本地下载媒体或 shadow 凭证。README 引用的本
 所以修改例子、Cargo 配置或媒体 refs 会在开发服务器中重新生成页面。
 协议仍为 Experimental，随 Notist 固定版本更新。
 
-示例页通过 `@!(template: "example", example: "<name>")` 声明模板和数据键。
+示例页通过 `#import "notist/ssg": Page`、`@!Page { title: "...", template: "example" }` 与 `@!{ example: "<name>" }` 声明模板和数据键。
 列表页和样例页左侧导航按生成的目录层级渲染；嵌套 example 的页面带
 `Examples / <group> / <name>` 面包屑。
 Tera 组件模板在 `website/templates/components/` 中，`player.tera` 输出共享的

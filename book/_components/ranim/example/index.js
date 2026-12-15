@@ -3,9 +3,10 @@ const runtimes = new Map();
 function resolveSiteRoot(doc) {
   const home = doc?.querySelector('link[rel="home"]')?.getAttribute("href");
   if (home) return new URL(home, doc.baseURI);
-  const marker = "/_notist/components/";
-  const idx = import.meta.url.indexOf(marker);
-  if (idx !== -1) return new URL(import.meta.url.slice(0, idx + 1));
+  for (const marker of ["/_notist/pkgs/", "/_notist/components/"]) {
+    const idx = import.meta.url.indexOf(marker);
+    if (idx !== -1) return new URL(import.meta.url.slice(0, idx + 1));
+  }
   return new URL("./", doc?.baseURI ?? import.meta.url);
 }
 

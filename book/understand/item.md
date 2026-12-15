@@ -1,4 +1,4 @@
-#import "../_components/pele/lib.not" as pele;
+#import "pele" as pele
 # Item：数据、动画能力与局部原语
 
 在 Ranim 中，**不存在一个所有物件都必须实现的 `trait Item` 基类**。

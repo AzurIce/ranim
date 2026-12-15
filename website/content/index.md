@@ -1,4 +1,6 @@
-@!(title: "Getting Started", template: "home", example: "hello_ranim")
+#import "notist/ssg": Page
+@!Page { title: "Getting Started", template: "home" }
+@!{ example: "hello_ranim" }
 
 Ranim 是一个使用 **Rust** 编写的程序化动画引擎，受 [manim](https://github.com/3b1b/manim) 和 [JAnim](https://github.com/jkjkil4/JAnim) 启发。
 

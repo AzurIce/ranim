@@ -1,6 +1,6 @@
 #import "../../_components/issue.not": issue;
-#import "../../_components/pele/lib.not" as pele;
-#import "../../_components/typst/lib.not" as typst;
+#import "pele" as pele
+#import "typst" as typst
 # v0.3
 
 > **Status: Draft（发布候选）** — 覆盖 #issue("166")–#issue("216")；v0.3.0 发布时冻结。

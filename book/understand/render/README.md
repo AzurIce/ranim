@@ -1,4 +1,4 @@
-#import "../../_components/pele/lib.not" as pele;
+#import "pele" as pele
 # Render：求值帧、提取与 Schedule 管线
 
 Ranim 的核心层（`ranim-core`）完全不依赖 GPU，场景与动画逻辑也不驻留在 ECS World 中。渲染器（`ranim-render`）则是一个**独立的 Bevy `SubApp`**——它只在帧边界接收类型化的求值结果 `EvaluatedFrame`，在内部渲染世界中完成实体提取、全局排序、GPU 缓冲准备与多阶段绘制编码。

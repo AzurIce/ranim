@@ -1,4 +1,4 @@
-#import "_components/pele/lib.not" as pele;
+#import "pele" as pele
 # Packages
 
 ```text

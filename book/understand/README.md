@@ -1,4 +1,4 @@
-#import "../_components/pele/lib.not" as pele;
+#import "pele" as pele
 # 架构总览：从数据到画面
 
 Ranim 将“写一个几何或模拟状态”“在进度上求值”“在时间轴上编排动画”与“在 GPU 上绘制”拆分为五层单向衔接的边界：

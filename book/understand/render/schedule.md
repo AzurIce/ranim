@@ -1,4 +1,4 @@
-#import "../../_components/pele/lib.not" as pele;
+#import "pele" as pele
 # Schedule 渲染管线与自定义扩展
 
 当渲染 `SubApp` 执行一次 `update()` 时，内部根调度 `RenderUpdate` 按严格的阶段顺序驱动整个渲染世界。所有渲染插件（无论是内置的 `VItemPlugin`、`MeshItemPlugin` 还是用户自定义管线）都通过公开的 **`RenderSchedule`** 与 **`ViewPhase`** 枚举挂载系统。

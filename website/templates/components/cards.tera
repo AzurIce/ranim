@@ -23,7 +23,7 @@
               </div>
               <div class="card__content">
                 <h3>{{entry.title}}</h3>
-                {% if entry.attrs.description %}<p>{{entry.attrs.description}}</p>{% endif %}
+                {% if entry.description %}<p>{{entry.description}}</p>{% endif %}
               </div>
             </a>
           {% endfor %}
@@ -53,7 +53,7 @@
         </div>
         <div class="card__content">
           <h3>{{entry.title}}</h3>
-          {% if entry.attrs.description %}<p>{{entry.attrs.description}}</p>{% endif %}
+          {% if entry.description %}<p>{{entry.description}}</p>{% endif %}
         </div>
       </a>
     {% endfor %}

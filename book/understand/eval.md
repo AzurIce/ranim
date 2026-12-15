@@ -1,4 +1,4 @@
-#import "../_components/pele/lib.not" as pele;
+#import "pele" as pele
 #import "../_components/ranim/lib.not" as ranim;
 # Eval：归一化进度与求值器
 

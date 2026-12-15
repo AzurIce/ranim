@@ -1,4 +1,4 @@
-#import "../../_components/pele/lib.not" as pele;
+#import "pele" as pele
 # 内置管线剖析：`RenderVItem`
 
 `ranim_items::vitem::VItemPlugin` 是基于 [Schedule 渲染管线](./schedule.md) 实现的矢量 SDF 合批渲染插件。它将所有二阶贝塞尔路径打包进一组连续 Storage Buffer，每帧只需 **1 次 Compute Dispatch + 1 次 Depth Instanced Draw + 1 次 Color Instanced Draw** 即可完成任意数量矢量图元的渲染。

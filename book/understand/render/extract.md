@@ -1,4 +1,4 @@
-#import "../../_components/pele/lib.not" as pele;
+#import "pele" as pele
 # `EvaluatedFrame` 与值级 `Extract`
 
 求值与渲染通过两个清晰解耦的机制衔接：**`ranim_core::frame::EvaluatedFrame`** 在 CPU 侧原样保留动画输出的完整类型，**`ranim_render::extract::Extract`** 在渲染侧借用这些值并将其解释为渲染实体、组件或资源。

@@ -1,4 +1,4 @@
-#import "../../_components/pele/lib.not" as pele;
+#import "pele" as pele
 # `SvgItem` 与场景树 `Node`
 
 复杂的矢量插画（SVG）或三维装配体（glTF）天然具有分组层级。`ranim_items::hierarchy::Node` 提供通用的树状组合结构，而 `SvgItem` 则是建立在其之上的 SVG 矢量物件。

@@ -103,13 +103,27 @@ jobs:
         if: steps.format.outputs.notist == 'true'
         uses: cachix/install-nix-action@v31
 
+      - name: Cache Notist packages
+        if: steps.format.outputs.notist == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/notist/git
+          key: notist-pkgs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Notist.lock') }}
+          restore-keys: |
+            notist-pkgs-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build Notist book
         if: steps.format.outputs.notist == 'true'
         run: |
           mkdir -p target
           nix build .#notist --no-update-lock-file --max-jobs 1 --cores 2 --out-link target/notist
           if [ "${{ steps.format.outputs.workspace }}" = "true" ]; then
-            target/notist/bin/notist build -p ranim-book
+            if [ -f Notist.lock ]; then
+              target/notist/bin/notist fetch
+              target/notist/bin/notist build --offline -p ranim-book
+            else
+              target/notist/bin/notist build -p ranim-book
+            fi
           elif target/notist/bin/notist build --help >/dev/null 2>&1; then
             target/notist/bin/notist build --config book/Notist.toml --out-dir book/build
           else

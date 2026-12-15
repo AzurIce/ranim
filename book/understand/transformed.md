@@ -1,5 +1,5 @@
-#import "../_components/typst/lib.not" as typst;
-#import "../_components/pele/lib.not" as pele;
+#import "typst" as typst
+#import "pele" as pele
 #import "../_components/ranim/lib.not" as ranim;
 # `Transformed<T, G>`：类型化变换系统
 

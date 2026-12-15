@@ -4,7 +4,7 @@
     <header class="examples-gallery__header">
       {% include "components/breadcrumbs" %}
       <h1>{{page.title}}</h1>
-      {% if page.attrs.description %}<p class="examples-gallery__desc">{{page.attrs.description}}</p>
+      {% if page.description %}<p class="examples-gallery__desc">{{page.description}}</p>
       {% elif directory.path == "examples" %}<p class="examples-gallery__desc">按主题分类浏览 Ranim 的 2D 矢量、3D 渲染扩展、动画编排与音频样例。</p>{% endif %}
       {% if site.data.example_categories and directory.path == "examples" %}
         <div class="examples-gallery__jumps">

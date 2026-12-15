@@ -1,4 +1,4 @@
-#import "../../_components/pele/lib.not" as pele;
+#import "pele" as pele
 # 内置管线剖析：`RenderMeshItem`
 
 `ranim_items::mesh::MeshItemPlugin` 是三维三角网格的合批渲染插件。与 `VItemPlugin` 共存于同一个渲染 `SubApp` 时，二者通过共享的 `ViewPhase::Depth`、`ViewPhase::Color` 与 `ViewPhase::Resolve` 实现三维网格与矢量图形之间的精确穿插遮挡和半透明混合。
