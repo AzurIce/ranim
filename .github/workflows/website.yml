@@ -106,7 +106,8 @@ jobs:
 
       - name: Fetch Notist packages
         if: hashFiles('Notist.lock') != ''
-        run: "$HOME/.local/notist/bin/notist" fetch
+        run: |
+          "$HOME/.local/notist/bin/notist" fetch
 
       - name: Build website
         run: NOTIST="$HOME/.local/notist/bin/notist" just website
