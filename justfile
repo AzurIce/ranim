@@ -38,12 +38,12 @@ changelog:
     git cliff -o CHANGELOG.md
 
 website:
-    {{ notist }} build -p ranim-website
+    {{ notist }} ssg build -p ranim-website
 
 # Build the requested WASM examples (all by default), then serve the Notist site locally.
 website-preview *EXAMPLES:
     CARGO_BUILD_JOBS={{ cargo_jobs }} cargo examples build {{ EXAMPLES }}
-    {{ notist }} serve -p ranim-website
+    {{ notist }} ssg serve -p ranim-website
 
 doc:
     RUSTDOCFLAGS="--cfg docsrs --html-in-header packages/ranim-examples/docs-rs/header.html" \
@@ -61,18 +61,18 @@ doc-examples:
     CARGO_BUILD_JOBS={{ cargo_jobs }} cargo examples build --out-dir packages/ranim-examples/target/doc/ranim_examples
 
 book:
-    {{ notist }} build -p ranim-book
+    {{ notist }} ssg build -p ranim-book
 
 book-wasm *EXAMPLES:
     CARGO_BUILD_JOBS={{ cargo_jobs }} cargo examples build --book {{ EXAMPLES }}
 
 # Build WASM packages referenced by the Book (or selected examples), then serve it locally.
 book-preview *EXAMPLES: (book-wasm EXAMPLES)
-    {{ notist }} serve -p ranim-book
+    {{ notist }} ssg serve -p ranim-book
 
 # Build both independent publications without rendering or uploading example media.
 publications:
-    {{ notist }} build --workspace
+    {{ notist }} ssg build --workspace
 
 preview EXAMPLE:
     cargo run --example {{ EXAMPLE }} -- preview

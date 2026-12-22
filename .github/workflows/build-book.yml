@@ -118,16 +118,23 @@ jobs:
           mkdir -p target
           nix build .#notist --no-update-lock-file --max-jobs 1 --cores 2 --out-link target/notist
           if [ "${{ steps.format.outputs.workspace }}" = "true" ]; then
+            if target/notist/bin/notist ssg build --help >/dev/null 2>&1; then
+              BUILD_CMD=(target/notist/bin/notist ssg build)
+            else
+              BUILD_CMD=(target/notist/bin/notist build)
+            fi
             if [ -f Notist.lock ]; then
               target/notist/bin/notist fetch
-              target/notist/bin/notist build --offline -p ranim-book
+              "${BUILD_CMD[@]}" --offline -p ranim-book
             else
-              target/notist/bin/notist build -p ranim-book
+              "${BUILD_CMD[@]}" -p ranim-book
             fi
+          elif target/notist/bin/notist ssg build --help >/dev/null 2>&1; then
+            target/notist/bin/notist ssg build --config book/Notist.toml --out-dir book/build
           elif target/notist/bin/notist build --help >/dev/null 2>&1; then
             target/notist/bin/notist build --config book/Notist.toml --out-dir book/build
           else
-            # Historical tags use their own locked CLI, which may predate build.
+            # Historical tags use their own locked CLI, which may predate ssg build / build.
             target/notist/bin/notist book build book --out-dir book/build
           fi
 

@@ -269,7 +269,7 @@ The root `Notist.toml` groups `book/` and `website/` into a workspace; each memb
 keeps its own configuration. Inside `nix develop`, run `just book`, `just website`,
 or `just publications` to build both. Outputs are `notist-output/ranim-book/` and
 `notist-output/ranim-website/`, with independent deployment URLs.
-Use `notist serve -p ranim-book` or `notist serve -p ranim-website` for preview.
+Use `notist ssg serve -p ranim-book` or `notist ssg serve -p ranim-website` for preview.
 Website builds generate example pages without rendering or uploading media;
 see the [website guide](./website/README.md) for WASM and media preparation.
 

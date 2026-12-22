@@ -49,8 +49,8 @@ rebuild. Examples without media open on the App tab when its package is availabl
 
 The repository-root `Notist.toml` declares the `book/` and `website/` workspace
 members. `website/Notist.toml` declares the `ranim-website` package and its `[site]`.
-From the repository root, use `notist build -p ranim-website` or
-`notist serve -p ranim-website`; inside `website/`, these commands select this
+From the repository root, use `notist ssg build -p ranim-website` or
+`notist ssg serve -p ranim-website`; inside `website/`, these commands select this
 project automatically. `just publications` builds both projects, with the Book
 output in `notist-output/ranim-book/`. Their deployment URLs remain independent.
 

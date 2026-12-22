@@ -6,7 +6,7 @@
 批量构建、渲染或网站发现流程。每个 bundled 例子只有一个 bin
 target；`scenes.rs` 保存场景与注册，`main.rs` 保存平台入口。
 
-网站在每次 `notist build/serve -p ranim-website` 时通过 Experimental Site 扩展
+网站在每次 `notist ssg build/serve -p ranim-website` 时通过 Experimental Site 扩展
 `cargo examples site` 生成页面和模板数据。只需要修改 Cargo 配置、Rust 源码和
 README，无需维护或提交 `website/content/examples/`、`website/data/*.toml`。
 
@@ -89,7 +89,7 @@ canvas 播放器；**Preview** 页签显示预渲染的视频或图片。
 cargo examples build arc gltf_showcase
 
 # 第二步：开发预览（也监听 Cargo 配置、例子源码、README 和 shadow refs）
-notist serve -p ranim-website
+notist ssg serve -p ranim-website
 
 # 或生成 notist-output/ranim-website/；发布前先用 cargo examples build 构建全部例子
 just website
