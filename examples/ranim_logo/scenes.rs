@@ -12,8 +12,7 @@ use ranim::{
     items::vitem::{
         VItem,
         geometry::{Polygon, Rectangle, Square},
-        svg::SvgItem,
-        typst::typst_svg,
+        typst::TypstItem,
     },
     prelude::*,
     utils::rate_functions::smooth,
@@ -92,19 +91,17 @@ fn ranim_logo(r: &mut RanimScene) {
         )
     });
 
-    let mut ranim_text = Vec::<VItem>::from(
-        SvgItem::new(typst_svg(
-            r#"
+    let mut ranim_text = TypstItem::new(
+        r#"
 #align(center)[
     #text(10pt, font: "LXGW Bright")[Ranim]
 ]"#,
-        ))
-        .with(|text| {
-            text.set_color(manim::WHITE)
-                .scale_to(ScaleHint::PorportionalY(1.0))
-                .move_to(DVec3::NEG_Y * 2.5);
-        }),
-    );
+    )
+    .with(|text| {
+        text.set_color(manim::WHITE)
+            .scale_to(ScaleHint::PorportionalY(1.0))
+            .move_to(DVec3::NEG_Y * 2.5);
+    });
     let gap_ratio = 1.0 / 60.0;
     let gap = logo_width * gap_ratio;
     let scale = (logo_width - gap * 2.0) / logo_width;
@@ -142,6 +139,7 @@ fn ranim_logo(r: &mut RanimScene) {
     let mut text_sequence = AnimSequence::new();
     text_sequence.forward(3.5).push(
         ranim_text
+            .vitems_mut()
             .iter_mut()
             .map(|item| item.anim_mut(Write))
             .into_lagged(0.2)
@@ -171,12 +169,7 @@ fn ranim_logo(r: &mut RanimScene) {
                 .with_rate_func(smooth),
         );
     });
-    text_sequence.push(
-        ranim_text
-            .iter_mut()
-            .map(|item| item.anim_mut(Unwrite))
-            .into_lagged(0.0),
-    );
+    text_sequence.push(ranim_text.anim_mut(Unwrite));
 
     let total_secs = logo_parts
         .iter()

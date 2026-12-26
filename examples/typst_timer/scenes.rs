@@ -1,7 +1,7 @@
 //! Two seekable millisecond timers for comparing Typst evaluation strategies.
 //!
 //! `typst_timer_atlas` compiles individual glyphs once, while
-//! `typst_timer_recompile` creates a new [`TypstText`] from the complete
+//! `typst_timer_recompile` creates a new [`TypstItem`] from the complete
 //! timestamp on every frame.
 //!
 //! Each timer animation owns its [`Timer`] (including the duration). The
@@ -17,7 +17,7 @@ use ranim::{
     prelude::*,
     utils::rate_functions::linear,
 };
-use ranim_items::vitem::typst::TypstText;
+use ranim_items::vitem::typst::TypstItem;
 
 const TIMER_Y: f64 = 0.35;
 const GLYPH_HEIGHT: f64 = 1.55;
@@ -68,13 +68,13 @@ fn rectangle(
 }
 
 fn glyph_vitems(character: &str, scale: f64) -> Vec<VItem> {
-    let mut glyph = Vec::<VItem>::from(TypstText::new(character));
+    let mut glyph = Vec::<VItem>::from(TypstItem::new(character));
     glyph.scale(DVec3::splat(scale)).move_to(DVec3::ZERO);
     glyph
 }
 
 fn timer_glyph_scale() -> f64 {
-    let reference = TypstText::new("0");
+    let reference = TypstItem::new("0");
     let [min, max] = reference.aabb().expect("digit '0' has bounds");
     GLYPH_HEIGHT / (max.y - min.y)
 }
@@ -224,7 +224,7 @@ impl Eval for RecompileTimerEval {
         let alpha = alpha.clamp(0.0, 1.0);
         let characters = format_milliseconds(self.timer.milliseconds_at_alpha(alpha));
         let timestamp = characters.iter().collect::<String>();
-        let glyphs = Vec::<VItem>::from(TypstText::new(&timestamp));
+        let glyphs = Vec::<VItem>::from(TypstItem::new(&timestamp));
         let mut output = Vec::new();
 
         for (index, (character, mut glyph)) in characters.into_iter().zip(glyphs).enumerate() {
@@ -250,7 +250,7 @@ fn timer_camera(timer: Timer) -> impl Into<AnimDefNode> {
 }
 
 fn timer_label(timer: Timer) -> impl Into<AnimDefNode> {
-    let mut label = TypstText::new("ELAPSED TIME");
+    let mut label = TypstItem::new("ELAPSED TIME");
     label
         .scale_to(ScaleHint::PorportionalY(0.32))
         .move_to(DVec3::Y * 2.0)

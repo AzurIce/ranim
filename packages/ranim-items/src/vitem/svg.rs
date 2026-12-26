@@ -1,9 +1,11 @@
 use color::{AlphaColor, Srgb, palette::css, rgb8, rgba};
-use glam::{DAffine2, DAffine3, DMat3, DVec3, dvec3};
+use glam::{DAffine2, DAffine3, DMat3, DVec2, DVec3, dvec2, dvec3};
 use ranim_core::anchor::Aabb;
 use ranim_core::lower::{Lower, LowerContext};
-use ranim_core::traits::{ApplyTransform, FillColor, Opacity, StrokeColor, StrokeWidth};
-use ranim_core::traits::{PointsFunc, Rigid, TransformGroup};
+use ranim_core::traits::{
+    Alignable, ApplyTransform, Empty, FillColor, Interpolatable, Opacity, Partial, PointsFunc,
+    Rigid, ScaleTransformStrokeExt, StrokeColor, StrokeWidth, TransformGroup,
+};
 use ranim_core::transformed::Transformed;
 use ranim_core::utils::bezier::PathBuilder;
 use ranim_core::{color, components::width::Width, glam};
@@ -25,7 +27,10 @@ use crate::hierarchy::{Node, PlacedLeaves};
 /// Use [`Vec::<VItem>::from`] to flatten into baked items, and
 /// [`SvgItem::by_id`] to address subtrees by their SVG element id.
 #[derive(Clone, Debug)]
-pub struct SvgItem(Transformed<Node<VItem>, DAffine3>);
+pub struct SvgItem {
+    tree: Transformed<Node<VItem>, DAffine3>,
+    size: DVec2,
+}
 
 impl From<SvgItem> for Vec<VItem> {
     /// Flatten the hierarchy depth-first (painter's-algorithm order),
@@ -33,7 +38,7 @@ impl From<SvgItem> for Vec<VItem> {
     /// [`VItem`].
     fn from(value: SvgItem) -> Self {
         value
-            .0
+            .tree
             .leaves()
             .map(|(world, leaf)| {
                 let mut vitem = leaf.clone();
@@ -55,13 +60,38 @@ impl SvgItem {
         let tree =
             usvg::Tree::from_str(svg.as_ref(), &usvg::Options::default()).expect("invalid svg");
         let mut item = Self::from_tree(&tree);
-        if let Some([min, max]) = item.0.aabb() {
+        if let Some([min, max]) = item.tree.aabb() {
             let center = (min + max) * 0.5;
-            item.0.compose_outer(
+            item.tree.compose_outer(
                 Rigid::from_axis_angle(DVec3::X, std::f64::consts::PI)
                     .compose(&Rigid::from_translation(-center)),
             );
         }
+        item
+    }
+
+    /// Creates a new [`SvgItem`] preserving the SVG's physical scale and
+    /// `viewBox` layout.
+    ///
+    /// Centers the SVG around its `viewBox` center (`size / 2`, rather than the
+    /// tight content AABB, so separate SVG layers sharing a `viewBox` stay
+    /// aligned), flips Y from SVG's y-down space into Ranim's y-up space, and
+    /// scales geometry and world-unit stroke widths by `units_per_px`.
+    pub fn from_svg_scaled(svg: impl AsRef<str>, units_per_px: f64) -> Self {
+        assert!(
+            units_per_px.is_finite() && units_per_px > 0.0,
+            "units_per_px must be finite and positive, got {units_per_px}"
+        );
+        let tree =
+            usvg::Tree::from_str(svg.as_ref(), &usvg::Options::default()).expect("invalid svg");
+        let mut item = Self::from_tree(&tree);
+        let view_center = dvec3(item.size.x * 0.5, item.size.y * 0.5, 0.0);
+        item.tree.compose_outer(
+            Rigid::from_axis_angle(DVec3::X, std::f64::consts::PI)
+                .compose(&Rigid::from_translation(-view_center)),
+        );
+        item.scale_with_stroke(DVec3::splat(units_per_px));
+        item.size *= units_per_px;
         item
     }
 
@@ -72,22 +102,35 @@ impl SvgItem {
     /// [`vitems_from_tree`] behaving exactly like its pre-hierarchy
     /// counterpart.
     pub fn from_tree(tree: &usvg::Tree) -> Self {
-        Self(build_group_node(tree.root(), usvg::Transform::identity()))
+        let size = tree.size();
+        Self {
+            tree: build_group_node(tree.root(), usvg::Transform::identity()),
+            size: dvec2(size.width() as f64, size.height() as f64),
+        }
+    }
+
+    /// Returns the SVG viewport/`viewBox` dimensions (`width`, `height`).
+    ///
+    /// For [`SvgItem::from_svg_scaled`], this is scaled by `units_per_px` into
+    /// world units; for [`SvgItem::new`] and [`SvgItem::from_tree`], this is in
+    /// the source SVG's user units.
+    pub fn size(&self) -> DVec2 {
+        self.size
     }
 
     /// The underlying hierarchy tree, including its root placement.
     pub fn tree(&self) -> &Transformed<Node<VItem>, DAffine3> {
-        &self.0
+        &self.tree
     }
 
     /// The underlying hierarchy tree, mutably.
     pub fn tree_mut(&mut self) -> &mut Transformed<Node<VItem>, DAffine3> {
-        &mut self.0
+        &mut self.tree
     }
 
     /// Consume the item, returning the underlying placed hierarchy tree.
     pub fn into_tree(self) -> Transformed<Node<VItem>, DAffine3> {
-        self.0
+        self.tree
     }
 
     /// The leaf payload of the first node (depth-first) whose id matches,
@@ -96,7 +139,7 @@ impl SvgItem {
     /// SVG ids may be set on groups, so such lookups resolve to the group's
     /// first leaf; use [`SvgItem::tree`] for structural access.
     pub fn by_id(&self, id: &str) -> Option<&VItem> {
-        let node = self.0.inner.by_id(id)?;
+        let node = self.tree.inner.by_id(id)?;
         node.inner.item().or_else(|| node.inner.first_leaf())
     }
 
@@ -104,7 +147,7 @@ impl SvgItem {
     /// matched leaf's local (canonical) data; node transforms are
     /// unaffected.
     pub fn by_id_mut(&mut self, id: &str) -> Option<&mut VItem> {
-        let node = self.0.inner.by_id_mut(id)?;
+        let node = self.tree.inner.by_id_mut(id)?;
         if node.inner.item_mut().is_some() {
             node.inner.item_mut()
         } else {
@@ -116,80 +159,124 @@ impl SvgItem {
 // MARK: Trait impls
 impl Aabb for SvgItem {
     fn aabb(&self) -> Option<[glam::DVec3; 2]> {
-        self.0.aabb()
+        self.tree.aabb()
     }
 }
 
 impl<G: Into<glam::DAffine3>> ApplyTransform<G> for SvgItem {
     fn apply(&mut self, transform: G) -> &mut Self {
-        self.0.apply(transform.into());
+        self.tree.apply(transform.into());
         self
     }
 }
 
 impl FillColor for SvgItem {
     fn fill_color(&self) -> AlphaColor<Srgb> {
-        self.0.fill_color()
+        self.tree.fill_color()
     }
     fn set_fill_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.0.set_fill_color(color);
+        self.tree.set_fill_color(color);
         self
     }
     fn set_fill_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.0.set_fill_opacity(opacity);
+        self.tree.set_fill_opacity(opacity);
         self
     }
 }
 
 impl StrokeColor for SvgItem {
     fn stroke_color(&self) -> AlphaColor<Srgb> {
-        self.0.stroke_color()
+        self.tree.stroke_color()
     }
     fn set_stroke_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.0.set_stroke_color(color);
+        self.tree.set_stroke_color(color);
         self
     }
     fn set_stroke_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.0.set_stroke_opacity(opacity);
+        self.tree.set_stroke_opacity(opacity);
         self
     }
 }
 
 impl Opacity for SvgItem {
     fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.0.set_opacity(opacity);
+        self.tree.set_opacity(opacity);
         self
     }
 }
 
 impl StrokeWidth for SvgItem {
     fn stroke_width(&self) -> f32 {
-        self.0.stroke_width()
+        self.tree.stroke_width()
     }
     fn apply_stroke_func(&mut self, f: impl for<'a> Fn(&'a mut [Width])) -> &mut Self {
-        self.0.apply_stroke_func(f);
+        self.tree.apply_stroke_func(f);
         self
     }
     fn set_stroke_width(&mut self, width: f32) -> &mut Self {
-        self.0.set_stroke_width(width);
+        self.tree.set_stroke_width(width);
         self
     }
     fn stroke_width_unit(&self) -> ranim_core::components::width::StrokeWidthUnit {
-        self.0.stroke_width_unit()
+        self.tree.stroke_width_unit()
     }
     fn set_stroke_width_unit(
         &mut self,
         unit: ranim_core::components::width::StrokeWidthUnit,
     ) -> &mut Self {
-        self.0.set_stroke_width_unit(unit);
+        self.tree.set_stroke_width_unit(unit);
         self
+    }
+}
+
+impl Interpolatable for SvgItem {
+    fn lerp(&self, target: &Self, t: f64) -> Self {
+        Self {
+            tree: self.tree.lerp(&target.tree, t),
+            size: self.size.lerp(target.size, t),
+        }
+    }
+}
+
+impl Alignable for SvgItem {
+    fn is_aligned(&self, other: &Self) -> bool {
+        self.tree.is_aligned(&other.tree)
+    }
+
+    fn align_with(&mut self, other: &mut Self) {
+        self.tree.align_with(&mut other.tree);
+    }
+}
+
+impl Partial for SvgItem {
+    fn get_partial(&self, range: std::ops::Range<f64>) -> Self {
+        Self {
+            tree: self.tree.get_partial(range),
+            size: self.size,
+        }
+    }
+
+    fn get_partial_closed(&self, range: std::ops::Range<f64>) -> Self {
+        Self {
+            tree: self.tree.get_partial_closed(range),
+            size: self.size,
+        }
+    }
+}
+
+impl Empty for SvgItem {
+    fn empty() -> Self {
+        Self {
+            tree: Transformed::empty(),
+            size: DVec2::ZERO,
+        }
     }
 }
 
 // MARK: Lower
 impl Lower for SvgItem {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        self.0.lower(ctx);
+        self.tree.lower(ctx);
     }
 }
 
@@ -544,20 +631,45 @@ mod tests {
             FillRule::EvenOdd
         );
     }
-}
-
-#[cfg(all(test, feature = "typst"))]
-mod typst_tests {
-    use crate::vitem::typst::typst_svg;
-
-    use super::*;
 
     #[test]
-    fn typst_svg_converts_to_vitems() {
-        let svg = typst_svg("R");
-        let vitems = vitems_from_svg(&svg);
+    fn svg_viewbox_size_from_svg_scaled_and_animation_traits() {
+        let layer_left = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
+            <path id="box" d="M 10 10 L 50 10 L 50 40 L 10 40 Z" fill="#ff0000" stroke="#ffffff" stroke-width="4"/>
+        </svg>"##;
+        let layer_right = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
+            <path id="box" d="M 150 60 L 190 60 L 190 90 L 150 90 Z" fill="#00ff00"/>
+        </svg>"##;
 
-        assert!(!vitems.is_empty(), "typst output produced no vitems");
-        assert!(vitems.iter().all(|item| !item.vpoints().is_empty()));
+        let raw = SvgItem::new(layer_left);
+        assert_eq!(raw.size(), dvec2(200.0, 100.0));
+
+        let mut scaled_a = SvgItem::from_svg_scaled(layer_left, 0.01);
+        let mut scaled_b = SvgItem::from_svg_scaled(layer_right, 0.01);
+        assert!(scaled_a.size().abs_diff_eq(dvec2(2.0, 1.0), 1e-9));
+        // ViewBox center is (100, 50): left box x in [10, 50] -> [-0.9, -0.5], y in [10, 40] -> [+0.1, +0.4] (y-up).
+        let [a_min, a_max] = scaled_a.aabb().unwrap();
+        assert!(a_min.abs_diff_eq(dvec3(-0.9, 0.1, 0.0), 1e-6));
+        assert!(a_max.abs_diff_eq(dvec3(-0.5, 0.4, 0.0), 1e-6));
+        assert!((scaled_a.stroke_width() - 0.04).abs() < 1e-6);
+
+        // Second layer sharing the same viewBox lands in the bottom-right quadrant: x in [0.5, 0.9], y in [-0.4, -0.1].
+        let [b_min, b_max] = scaled_b.aabb().unwrap();
+        assert!(b_min.abs_diff_eq(dvec3(0.5, -0.4, 0.0), 1e-6));
+        assert!(b_max.abs_diff_eq(dvec3(0.9, -0.1, 0.0), 1e-6));
+
+        // Direct Partial, Empty, Alignable, and Interpolatable work on SvgItem.
+        let partial = scaled_a.get_partial(0.0..0.5);
+        assert!(partial.aabb().is_some());
+        let closed = scaled_a.get_partial_closed(0.0..0.5);
+        assert!(closed.aabb().is_some());
+        let empty = SvgItem::empty();
+        assert_eq!(empty.size(), DVec2::ZERO);
+
+        scaled_a.align_with(&mut scaled_b);
+        assert!(scaled_a.is_aligned(&scaled_b));
+        let mid = scaled_a.lerp(&scaled_b, 0.5);
+        let [m_min, m_max] = mid.aabb().unwrap();
+        assert!(((m_min + m_max) * 0.5).abs_diff_eq(DVec3::ZERO, 1e-5));
     }
 }

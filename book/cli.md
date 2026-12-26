@@ -207,7 +207,7 @@ cargo run --example hello_ranim --no-default-features --features anims,cmd-rende
 
 - `source` 只能回溯到根动画的 `animation_id`，不能定位树内叶子节点；
 - `part` 是根动画中完整求值输出的序号，跨活跃叶子与类型连续递增；容器成员
-  不单独占用输入序号。一个 `SvgItem` 或 `TypstText` 是一条输入，其 CPU 投影
+  不单独占用输入序号。一个 `SvgItem` 或 `TypstItem` 是一条输入，其 CPU 投影
   数据可以包含多个图元；
 - `order` 是输入顺序。渲染器在提取后还会按 `SourceOrder { order, part }` 排序
   生成最终 `SceneOrder`，不能把输入序号直接当作 render entity 数量或最终 rank。

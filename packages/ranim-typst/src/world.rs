@@ -61,6 +61,8 @@ impl FontRegistry {
     }
 
     /// Creates a font registry containing only Typst's embedded fonts.
+    #[cfg(feature = "embedded-fonts")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "embedded-fonts")))]
     pub fn embedded_only() -> Self {
         let mut store = FontStore::new();
         store.extend(typst_kit::fonts::embedded());
@@ -71,12 +73,15 @@ impl FontRegistry {
         }
     }
 
-    /// Creates a font registry containing Typst's embedded fonts and discovered system fonts.
+    /// Creates a font registry containing discovered system fonts (plus Typst's
+    /// embedded fonts when the `embedded-fonts` feature is enabled).
     ///
-    /// On `wasm32-unknown-unknown`, system font discovery is a no-op; use
-    /// [`Self::register_font_bytes`] to inject additional fonts (such as CJK faces).
+    /// On `wasm32-unknown-unknown`, system font discovery is a no-op; enable the
+    /// `embedded-fonts` feature (on by default) or use
+    /// [`Self::register_font_bytes`] to inject fonts (such as CJK faces).
     pub fn default_system() -> Self {
         let mut store = FontStore::new();
+        #[cfg(feature = "embedded-fonts")]
         store.extend(typst_kit::fonts::embedded());
         store.extend(typst_kit::fonts::system());
         let book = Arc::new(store.book().clone());

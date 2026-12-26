@@ -14,10 +14,13 @@ thiserror = "2.0.21"
 ttf-parser = "0.25.1"
 typst = "0.15.1"
 typst-kit = { version = "0.15.1", default-features = false, features = [
-  "embedded-fonts",
   "scan-fonts",
 ] }
 typst-layout = "0.15.1"
+
+[features]
+default = ["embedded-fonts"]
+embedded-fonts = ["typst-kit/embedded-fonts"]
 
 [package.metadata.docs.rs]
 all-features = true

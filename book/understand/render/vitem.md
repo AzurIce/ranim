@@ -42,7 +42,7 @@ flowchart LR
     DP --> CL["ViewPhase::Color<br/>draw(0..4, 0..N)<br/>解析三次方程精确贝塞尔 SDF + 写 OIT"]
 """#)
 
-1. **`RenderSchedule::Extract`**：`VItemPlugin` 仅需注册 `ExtractPlugin::<VPath>` 与 `ExtractPlugin::<VStyle>` 两个单组件提取器——任意几何原语、`VItem`、`VStyled<T>`、`SvgItem`、`TextItem`、`TypstText` 及嵌套容器在纯 CPU `Lower` 阶段均统一降级到 `VPath` 与 `VStyle` 列。
+1. **`RenderSchedule::Extract`**：`VItemPlugin` 仅需注册 `ExtractPlugin::<VPath>` 与 `ExtractPlugin::<VStyle>` 两个单组件提取器——任意几何原语、`VItem`、`VStyled<T>`、`SvgItem`、`TextItem`、`TypstItem` 及嵌套容器在纯 CPU `Lower` 阶段均统一降级到 `VPath` 与 `VStyle` 列。
 2. **`RenderSchedule::Prepare`（`prepare_vitems`）**：查询 `(&SceneOrder, &RenderVPath, Option<&RenderVStyle>, Option<&RenderTransform>)`，按 `SceneOrder` 排序后合并写入 `VItemsBuffer`（包含 `item_infos` 偏移与 flags 表、每实例 2 个 `vec4` 的 `planes`、3D 点列、`transforms` 以及展开后的颜色/线宽缓冲），同时附带每个实例的 `scene_order` 供深度偏置使用。
 3. **`ViewPhase::Compute`**：每控制点一个 GPU invocation，由法向经 `basis_from_normal()` 现场构建确定性局部平面正交基，将局部控制点投影为平面 2D 点，并用 `atomicMin` / `atomicMax` 计算包含描边宽度的紧裁剪矩形（clip box）。
 4. **`ViewPhase::Depth` & `ViewPhase::Color`**：发起单次 `draw(0..4, 0..item_count)` 实例化绘制——顶点着色器按每实例的 clip box 生成恰好包住该图形的四边形并应用 `cam_uniforms.proj_mat * cam_uniforms.view_mat * transforms[instance_index]` 与 `SceneOrder` 深度偏置；片元着色器求解三次方程计算精确的二次贝塞尔有向距离（SDF）、绕数填充与抗锯齿，将不透明片元写入颜色/深度缓冲，半透明片元压入 `ResolutionInfo` 的共享 OIT k-buffer。

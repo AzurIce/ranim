@@ -1,6 +1,4 @@
-//! A/B performance and geometric/semantic consistency benchmark:
-//! Legacy (`typst_svg` -> regex strip -> `SvgItem::new` (`usvg`) -> `Vec<VItem>`)
-//! vs Native (`ranim-typst` in-memory collector -> `Vec<VItem>`).
+//! Performance and glyph-cache benchmark for `ranim-typst` and [`TypstItem`].
 //!
 //! Run in release mode:
 //! ```bash
@@ -14,14 +12,9 @@ use std::{
 };
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use ranim_core::{
-    anchor::Aabb,
-    traits::{FillColor, StrokeColor},
-};
 use ranim_items::vitem::{
     VItem,
-    svg::SvgItem,
-    typst::{compile_vitems, page_to_vitems, typst_svg},
+    typst::{TypstItem, compile_vitems, page_to_vitems},
 };
 use ranim_typst::{CompileOptions, TypstCompiler};
 
@@ -74,10 +67,6 @@ fn unique_short_cell(idx: usize, run_salt: u64) -> String {
     )
 }
 
-fn legacy_to_vitems(source: &str) -> Vec<VItem> {
-    Vec::<VItem>::from(SvgItem::new(typst_svg(source)))
-}
-
 fn direct_to_vitems_uncached(compiler: &TypstCompiler, source: &str) -> Vec<VItem> {
     let output = compiler
         .compile_uncached(source, CompileOptions::default())
@@ -90,98 +79,7 @@ fn direct_to_vitems_uncached(compiler: &TypstCompiler, source: &str) -> Vec<VIte
         .collect()
 }
 
-fn total_points(items: &[VItem]) -> usize {
-    items.iter().map(|item| item.vpoints().len()).sum()
-}
-
-fn print_consistency_and_cache_report() {
-    let cases: [(&str, String); 5] = [
-        (
-            "ligatures_en",
-            format!("{PAGE_AUTO}The quick brown fox jumps over office ffi."),
-        ),
-        (
-            "multilingual_cjk",
-            format!("{PAGE_AUTO}Hello 你好 αβγ $s_t$"),
-        ),
-        (
-            "complex_math",
-            format!(
-                "{PAGE_AUTO}$ s_t = op(\"arg max\", limits: #true)_(a in A) Q(s_t, a) + (integral_0^oo e^(-x^2) dif x) / sqrt(pi) + mat(1, 2; 3, 4) $"
-            ),
-        ),
-        (
-            "styled_and_labeled",
-            format!(
-                "{PAGE_AUTO}#text(fill: rgb(\"#ff0000\"))[Red] <hl> \
-                 #box[#rect(width: 20pt, height: 10pt, fill: rgb(\"#0000ff\"), stroke: 1.5pt + rgb(\"#00aa00\"))] <box_lbl>"
-            ),
-        ),
-        ("large_document", LARGE_DOC.to_owned()),
-    ];
-
-    eprintln!(
-        "\n=== Geometric & Semantic A/B Consistency Report (legacy typst_svg+usvg vs ranim-typst) ==="
-    );
-    eprintln!(
-        "{:<18} | {:>9} | {:>12} | {:>18} | {:>10} | {:>6} | {:>6} | {:>6} | {:>6}",
-        "Case",
-        "VItems L/N",
-        "Points L/N",
-        "Size(pt) N",
-        "MaxSizeErr",
-        "Color",
-        "Runs",
-        "Labels",
-        "Glyphs"
-    );
-    eprintln!("{}", "-".repeat(110));
-
-    for (name, src) in &cases {
-        let legacy = legacy_to_vitems(src);
-        let direct_out = ranim_typst::compile(src).expect("direct compile failed");
-        let direct: Vec<VItem> = direct_out
-            .document
-            .pages
-            .iter()
-            .flat_map(page_to_vitems)
-            .collect();
-
-        let [lmin, lmax] = legacy.aabb().expect("non-empty legacy benchmark case");
-        let [dmin, dmax] = direct.aabb().expect("non-empty direct benchmark case");
-        let lsize = lmax - lmin;
-        let dsize = dmax - dmin;
-        let max_err = (lsize.x - dsize.x).abs().max((lsize.y - dsize.y).abs());
-
-        let color_ok = legacy.len() == direct.len()
-            && legacy.iter().zip(&direct).all(|(l, d)| {
-                let lf = l.fill_color().components;
-                let df = d.fill_color().components;
-                let ls = l.stroke_color().components;
-                let ds = d.stroke_color().components;
-                lf.iter().zip(df).all(|(a, b)| (a - b).abs() < 0.02)
-                    && ls.iter().zip(ds).all(|(a, b)| (a - b).abs() < 0.02)
-            });
-
-        let page = &direct_out.document.pages[0];
-        eprintln!(
-            "{:<18} | {:>4}/{:<4} | {:>5}/{:<6} | {:>8.2}x{:<8.2} | {:>10.5} | {:>6} | {:>6} | {:>6} | {:>6}",
-            name,
-            legacy.len(),
-            direct.len(),
-            total_points(&legacy),
-            total_points(&direct),
-            dsize.x,
-            dsize.y,
-            max_err,
-            if color_ok { "MATCH" } else { "DIFF" },
-            page.text_runs.len(),
-            page.groups.len(),
-            page.glyphs.len(),
-        );
-    }
-
-    // Measure glyph cache stats on 60 distinct cold cells and mixed 120-cell pressure workload.
+fn print_cache_report() {
     let cold_compiler = TypstCompiler::new();
     let mut cold_vitems = 0usize;
     for idx in 0..60 {
@@ -220,22 +118,21 @@ fn print_consistency_and_cache_report() {
 }
 
 fn typst_ab_benches(c: &mut Criterion) {
-    print_consistency_and_cache_report();
+    print_cache_report();
 
     // -------------------------------------------------------------------------
-    // 1. Hot cache reuse: repeated compilation of HOT_CELL -> Vec<VItem>
+    // 1. Hot cache reuse: repeated compilation of HOT_CELL
     // -------------------------------------------------------------------------
     {
         let mut group = c.benchmark_group("typst_ab/1_hot_cache");
-        // Warm up both caches before timing.
-        let _ = legacy_to_vitems(HOT_CELL);
         let _ = compile_vitems(HOT_CELL).unwrap();
+        let _ = TypstItem::new(HOT_CELL);
 
         let item_count = compile_vitems(HOT_CELL).unwrap().len() as u64;
         group.throughput(Throughput::Elements(item_count));
 
-        group.bench_function("legacy_svg_to_vitems", |b| {
-            b.iter(|| black_box(legacy_to_vitems(black_box(HOT_CELL))));
+        group.bench_function("typst_item_hot_cache", |b| {
+            b.iter(|| black_box(TypstItem::new(black_box(HOT_CELL))));
         });
         group.bench_function("ranim_typst_to_vitems", |b| {
             b.iter(|| black_box(compile_vitems(black_box(HOT_CELL)).unwrap()));
@@ -255,19 +152,6 @@ fn typst_ab_benches(c: &mut Criterion) {
         group.measurement_time(Duration::from_secs(8));
         group.throughput(Throughput::Elements(60));
 
-        let legacy_salt = AtomicU64::new(1);
-        group.bench_function("legacy_svg_to_vitems", |b| {
-            b.iter(|| {
-                let salt = legacy_salt.fetch_add(1, Ordering::Relaxed);
-                let mut total = 0usize;
-                for idx in 0..60 {
-                    let src = unique_short_cell(idx, salt);
-                    total += legacy_to_vitems(&src).len();
-                }
-                black_box(total)
-            });
-        });
-
         // Warm glyph cache across the 60 distinct cold compiles (realistic sustained usage).
         let glyph_cached_compiler = TypstCompiler::new();
         for idx in 0..60 {
@@ -286,7 +170,7 @@ fn typst_ab_benches(c: &mut Criterion) {
             });
         });
 
-        // Fresh glyph cache cleared at the start of every 60-item batch (cold glyph cache, still hits within batch).
+        // Fresh glyph cache cleared at the start of every 60-item batch.
         let fresh_batch_compiler = TypstCompiler::new();
         let fresh_salt = AtomicU64::new(20_000);
         group.bench_function("ranim_typst_cold_start_batch", |b| {
@@ -322,30 +206,13 @@ fn typst_ab_benches(c: &mut Criterion) {
     }
 
     // -------------------------------------------------------------------------
-    // 3. Mixed pressure (60 hot + 60 cold = 120 cells, ~2500-5000+ VItems)
+    // 3. Mixed pressure (60 hot + 60 cold = 120 cells)
     // -------------------------------------------------------------------------
     {
         let mut group = c.benchmark_group("typst_ab/3_mixed_pressure_120");
         group.sample_size(15);
         group.measurement_time(Duration::from_secs(8));
         group.throughput(Throughput::Elements(120));
-
-        let legacy_salt = AtomicU64::new(40_000);
-        let _ = legacy_to_vitems(HOT_CELL);
-        group.bench_function("legacy_svg_to_vitems", |b| {
-            b.iter(|| {
-                let salt = legacy_salt.fetch_add(1, Ordering::Relaxed);
-                let mut out = Vec::with_capacity(4096);
-                for _ in 0..60 {
-                    out.extend(legacy_to_vitems(HOT_CELL));
-                }
-                for idx in 0..60 {
-                    let src = unique_short_cell(idx, salt);
-                    out.extend(legacy_to_vitems(&src));
-                }
-                black_box(out.len())
-            });
-        });
 
         let compiler = TypstCompiler::new();
         let _ = compiler.compile(HOT_CELL).unwrap();
@@ -380,15 +247,6 @@ fn typst_ab_benches(c: &mut Criterion) {
 
         let doc_vitems = compile_vitems(LARGE_DOC).unwrap().len() as u64;
         group.throughput(Throughput::Elements(doc_vitems));
-
-        let legacy_salt = AtomicU64::new(60_000);
-        group.bench_function("legacy_svg_to_vitems", |b| {
-            b.iter(|| {
-                let salt = legacy_salt.fetch_add(1, Ordering::Relaxed);
-                let src = format!("// doc run {salt}\n{LARGE_DOC}");
-                black_box(legacy_to_vitems(&src).len())
-            });
-        });
 
         let cached_compiler = TypstCompiler::new();
         let _ = direct_to_vitems_uncached(&cached_compiler, LARGE_DOC);
