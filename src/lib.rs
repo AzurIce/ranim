@@ -20,6 +20,9 @@
 //! Plugins organize larger projects and custom render configurations:
 //!
 //! ```
+//! // Bring `bevy_ecs` into scope so `#[derive(Resource)]` resolves in external
+//! // crates that depend only on `ranim` (no separate `bevy_ecs` dependency needed).
+//! use ranim::bevy_ecs;
 //! use ranim::{App, Plugin, Resource};
 //!
 //! /// Project resources must implement bevy's `Resource`.
@@ -29,7 +32,7 @@
 //! struct ProjectPlugin;
 //!
 //! impl Plugin for ProjectPlugin {
-//!     fn build(&self, app: &mut bevy_app::App) {
+//!     fn build(&self, app: &mut App) {
 //!         app.insert_resource(ProjectConfig(42));
 //!     }
 //! }
@@ -92,6 +95,7 @@ pub use app::{
     AppExt, Output, OutputFormat, RanimApp, Scene, SceneConfig, SceneConstructor, Scenes,
 };
 pub use bevy_app::{App, Plugin};
+pub use bevy_ecs;
 pub use bevy_ecs::prelude::Resource;
 pub use core::animation::def_node::{AnimDef, AnimDefNode, AnimDefNodeContent, ItemAnimExt};
 pub use core::animation::{AnimRecipe, AnimWriteBack};

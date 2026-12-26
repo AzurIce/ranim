@@ -147,6 +147,9 @@ impl ranim::render::bevy_app::Plugin for FrostedWireGlassRenderPlugin {
 #[cfg(feature = "render")]
 pub mod lighting {
     use super::BotanicalLights;
+    // Bring `bevy_ecs` into scope so `#[derive(Component / Resource)]` works
+    // in downstream crates that depend only on `ranim`.
+    use ranim::bevy_ecs;
     use ranim::render::{
         LightingBindings, ShaderRegistry,
         bevy_app::{App, Plugin},
@@ -288,6 +291,7 @@ pub mod lighting {
 #[cfg(feature = "render")]
 pub mod glass {
     use super::FrostedWireGlass;
+    use ranim::bevy_ecs;
     use ranim::render::{
         LightingBindings, ShaderRegistry,
         bevy_app::{App, Plugin},
@@ -1107,6 +1111,7 @@ pub mod glass {
 /// running in [`ViewPhase::PostProcess`](ranim::render::schedule::ViewPhase::PostProcess).
 #[cfg(feature = "render")]
 pub mod vignette {
+    use ranim::bevy_ecs;
     use ranim::render::{
         ShaderRegistry,
         bevy_app::{App, Plugin},

@@ -217,9 +217,18 @@ app.add_plugins(my_project::plugin());
 插件在添加时执行构建，也可以通过 `app.add_plugins(...)` 继续安装依赖插件。
 多个插件可写成元组，例如 `app.add_plugins((GeometryPlugin, TextPlugin))`。
 带配置的插件直接构造，例如 `DemoPlugin { quality: 4 }`，不要求实现 `Default`。
-项目资源就是 bevy world 资源：`app.insert_resource(...)` 存入（类型需
-`#[derive(Resource)]`，`ranim::Resource` 已再导出），经 `app.world()` 读取；
-多个项目互不共享全局注册表。
+项目资源就是 bevy world 资源：`app.insert_resource(...)` 存入，经 `app.world()` 读取；
+多个项目互不共享全局注册表。类型需 `#[derive(Resource)]`（`ranim::Resource` 与
+`ranim::bevy_ecs` 均已再导出）；在仅依赖 `ranim` 的外部 crate 中，只需补上
+`use ranim::bevy_ecs;` 即可让派生宏展开，无需额外在 `Cargo.toml` 中添加 `bevy_ecs`：
+
+```rust
+use ranim::bevy_ecs;
+use ranim::{App, Plugin, Resource};
+
+#[derive(Resource)]
+struct ProjectConfig(u32);
+```
 
 ### 自定义渲染配置（可选）
 
