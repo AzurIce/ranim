@@ -8,7 +8,7 @@ use ranim::{
     utils::rate_functions::{linear, smooth},
 };
 use ranim_anims::fading::FadeIn;
-use ranim_items::vitem::{VItem, text::TextItem};
+use ranim_items::vitem::text::TextItem;
 
 const INTRO_SECS: f64 = 2.0;
 const LABEL_DELAY_SECS: f64 = 1.0;
@@ -30,7 +30,7 @@ impl OrbitItem for Transformed<MStyled<Surface>, Translation> {
     }
 }
 
-impl OrbitItem for Vec<VItem> {
+impl OrbitItem for Transformed<TextItem, Rigid> {
     fn set_orbit_position(&mut self, position: DVec3) {
         self.move_to(position);
     }
@@ -158,11 +158,11 @@ fn body_layer(
 /// A label has its own intro phrase, followed by the same reusable orbit phase.
 fn planet_label(planet: &PlanetData, position: DVec3) -> AnimSequence {
     let label_z = planet.radius + 0.5;
-    let mut label = Vec::<VItem>::from(TextItem::new(planet.name, 0.6));
+    let mut label = TextItem::new(planet.name, 0.6).transformed(Rigid::IDENTITY);
     label
         .move_to(position.with_z(label_z))
-        .with_origin(AabbPoint::CENTER, |items| {
-            items.rotate_on_x(30.0f64.to_radians()).discard()
+        .with_origin(AabbPoint::CENTER, |item| {
+            item.rotate_on_x(30.0f64.to_radians()).discard()
         });
 
     let mut sequence = AnimSequence::new();

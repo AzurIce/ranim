@@ -14,11 +14,16 @@ use ranim_items::vitem::{VItem, text::TextItem};
 fn text_item(r: &mut RanimScene) {
     let text = "The quick brown fox jumps over the lazy dog.";
 
-    let text = TextItem::new(text, 0.5);
-    let text_box = text.text_box().vstyled().with_stroke_color(manim::RED_C);
+    let mut text = TextItem::new(text, 0.5).transformed(Rigid::IDENTITY);
+    let text_box = text
+        .inner
+        .text_box()
+        .vstyled()
+        .with_stroke_color(manim::RED_C);
 
     let mut text_sequence = seq![
-        Vec::<VItem>::from(text.clone())
+        text.inner
+            .vitems_mut()
             .iter_mut()
             .map(|item| item.anim_mut(Write).with_rate_func(smooth))
             .into_lagged(0.1)
@@ -26,18 +31,12 @@ fn text_item(r: &mut RanimScene) {
     text_sequence
         .hold(3.0)
         .push(
-            Vec::<VItem>::from(text.clone())
-                .anim_mut(Rotate::new(TAU * 4.0, DVec3::Z))
+            text.anim_mut(Rotate::new(TAU * 4.0, DVec3::Z))
                 .with_duration(4.0)
                 .with_rate_func(smooth),
         )
         .hold(1.0)
-        .push(
-            Vec::<VItem>::from(text.clone())
-                .iter_mut()
-                .map(|item| item.anim_mut(Unwrite).with_rate_func(smooth))
-                .into_lagged(0.1),
-        )
+        .push(text.anim_mut(Unwrite).with_rate_func(smooth))
         .hold(1.0);
 
     let mut box_sequence = AnimSequence::new();

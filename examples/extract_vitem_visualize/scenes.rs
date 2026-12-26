@@ -14,8 +14,7 @@ use ranim::{
     items::vitem::{
         VItem,
         geometry::{Circle, Square},
-        svg::SvgItem,
-        typst::typst_svg,
+        typst::TypstItem,
     },
     prelude::*,
     utils::rate_functions::smooth,
@@ -30,7 +29,7 @@ use glam::DVec3;
 fn ranim_text(r: &mut RanimScene) {
     let mut cam = CameraFrame::default();
 
-    let text = Vec::<VItem>::from(SvgItem::new(typst_svg("Ranim")).with(|item| {
+    let text = Vec::<VItem>::from(TypstItem::new("Ranim").with(|item| {
         item.set_fill_color(manim::WHITE)
             .set_fill_opacity(0.5)
             .scale_to_with_stroke(ScaleHint::PorportionalY(3.6))
