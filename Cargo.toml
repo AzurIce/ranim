@@ -48,6 +48,7 @@ wgpu = "30.0.1"
 wesl = "0.6.0"
 image = "0.25.10"
 derive_more = "2.1.1"
+smallvec = "1.16.2"
 bevy_ecs = { version = "0.20.0", default-features = false, features = ["std"] }
 bevy_app = { version = "0.20.0", default-features = false, features = ["std"] }
 bevy_derive = { version = "0.20.0", default-features = false }
