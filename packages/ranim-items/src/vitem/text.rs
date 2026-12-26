@@ -6,18 +6,15 @@ use std::{collections::HashMap, sync::OnceLock};
 use ranim_core::{
     color::{AlphaColor, Srgb},
     glam::{DMat3, DVec3},
-    traits::{
-        Aabb, Discard, FillColor, Locate, PointsFunc, ScaleTransform, ShiftTransform, StrokeColor,
-        StrokeWidth, With,
-    },
+    traits::{Aabb, Discard, FillColor, Locate, PointsFunc, StrokeColor, StrokeWidth, With},
 };
+use ranim_typst::CompileOptions;
 use typst::foundations::Repr;
 
 use crate::vitem::{
     VItem,
     geometry::{Parallelogram, anchor::Origin},
-    svg::SvgItem,
-    typst::typst_svg,
+    typst::path_to_vitem,
 };
 pub use typst::text::{FontStretch, FontStyle, FontVariant, FontWeight};
 
@@ -197,9 +194,8 @@ impl TextItem {
             features
         };
 
-        let svg_src = typst_svg(
-            format!(
-                r#"#set text(
+        let typst_src = format!(
+            r#"#set text(
     top-edge: 1em,
     font: ({families}),
     weight: {weight},
@@ -211,35 +207,63 @@ impl TextItem {
     width: auto,
     height: auto,
     margin: 0pt,
-    background: rect(width: 100%, height: 100%),
 )
 
 {text}
 "#
-            )
-            .as_str(),
         );
 
-        let mut items = Vec::<VItem>::from(SvgItem::new(svg_src));
-        let baseline_em_box = items[0].aabb();
-        let texts = items.split_off(1);
+        let output = ranim_typst::compile_with_options(
+            &typst_src,
+            CompileOptions {
+                include_page_fill: false,
+                center_content: false,
+                y_up: true,
+            },
+        )
+        .expect("failed to compile typst text item");
+
+        let Some(page) = output.document.pages.first() else {
+            let _ = self.inline_length_em.set(0.0);
+            return Vec::new();
+        };
+
+        let em_height = page
+            .text_runs
+            .first()
+            .map(|run| run.size_pt)
+            .filter(|&size| size.is_finite() && size > 0.0)
+            .unwrap_or(page.size.y);
+        if !em_height.is_finite() || em_height <= 0.0 {
+            let _ = self.inline_length_em.set(0.0);
+            return Vec::new();
+        }
+        let baseline_y = page
+            .text_runs
+            .first()
+            .map(|run| run.baseline_origin.y)
+            .unwrap_or(-page.size.y);
+
+        let _ = self.inline_length_em.set(page.size.x / em_height);
 
         let (u, v) = self.basis();
+        let mat = DMat3::from_cols(u, v, DVec3::ZERO);
+        let inv_em_height = 1.0 / em_height;
         let fill_rgbas = self.fill_rgbas;
         let stroke_rgbas = self.stroke_rgbas;
         let stroke_width = self.stroke_width;
-        let [min, max] = baseline_em_box;
-        let h = max.y - min.y;
-        let _ = self.inline_length_em.set((max.x - min.x) / h);
-        let mat = DMat3::from_cols(u, v, DVec3::ZERO);
+
+        let texts: Vec<VItem> = page.paths.iter().map(path_to_vitem).collect();
         texts.with(|x| {
-            x.shift(-min)
-                .scale(DVec3::splat(1. / h)) // Make height = 1.0
-                .apply_point_func(|p| *p = mat * *p)
-                .set_fill_color(fill_rgbas)
-                .set_stroke_color(stroke_rgbas)
-                .set_stroke_width(stroke_width)
-                .discard()
+            x.apply_point_func(|p| {
+                let normalized =
+                    DVec3::new(p.x * inv_em_height, (p.y - baseline_y) * inv_em_height, p.z);
+                *p = mat * normalized;
+            })
+            .set_fill_color(fill_rgbas)
+            .set_stroke_color(stroke_rgbas)
+            .set_stroke_width(stroke_width)
+            .discard()
         })
     }
 
@@ -316,6 +340,8 @@ impl Extract for TextItem {
 mod tests {
     use assert_float_eq::assert_float_absolute_eq;
 
+    use crate::vitem::{svg::SvgItem, typst::typst_svg};
+
     use super::*;
 
     #[test]
@@ -323,5 +349,65 @@ mod tests {
         let item = TextItem::new("Hello, world!", 0.25);
         assert_float_absolute_eq!(item.basis().0.length(), 0.25, 1e-10);
         assert_float_absolute_eq!(Origin.locate(&item).distance(DVec3::ZERO), 0.0, 1e-10);
+    }
+
+    #[test]
+    fn text_item_matches_legacy_svg_ruler_geometry() {
+        let text = "The quick brown fox jumps over the lazy dog.";
+        let em_size = 0.5;
+        let item = TextItem::new(text, em_size);
+        let new_vitems = item.vitems();
+        let [new_min, new_max] = item.aabb();
+
+        // Legacy typst_svg + background rect ruler pipeline for exact A/B verification.
+        let legacy_svg = typst_svg(&format!(
+            r#"#set text(
+    top-edge: 1em,
+    font: ("New Computer Modern", "Libertinus Serif", ),
+    weight: 400,
+    style: "normal",
+    stretch: 100%,
+    features: (:),
+)
+#set page(
+    width: auto,
+    height: auto,
+    margin: 0pt,
+    background: rect(width: 100%, height: 100%),
+)
+
+{text}
+"#
+        ));
+        let mut legacy_items = Vec::<VItem>::from(SvgItem::new(legacy_svg));
+        let [box_min, box_max] = legacy_items[0].aabb();
+        let legacy_texts = legacy_items.split_off(1);
+        let h = box_max.y - box_min.y;
+        let legacy_inline_em = (box_max.x - box_min.x) / h;
+        let mat = DMat3::from_cols(DVec3::X * em_size, DVec3::Y * em_size, DVec3::ZERO);
+        let legacy_texts: Vec<VItem> = legacy_texts
+            .into_iter()
+            .map(|mut v| {
+                v.apply_point_func(|p| {
+                    *p = mat * ((*p - box_min) / h);
+                });
+                v
+            })
+            .collect();
+        let [legacy_min, legacy_max] = legacy_texts.aabb();
+
+        assert_eq!(new_vitems.len(), legacy_texts.len());
+        assert_float_absolute_eq!(item.inline_length_em(), legacy_inline_em, 1e-4);
+        assert!(
+            new_min.abs_diff_eq(legacy_min, 1e-3),
+            "min mismatch: new {new_min:?} vs legacy {legacy_min:?}"
+        );
+        assert!(
+            new_max.abs_diff_eq(legacy_max, 1e-3),
+            "max mismatch: new {new_max:?} vs legacy {legacy_max:?}"
+        );
+        // Descenders (g/p/q/y) extend below baseline y = 0, ascenders above.
+        assert!(new_min.y < 0.0);
+        assert!(new_max.y > 0.0);
     }
 }

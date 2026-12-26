@@ -70,6 +70,8 @@ pub use ranim_core as core;
 pub use ranim_items as items;
 #[cfg(feature = "render")]
 pub use ranim_render as render;
+#[cfg(feature = "typst")]
+pub use ranim_typst as typst;
 
 /// The project application: scenes, plugins, and resources
 pub mod app;
