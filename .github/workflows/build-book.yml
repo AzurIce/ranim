@@ -66,7 +66,7 @@ jobs:
         if: steps.format.outputs.notist == 'true'
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: nightly-2026-10-01
+          toolchain: nightly-2026-12-01
           targets: wasm32-unknown-unknown
 
       - name: Install wasm-bindgen
@@ -161,7 +161,7 @@ jobs:
         if: steps.format.outputs.notist != 'true'
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: nightly-2026-10-01
+          toolchain: nightly-2026-12-01
 
       - name: Install mdbook and registry plugins
         if: steps.format.outputs.notist != 'true' && steps.cache-mdbook.outputs.cache-hit != 'true'
