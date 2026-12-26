@@ -3,6 +3,7 @@
 mod buffer;
 mod pipeline;
 
+use super::FillRule;
 use ranim_core::{
     components::{
         rgba::Rgba,
@@ -73,16 +74,20 @@ pub(super) fn install(app: &mut bevy_app::App) {
         );
 }
 
-/// Compute a normal vector from the ordered VPoints of a RenderVItem.
+/// Compute a projection plane normal and zero-area flag from the ordered VPoints of a RenderVItem.
 ///
 /// The primary path uses the 3D equivalent of the shoelace formula on anchor
 /// points. If the accumulated area is degenerate (for example, a single
 /// curved segment), all VPoints are scanned for a non-collinear triple.
 /// A collinear item uses a deterministic plane containing its line, while an
 /// item whose points all coincide falls back to the Z axis.
-pub fn vitem_normal_from_points(points: &[Vec4]) -> Vec3 {
+///
+/// The returned `bool` is `true` when the points span zero 2D area (fewer than
+/// 3 points, all coincident, or all collinear), allowing the renderer to skip
+/// closed-path fill and avoid a ~1px ghost line along collapsed shapes.
+pub fn vitem_plane_from_points(points: &[Vec4]) -> (Vec3, bool) {
     if points.len() < 3 {
-        return Vec3::Z;
+        return (Vec3::Z, true);
     }
 
     let point3 = |point: &Vec4| point.truncate();
@@ -104,7 +109,7 @@ pub fn vitem_normal_from_points(points: &[Vec4]) -> Vec3 {
         previous = current;
     }
     if area_normal.length_squared() > f32::EPSILON * scale_squared * scale_squared {
-        return area_normal.normalize();
+        return (area_normal.normalize(), false);
     }
 
     // Two-anchor curves have zero shoelace area, but a control point can
@@ -122,7 +127,7 @@ pub fn vitem_normal_from_points(points: &[Vec4]) -> Vec3 {
             if normal.length_squared()
                 > f32::EPSILON * direction.length_squared() * candidate_length_squared
             {
-                return normal.normalize();
+                return (normal.normalize(), false);
             }
         } else {
             direction = Some(candidate);
@@ -136,10 +141,20 @@ pub fn vitem_normal_from_points(points: &[Vec4]) -> Vec3 {
         } else {
             Vec3::X
         };
-        return (reference - direction * direction.dot(reference)).normalize();
+        return (
+            (reference - direction * direction.dot(reference)).normalize(),
+            true,
+        );
     }
 
-    Vec3::Z
+    (Vec3::Z, true)
+}
+
+/// Compute a normal vector from the ordered VPoints of a RenderVItem.
+///
+/// See [`vitem_plane_from_points`] for details.
+pub fn vitem_normal_from_points(points: &[Vec4]) -> Vec3 {
+    vitem_plane_from_points(points).0
 }
 
 #[derive(bevy_ecs::component::Component, Debug, Clone, PartialEq)]
@@ -149,6 +164,8 @@ pub struct RenderVItem {
     /// If `None`, the normal will be derived from the points at render time
     /// and converted to world space along with the item transform.
     pub normal: Option<Vec3>,
+    /// Fill rule used to determine the interior of closed subpaths.
+    pub fill_rule: FillRule,
     /// The points of the item in local space.
     /// (x, y, z, is_closed)
     pub points: Vec<Vec4>,
@@ -168,6 +185,7 @@ impl Default for RenderVItem {
     fn default() -> Self {
         Self {
             normal: None,
+            fill_rule: FillRule::NonZero,
             points: vec![Vec4::ZERO; 3],
             transform: Mat4::IDENTITY,
             stroke_widths: vec![Width::default(); 2],
@@ -182,7 +200,11 @@ impl Default for RenderVItem {
 mod tests {
     use ranim_core::glam::{Vec3, Vec4};
 
-    use super::vitem_normal_from_points;
+    use super::{RenderVItem, vitem_normal_from_points, vitem_plane_from_points};
+    use crate::vitem::{
+        VItem,
+        geometry::{Rectangle, Square},
+    };
 
     fn point(point: Vec3) -> Vec4 {
         point.extend(0.0)
@@ -220,8 +242,32 @@ mod tests {
 
         // A vertical line picks a plane that contains the line.
         let vertical = [point(Vec3::ZERO), point(Vec3::Z), point(Vec3::Z * 2.0)];
-        let normal = vitem_normal_from_points(&vertical);
+        let (normal, is_zero_area) = vitem_plane_from_points(&vertical);
         assert!(normal.abs_diff_eq(Vec3::X, 1e-6));
         assert!(normal.dot(Vec3::Z).abs() < 1e-6);
+        assert!(is_zero_area);
+    }
+
+    #[test]
+    fn zero_area_detection_distinguishes_collapsed_and_real_shapes() {
+        // Zero-width / zero-height / zero-size rectangles are collinear or coincident.
+        let zero_w = RenderVItem::from(VItem::from(Rectangle::new(0.0, 2.0)));
+        assert!(vitem_plane_from_points(&zero_w.points).1);
+
+        let zero_h = RenderVItem::from(VItem::from(Rectangle::new(2.0, 0.0)));
+        assert!(vitem_plane_from_points(&zero_h.points).1);
+
+        let zero_sq = RenderVItem::from(VItem::from(Square::new(0.0)));
+        assert!(vitem_plane_from_points(&zero_sq.points).1);
+
+        // Non-degenerate shapes (including very thin rectangles and curved loops) have area.
+        let thin = RenderVItem::from(VItem::from(Rectangle::new(1e-3, 2.0)));
+        assert!(!vitem_plane_from_points(&thin.points).1);
+
+        let sq = RenderVItem::from(VItem::from(Square::new(2.0)));
+        assert!(!vitem_plane_from_points(&sq.points).1);
+
+        let curved = [point(Vec3::ZERO), point(Vec3::Y), point(Vec3::X)];
+        assert!(!vitem_plane_from_points(&curved).1);
     }
 }

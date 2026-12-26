@@ -11,7 +11,7 @@ use ranim_core::utils::bezier::PathBuilder;
 use ranim_core::{color, components::width::Width, glam};
 use tracing::warn;
 
-use super::VItem;
+use super::{FillRule, VItem};
 use crate::hierarchy::{Node, PlacedLeaves};
 
 // MARK: ### SvgItem ###
@@ -270,6 +270,11 @@ fn build_path_leaf(
 
     let mut vitem = VItem::from_vpoints(builder.vpoints().to_vec());
     let fill_color = if let Some(fill) = path.fill() {
+        let fill_rule = match fill.rule() {
+            usvg::FillRule::NonZero => FillRule::NonZero,
+            usvg::FillRule::EvenOdd => FillRule::EvenOdd,
+        };
+        vitem.set_fill_rule(fill_rule);
         parse_paint(fill.paint()).with_alpha(fill.opacity().get())
     } else {
         rgba(0.0, 0.0, 0.0, 0.0)
@@ -474,6 +479,19 @@ mod tests {
             svg.by_id("inner").unwrap().vpoints.0[0],
             dvec3(11.0, 10.0, 0.0)
         );
+    }
+
+    #[test]
+    fn svg_fill_rule_maps_nonzero_and_evenodd() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+            <path id="default" d="M 0 0 L 10 0 L 10 10 Z" fill="#ffffff"/>
+            <path id="nonzero" d="M 0 0 L 10 0 L 10 10 Z" fill="#ffffff" fill-rule="nonzero"/>
+            <path id="evenodd" d="M 0 0 L 10 0 L 10 10 Z" fill="#ffffff" fill-rule="evenodd"/>
+        </svg>"##;
+        let item = SvgItem::from_tree(&parse(svg));
+        assert_eq!(item.by_id("default").unwrap().fill_rule, FillRule::NonZero);
+        assert_eq!(item.by_id("nonzero").unwrap().fill_rule, FillRule::NonZero);
+        assert_eq!(item.by_id("evenodd").unwrap().fill_rule, FillRule::EvenOdd);
     }
 }
 

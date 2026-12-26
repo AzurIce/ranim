@@ -242,44 +242,37 @@ impl Alignable for VPointVec {
 impl VPointVec {
     /// Get Subpaths
     pub fn get_subpaths(&self) -> Vec<Vec<DVec3>> {
+        if self.is_empty() {
+            return Vec::new();
+        }
         let mut subpaths = Vec::new();
-
         let mut subpath = Vec::new();
-        let mut iter_a = self.iter().step_by(2).peekable();
-        let mut iter_b = self.iter().skip(1).step_by(2).peekable();
 
-        loop {
-            match (iter_a.next(), iter_b.next()) {
-                (Some(a), Some(b)) => {
-                    subpath.push(*a);
-                    if a != b {
-                        subpath.push(*b);
-                    } else {
-                        while let (Some(c), Some(d)) = (iter_a.peek(), iter_b.peek())
-                            && b == *c
-                            && c == d
-                        {
-                            subpath.extend([**c; 2]);
-                            iter_a.next();
-                            iter_b.next();
-                        }
+        let mut i = 0;
+        while i < self.len() {
+            let a = self[i];
+            subpath.push(a);
+            match (self.get(i + 1), self.get(i + 2)) {
+                (Some(&b), Some(&c)) => {
+                    // Distinguish a real subpath separator (`a == b && b != c`)
+                    // from a zero-length degenerate segment (`a == b && b == c`),
+                    // which stays in the current subpath.
+                    if a == b && b != c {
                         assert!(subpath.len() % 2 != 0);
                         subpaths.push(std::mem::take(&mut subpath));
+                    } else {
+                        subpath.push(b);
                     }
                 }
-                (Some(a), None) => {
-                    subpath.push(*a);
+                (Some(_), None) | (None, None) => {
                     assert!(subpath.len() % 2 != 0);
                     subpaths.push(std::mem::take(&mut subpath));
                     break;
                 }
-                _ => unreachable!(),
+                (None, Some(_)) => unreachable!(),
             }
+            i += 2;
         }
-
-        // for sp in &subpaths {
-        //     println!("{}\n - {:?}", sp.len(), sp);
-        // }
 
         subpaths
     }
@@ -297,18 +290,14 @@ impl VPointVec {
         let mut flags = vec![false; self.len()];
 
         let mut start = 0;
-        let mut last_closed = false;
         for subpath in self.get_subpaths() {
             let count = subpath.len();
-            let end = (start + count).min(self.len());
-            last_closed = count >= 2 && relative_eq!(subpath[0], subpath[count - 1]);
-            flags[start..end].fill(last_closed);
+            let closed = count >= 2 && relative_eq!(subpath[0], subpath[count - 1]);
+            // Advance past the subpath and its trailing separator handle (if any)
+            // so subsequent subpaths align with their actual indices in `self`.
+            let end = (start + count + 1).min(self.len());
+            flags[start..end].fill(closed);
             start = end;
-        }
-        // Points left over after the parsed subpaths (e.g. a trailing closing
-        // anchor) belong to the last subpath.
-        if start < self.len() {
-            flags[start..].fill(last_closed);
         }
         flags
     }
@@ -473,10 +462,69 @@ mod test {
             vec![vec![DVec3::X, DVec3::Y, DVec3::Z]]
         );
 
+        // A trailing zero-length segment (a == b == c) stays in the same subpath.
         let degenerate_tail = VPointVec(vec![DVec3::X, DVec3::Y, DVec3::Z, DVec3::Z, DVec3::Z]);
         let subpaths = degenerate_tail.get_subpaths();
-        assert_eq!(subpaths.len(), 2);
-        assert_points_eq(&subpaths[1], &[DVec3::Z]);
+        assert_eq!(subpaths.len(), 1);
+        assert_points_eq(
+            &subpaths[0],
+            &[DVec3::X, DVec3::Y, DVec3::Z, DVec3::Z, DVec3::Z],
+        );
+    }
+
+    #[test]
+    fn capsule_with_zero_length_edges_stays_single_closed_subpath() {
+        let top_right = dvec3(1.0, 0.5, 0.0);
+        let right_mid = dvec3(1.5, 0.0, 0.0);
+        let bot_right = dvec3(1.0, -0.5, 0.0);
+        let bot_left = dvec3(-1.0, -0.5, 0.0);
+        let left_mid = dvec3(-1.5, 0.0, 0.0);
+        let top_left = dvec3(-1.0, 0.5, 0.0);
+
+        let capsule = VPointVec(vec![
+            top_left,
+            dvec3(0.0, 0.5, 0.0),
+            top_right,
+            dvec3(1.5, 0.5, 0.0),
+            right_mid,
+            right_mid,
+            right_mid, // zero-length right straight edge (a == b == c)
+            dvec3(1.5, -0.5, 0.0),
+            bot_right,
+            dvec3(0.0, -0.5, 0.0),
+            bot_left,
+            dvec3(-1.5, -0.5, 0.0),
+            left_mid,
+            left_mid,
+            left_mid, // zero-length left straight edge (a == b == c)
+            dvec3(-1.5, 0.5, 0.0),
+            top_left,
+        ]);
+
+        let subpaths = capsule.get_subpaths();
+        assert_eq!(subpaths.len(), 1);
+        assert_eq!(subpaths[0].len(), capsule.len());
+        let flags = capsule.get_closepath_flags();
+        assert_eq!(flags.len(), capsule.len());
+        assert!(flags.iter().all(|&c| c));
+
+        // Mixed open + closed subpaths keep per-subpath flags aligned past the separator.
+        let mixed = VPointVec(vec![
+            dvec3(0.0, 0.0, 0.0),
+            dvec3(0.5, 0.0, 0.0),
+            dvec3(1.0, 0.0, 0.0),
+            dvec3(1.0, 0.0, 0.0), // separator handle
+            dvec3(2.0, 0.0, 0.0),
+            dvec3(3.0, 1.0, 0.0),
+            dvec3(4.0, 0.0, 0.0),
+            dvec3(3.0, -1.0, 0.0),
+            dvec3(2.0, 0.0, 0.0),
+        ]);
+        assert_eq!(mixed.get_subpaths().len(), 2);
+        assert_eq!(
+            mixed.get_closepath_flags(),
+            vec![false, false, false, false, true, true, true, true, true]
+        );
     }
 
     #[test]

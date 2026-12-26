@@ -1,6 +1,5 @@
 use approx::{RelativeEq, relative_eq};
 use glam::{DVec3, Vec3Swizzles};
-use itertools::Itertools;
 
 use crate::{
     prelude::Interpolatable,
@@ -49,7 +48,11 @@ impl PathBuilder {
     /// Append a line
     pub fn line_to(&mut self, p: DVec3) -> &mut Self {
         self.assert_started();
-        let mid = (self.points.last().unwrap() + p) / 2.0;
+        let cur = *self.points.last().unwrap();
+        if cur.distance_squared(p) < f64::EPSILON {
+            return self;
+        }
+        let mid = (cur + p) / 2.0;
         self.points.extend_from_slice(&[mid, p]);
         self
     }
@@ -91,10 +94,16 @@ impl PathBuilder {
     /// If the path is not closed, a line is appended to the end to close it.
     pub fn close_path(&mut self) -> &mut Self {
         self.assert_started();
-        if self.points.last() == self.start_point.as_ref() {
+        let start = self.start_point.unwrap();
+        let last = self.points.last_mut().unwrap();
+        if *last == start {
             return self;
         }
-        self.line_to(self.start_point.unwrap());
+        if last.distance_squared(start) < f64::EPSILON {
+            *last = start;
+            return self;
+        }
+        self.line_to(start);
         self
     }
     /// Get the points
@@ -153,24 +162,20 @@ pub fn get_subpath_closed_flag<T: RelativeEq>(path: &[T]) -> Option<(usize, bool
     if path.len() < 3 {
         return None;
     }
-    for mut chunk in &path.iter().enumerate().skip(2).chunks(2) {
-        let (a, b) = (chunk.next(), chunk.next());
-        // println!("{:?} {:?}", a, b);
-        if let Some((ia, a)) = match (a, b) {
-            (Some((ia, a)), Some((_ib, b))) => {
-                // println!("chunk[{ia}, {_ib}] {:?}", [a, b]);
-                if a == b { Some((ia, a)) } else { None }
-            }
-            (Some((ia, a)), None) => Some((ia, a)),
-            _ => unreachable!(),
-        } {
-            // println!("### path end ###");
-            if relative_eq!(a, &path[0]) {
-                return Some((ia, true));
-            } else {
-                return Some((ia, false));
-            }
+    let mut ia = 2;
+    while ia < path.len() {
+        let a = &path[ia];
+        // A real subpath separator has `a == b && b != c`. A zero-length
+        // degenerate segment has `a == b && b == c` and stays in the current subpath.
+        let is_end = match (path.get(ia + 1), path.get(ia + 2)) {
+            (Some(b), Some(c)) => a == b && b != c,
+            (Some(_), None) | (None, None) => true,
+            (None, Some(_)) => unreachable!(),
+        };
+        if is_end {
+            return Some((ia, relative_eq!(a, &path[0])));
         }
+        ia += 2;
     }
     unreachable!()
 }
@@ -326,5 +331,60 @@ mod test {
             assert!(trimmed[0].abs_diff_eq(quad_bezier_eval(&curve, start.min(end)), 1e-10));
             assert!(trimmed[2].abs_diff_eq(quad_bezier_eval(&curve, start.max(end)), 1e-10));
         }
+    }
+
+    #[test]
+    fn path_builder_line_to_skips_zero_length_segments() {
+        let mut pb = PathBuilder::new();
+        pb.move_to(dvec3(0.0, 0.0, 0.0))
+            .line_to(dvec3(0.0, 0.0, 0.0))
+            .line_to(dvec3(1.0, 0.0, 0.0))
+            .line_to(dvec3(1.0, 1e-10, 0.0))
+            .line_to(dvec3(1.0, 1.0, 0.0))
+            .close_path();
+
+        assert_eq!(
+            pb.vpoints(),
+            &[
+                dvec3(0.0, 0.0, 0.0),
+                dvec3(0.5, 0.0, 0.0),
+                dvec3(1.0, 0.0, 0.0),
+                dvec3(1.0, 0.5, 0.0),
+                dvec3(1.0, 1.0, 0.0),
+                dvec3(0.5, 0.5, 0.0),
+                dvec3(0.0, 0.0, 0.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn get_subpath_closed_flag_ignores_zero_length_degenerate_segments() {
+        let p0 = dvec3(0.0, 1.0, 0.0);
+        let p1 = dvec3(1.0, 0.0, 0.0);
+        let p2 = dvec3(0.0, -1.0, 0.0);
+        let capsule = vec![
+            p0,
+            dvec3(1.0, 1.0, 0.0),
+            p1,
+            p1,
+            p1, // zero-length degenerate edge: a == b == c
+            dvec3(1.0, -1.0, 0.0),
+            p2,
+            dvec3(-1.0, 0.0, 0.0),
+            p0,
+        ];
+        assert_eq!(get_subpath_closed_flag(&capsule), Some((8, true)));
+
+        // Real subpath separator (a == b && b != c) still terminates the first subpath.
+        let split = vec![
+            p0,
+            dvec3(0.5, 0.5, 0.0),
+            p1,
+            p1,
+            p2,
+            dvec3(-0.5, 0.0, 0.0),
+            p0,
+        ];
+        assert_eq!(get_subpath_closed_flag(&split), Some((2, false)));
     }
 }

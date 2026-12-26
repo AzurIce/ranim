@@ -1,6 +1,9 @@
 import ranim_render::frame::{FragmentOutput, frame, output_color_or_oit};
 import ranim_render::view::{cam_uniforms, ordered_depth};
-import super::base::{ItemInfo, PlaneData, basis_from_normal, item_uses_pixel_stroke};
+import super::base::{
+    ItemInfo, PlaneData, basis_from_normal, item_is_zero_area, item_uses_even_odd_fill,
+    item_uses_pixel_stroke,
+};
 
 // === Merged VItem data (group 2) ===
 
@@ -124,25 +127,38 @@ fn distance_line(pos: vec2<f32>, A: vec2<f32>, B: vec2<f32>) -> f32 {
     return length(offset_line(pos, A, B));
 }
 
-fn sign_bezier(p: vec2<f32>, A: vec2<f32>, B: vec2<f32>, C: vec2<f32>) -> f32 {
-    let a: vec2<f32> = C - A;
-    let b: vec2<f32> = B - A;
-    let c: vec2<f32> = p - A;
-    let denominator: f32 = a.x * b.y - b.x * a.y;
-    let bary: vec2<f32> = vec2<f32>(cross_2d(c, b), cross_2d(a, c)) / denominator;
-    let d: vec2<f32> = vec2<f32>(bary.y * 0.5, 0.0) + 1.0 - bary.x - bary.y;
-    let sign_inside: f32 = select(1.0, sign(d.x * d.x - d.y), d.x > d.y);
-    let sign_left: f32 = sign_line(p, A, C);
-    return sign_inside * sign_left;
-}
-
-fn sign_line(p: vec2<f32>, A: vec2<f32>, B: vec2<f32>) -> f32 {
+fn winding_line(p: vec2<f32>, A: vec2<f32>, B: vec2<f32>) -> i32 {
     let cond: vec3<bool> = vec3(
         (p.y >= A.y),
         (p.y < B.y),
         (cross_2d(B - A, p - A) > 0.0)
     );
-    return select(1.0, -1.0, all(cond) || !any(cond));
+    if all(cond) {
+        return 1;
+    }
+    if !any(cond) {
+        return -1;
+    }
+    return 0;
+}
+
+fn winding_bezier(p: vec2<f32>, A: vec2<f32>, B: vec2<f32>, C: vec2<f32>) -> i32 {
+    var w = winding_line(p, A, C);
+    let a: vec2<f32> = C - A;
+    let b: vec2<f32> = B - A;
+    let denominator: f32 = cross_2d(a, b);
+    if abs(denominator) < 1e-7 {
+        return w;
+    }
+    let c: vec2<f32> = p - A;
+    let bary: vec2<f32> = vec2<f32>(cross_2d(c, b), cross_2d(a, c)) / denominator;
+    let d: vec2<f32> = vec2<f32>(bary.y * 0.5, 0.0) + 1.0 - bary.x - bary.y;
+    let include_chord = select(B.y > A.y, denominator < 0.0, A.y != C.y);
+    let in_lens = select(d.x > d.y, d.x >= d.y, include_chord) && (d.x * d.x - d.y) < 0.0;
+    if in_lens {
+        w += select(-1, 1, denominator < 0.0);
+    }
+    return w;
 }
 
 // === Screen-space derivatives & stroke width ===
@@ -208,7 +224,7 @@ struct SubpathAttr {
     end_idx: u32,
     nearest_idx: u32,
     d: f32,
-    sgn: f32,
+    winding: i32,
     nearest_offset: vec2<f32>,
 }
 
@@ -223,7 +239,7 @@ fn get_subpath_attr(
     attr.end_idx = info.point_count;
     attr.nearest_idx = 0u;
     attr.d = 3.40282346638528859812e38;
-    attr.sgn = 1.0;
+    attr.winding = 0;
     attr.nearest_offset = vec2<f32>(0.0);
 
     let n = (info.point_count - 1u) / 2u * 2u;
@@ -231,14 +247,22 @@ fn get_subpath_attr(
         let a = item_point(info, i);
         let b = item_point(info, i + 1u);
         let c = item_point(info, i + 2u);
-        if length(b - a) == 0.0 {
+        let len_ab = length(b - a);
+        let len_bc = length(c - b);
+        if len_ab == 0.0 {
+            if len_bc == 0.0 {
+                continue;
+            }
             attr.end_idx = i;
             break;
         }
 
-        let v1 = normalize(b - a);
-        let v2 = normalize(c - b);
-        let is_line = abs(cross_2d(v1, v2)) < 0.0001 && dot(v1, v2) > 0.0;
+        var is_line = len_bc == 0.0;
+        if !is_line {
+            let v1 = (b - a) / len_ab;
+            let v2 = (c - b) / len_bc;
+            is_line = abs(cross_2d(v1, v2)) < 0.0001 && dot(v1, v2) > 0.0;
+        }
 
         var off: vec2<f32>;
         if (use_pixel_metric) {
@@ -264,8 +288,8 @@ fn get_subpath_attr(
             attr.nearest_idx = i;
             attr.nearest_offset = off;
         }
-        if item_is_closed(info, i) {
-            attr.sgn *= select(sign_bezier(pos, a, b, c), sign_line(pos, a, c), is_line);
+        if item_is_closed(info, i) && !item_is_zero_area(info) {
+            attr.winding += select(winding_bezier(pos, a, b, c), winding_line(pos, a, c), is_line);
         }
     }
 
@@ -283,7 +307,7 @@ fn render(pos: vec2<f32>, info: ItemInfo) -> vec4<f32> {
 
     var idx = 0u;
     var d = 3.40282346638528859812e38;
-    var sgn = 1.0;
+    var winding = 0;
     var nearest_offset = vec2<f32>(0.0);
 
     var start_idx = 0u;
@@ -294,9 +318,13 @@ fn render(pos: vec2<f32>, info: ItemInfo) -> vec4<f32> {
             d = attr.d;
             nearest_offset = attr.nearest_offset;
         }
-        sgn *= attr.sgn;
+        winding += attr.winding;
         start_idx = attr.end_idx + 2u;
     }
+
+    let is_even_odd = item_uses_even_odd_fill(info);
+    let is_inside = select(winding != 0, (winding & 1) != 0, is_even_odd);
+    let sgn = select(1.0, -1.0, is_inside);
 
     let local_per_px = select(
         local_units_per_pixel(jx, jy, nearest_offset, d),
@@ -309,13 +337,13 @@ fn render(pos: vec2<f32>, info: ItemInfo) -> vec4<f32> {
     let e = item_point(info, idx + 1u) - item_point(info, idx);
     let w = pos - item_point(info, idx);
     let ee = dot(e, e);
-    let ratio = select(0.0, clamp(dot(w, e) / ee, 0.0, 1.0), ee > 1e-12);
+    let ratio = select(0.0, clamp(dot(w, e) / max(ee, 1e-12), 0.0, 1.0), ee > 1e-12);
     let anchor_index = idx / 2u;
-
+    let has_fill = item_is_closed(info, idx) && !item_is_zero_area(info);
     var fill_rgba: vec4<f32> = select(
         vec4(0.0),
         mix(item_fill_rgba(info, anchor_index), item_fill_rgba(info, anchor_index + 1u), ratio),
-        item_is_closed(info, idx)
+        has_fill
     );
     fill_rgba.a *= smoothstep(AA_HALF_PX, -AA_HALF_PX, sgn_d_px);
 
