@@ -6,9 +6,9 @@
 //! plus a tiny asymmetry). The logical simulation duration is the local
 //! `sim_secs` value captured by the step closure (not a global constant), and
 //! the same value is passed to `with_duration`. Each body leaves a fading
-//! trail of recent positions; the `Extract` impl projects bodies and trails
+//! trail of recent positions; the `Lower` impl projects bodies and trails
 //! once per frame. Circles stay semantic and their positions live in
-//! `Translation` wrappers applied at extraction time.
+//! `Translation` wrappers applied during lowering.
 //!
 //! Behavior by `n`: n = 3 stays inside the frame and wobbles chaotically for
 //! the whole scene; n >= 4 destabilizes and ejects a body (a dramatic finale).
@@ -126,25 +126,24 @@ impl NBodyState {
     }
 }
 
-#[cfg(feature = "render")]
-impl ranim::render::extract::Extract for NBodyState {
-    fn extract(&self, ctx: &mut ranim::render::extract::ExtractContext<'_>) {
+impl Lower for NBodyState {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
         // Trails: dim dots at recent positions.
-        for (i, trail) in self.trails.iter().enumerate() {
-            for &p in trail {
+        for (i, trail) in self.trails.into_iter().enumerate() {
+            for (j, p) in trail.into_iter().enumerate() {
                 let mut dot = Circle::new(0.02).transformed(Translation(p));
                 dot.set_fill_color(self.colors[i]);
                 dot.set_fill_opacity(0.15);
                 dot.set_stroke_opacity(0.0);
-                dot.extract(ctx);
+                ctx.with_id((0u8, i, j), |ctx| dot.lower(ctx));
             }
         }
         // Bodies.
-        for (i, body) in self.bodies.iter().enumerate() {
+        for (i, body) in self.bodies.into_iter().enumerate() {
             let mut ball = Circle::new(0.32).transformed(Translation(body.pos));
             ball.set_fill_color(self.colors[i]);
             ball.set_stroke_opacity(0.0);
-            ball.extract(ctx);
+            ctx.with_id((1u8, i), |ctx| ball.lower(ctx));
         }
     }
 }
@@ -169,28 +168,11 @@ fn nbody(r: &mut RanimScene) {
     r.insert_time_mark(sim_secs / 2.0, TimeMark::Capture("preview.png".to_string()));
 }
 
-#[cfg(feature = "render")]
-pub(crate) fn configure_render(app: &mut bevy_app::App) {
-    use ranim::render::extract::ExtractPlugin;
-
-    app.add_plugins(ExtractPlugin::<NBodyState>::default());
-}
-
 /// Register the scenes provided by this example.
 pub struct ScenesPlugin;
 
 impl ranim::Plugin for ScenesPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.add_scenes([nbody::scene()]);
-
-        #[cfg(feature = "render")]
-        {
-            use ranim::{items::RanimItemsPlugin, render::RenderSetup};
-
-            app.insert_resource(RenderSetup::new(|render_app| {
-                render_app.add_plugins(RanimItemsPlugin);
-                configure_render(render_app);
-            }));
-        }
     }
 }

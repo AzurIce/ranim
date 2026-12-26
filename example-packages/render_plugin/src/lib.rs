@@ -1,33 +1,23 @@
-//! A project with a private animation output type and its own render setup.
+//! A project with a private composite animation output lowered via `#[derive(Lower)]`.
 
 use ranim::{
     AppExt, Plugin, RanimScene, Scene,
     color::palette::css,
     items::{
-        RanimItemsPlugin,
         camera::CameraFrame,
         mesh::MeshItem,
         vitem::{VItem, geometry::Square},
     },
-    prelude::{FillColor, PlaybackExt, ShiftTransform, Static, StrokeColor, StrokeWidth},
-    render::{
-        RenderSetup,
-        extract::{Extract, ExtractContext, ExtractPlugin},
-    },
+    prelude::{FillColor, Lower, PlaybackExt, ShiftTransform, Static, StrokeColor, StrokeWidth},
 };
 
-/// The host cannot name this complete animation output type.
-#[derive(Clone)]
+/// The host cannot name this complete animation output type, yet deriving
+/// `Lower` flattens it into built-in `VItem` and `MeshItem` columns with no
+/// custom `RenderSetup` required.
+#[derive(Clone, Lower)]
 struct PrivateDrawing {
     vector: VItem,
     mesh: MeshItem,
-}
-
-impl Extract for PrivateDrawing {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        self.vector.extract(ctx);
-        self.mesh.extract(ctx);
-    }
 }
 
 fn scene(scene: &mut RanimScene) {
@@ -54,14 +44,11 @@ fn scene(scene: &mut RanimScene) {
     scene.play(Static(PrivateDrawing { vector, mesh }).with_duration(1.0));
 }
 
-/// Configure the project's scene and rendering support.
+/// Configure the project's scene.
 pub struct ProjectPlugin;
 
 impl Plugin for ProjectPlugin {
     fn build(&self, app: &mut bevy_app::App) {
-        app.insert_resource(RenderSetup::new(|render_app| {
-            render_app.add_plugins((RanimItemsPlugin, ExtractPlugin::<PrivateDrawing>::default()));
-        }))
-        .add_scene(Scene::new("render_plugin", scene));
+        app.add_scene(Scene::new("render_plugin", scene));
     }
 }

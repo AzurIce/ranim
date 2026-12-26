@@ -19,9 +19,8 @@ struct PendulumState {
     omega: f64,
 }
 
-#[cfg(feature = "render")]
-impl ranim::render::extract::Extract for PendulumState {
-    fn extract(&self, ctx: &mut ranim::render::extract::ExtractContext<'_>) {
+impl Lower for PendulumState {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
         let anchor = dvec3(2.8, 1.8, 0.0);
         let len = 2.6;
         let bob_pos = anchor + dvec3(len * self.theta.sin(), -len * self.theta.cos(), 0.0);
@@ -37,8 +36,8 @@ impl ranim::render::extract::Extract for PendulumState {
                 c.stroke_width = 0.05;
             })
             .transformed(Translation(bob_pos));
-        rod.extract(ctx);
-        bob.extract(ctx);
+        ctx.with_id(0u8, |ctx| rod.lower(ctx));
+        ctx.with_id(1u8, |ctx| bob.lower(ctx));
     }
 }
 
@@ -86,24 +85,11 @@ pub fn pure_vs_iterative(r: &mut RanimScene) {
     r.play(pendulum);
 }
 
-/// Register the scenes and custom state extractor provided by this doc example.
+/// Register the scenes provided by this doc example.
 pub struct ScenesPlugin;
 
 impl ranim::Plugin for ScenesPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.add_scenes([pure_vs_iterative::scene()]);
-
-        #[cfg(feature = "render")]
-        {
-            use ranim::{
-                items::RanimItemsPlugin,
-                render::{RenderSetup, extract::ExtractPlugin},
-            };
-
-            app.insert_resource(RenderSetup::new(|render_app| {
-                render_app
-                    .add_plugins((RanimItemsPlugin, ExtractPlugin::<PendulumState>::default()));
-            }));
-        }
     }
 }

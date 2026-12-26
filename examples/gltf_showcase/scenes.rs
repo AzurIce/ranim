@@ -105,22 +105,5 @@ pub struct ScenesPlugin;
 impl ranim::Plugin for ScenesPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.add_scenes([gltf_showcase::scene()]);
-
-        #[cfg(feature = "render")]
-        {
-            use ranim::{
-                core::transformed::Transformed,
-                glam::DAffine3,
-                items::{RanimItemsPlugin, hierarchy::Node, mesh::MeshItem},
-                render::{RenderSetup, extract::ExtractPlugin},
-            };
-
-            app.insert_resource(RenderSetup::new(|render_app| {
-                render_app.add_plugins((
-                    RanimItemsPlugin,
-                    ExtractPlugin::<Transformed<Node<MeshItem>, DAffine3>>::default(),
-                ));
-            }));
-        }
     }
 }

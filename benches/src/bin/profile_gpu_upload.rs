@@ -33,28 +33,27 @@
 //! nothing is printed when unsupported). Note that while GPU timers are
 //! enabled, each frame pays a device poll.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use benches::test_scenes::{static_squares, transform_squares};
 use ranim::items::{
     camera::{CameraFrame, CameraFramePlugin},
-    vitem::{VItem, VItemPlugin, geometry::Square, render::RenderVItem},
+    vitem::{VItem, VItemPlugin, render::RenderVItem},
 };
 use ranim::{SceneConstructor, prelude::*};
 use ranim_core::{
     SealedRanimScene,
     frame::{EvaluatedFrame, FrameItemId},
-    glam::{DAffine3, DMat4},
+    glam::{DMat4, Mat4},
+    lower::WorldTransform,
 };
 use ranim_render::{
     RenderAppExt, build_render_app,
-    extract::ExtractPlugin,
     resource::RenderTextures,
     upload_probe::{self, UploadMode},
     utils::WgpuContext,
 };
-
-type PlacedSquare = Transformed<Square, Translation>;
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -145,24 +144,38 @@ impl FrameFeed {
 
     fn pan_static_camera(&mut self, t: f64) {
         self.output.clear();
-        let mut squares = self.base.items::<PlacedSquare>().iter().peekable();
-        let mut cameras = self.base.items::<CameraFrame>().iter().peekable();
-        // Merge the complete typed values in their original global order.
-        while squares.peek().is_some() || cameras.peek().is_some() {
-            let square_first = cameras.peek().is_none_or(|camera| {
-                squares
-                    .peek()
-                    .is_some_and(|square| square.order < camera.order)
-            });
-            if square_first {
-                let item = squares.next().unwrap();
-                self.output.push(item.id, item.value.clone());
-            } else {
-                let item = cameras.next().unwrap();
-                let mut camera = item.value.clone();
+        let vitems: HashMap<FrameItemId, &VItem> = self
+            .base
+            .column::<VItem>()
+            .iter()
+            .map(|(id, v)| (*id, v))
+            .collect();
+        let transforms: HashMap<FrameItemId, WorldTransform> = self
+            .base
+            .column::<WorldTransform>()
+            .iter()
+            .map(|(id, tf)| (*id, *tf))
+            .collect();
+        let cameras: HashMap<FrameItemId, &CameraFrame> = self
+            .base
+            .column::<CameraFrame>()
+            .iter()
+            .map(|(id, c)| (*id, c))
+            .collect();
+
+        for entity in self.base.entities() {
+            let mut leaf = self.output.spawn(entity.id);
+            if let Some(&vitem) = vitems.get(&entity.id) {
+                leaf.insert(vitem.clone());
+            }
+            if let Some(&tf) = transforms.get(&entity.id) {
+                leaf.insert(tf);
+            }
+            if let Some(&camera) = cameras.get(&entity.id) {
+                let mut camera = camera.clone();
                 camera.pos.x += t * 0.8;
                 camera.pos.y += t * 0.4;
-                self.output.push(item.id, camera);
+                leaf.insert(camera);
             }
         }
         assert_eq!(self.output.len(), self.base.len());
@@ -179,11 +192,7 @@ fn run_scenario(ctx: &WgpuContext, scenario: &Scenario) {
     let total = WARMUP_FRAMES + MEASURED_FRAMES;
     let mut feed = FrameFeed::new(scenario, total);
     let mut renderer = build_render_app(ctx, WIDTH, HEIGHT, 8);
-    renderer.add_plugins((
-        CameraFramePlugin,
-        ExtractPlugin::<PlacedSquare>::default(),
-        VItemPlugin,
-    ));
+    renderer.add_plugins((CameraFramePlugin, VItemPlugin));
     renderer.finish();
     renderer.cleanup();
     let mut render_textures = RenderTextures::new(ctx, WIDTH, HEIGHT);
@@ -293,23 +302,26 @@ fn redundancy_analysis(scenario: &Scenario) {
     for _ in 1..total {
         let curr = project_vitems(feed.next().0);
         items_total = curr.len();
-        for (id, item) in &curr {
-            let prev_item = prev.iter().find(|(pid, _)| *pid == *id).map(|(_, p)| p);
-            let (full, changed) = model_item_bytes(prev_item, item);
+        for (id, item, tf) in &curr {
+            let prev_item = prev
+                .iter()
+                .find(|(pid, _, _)| *pid == *id)
+                .map(|(_, p, ptf)| (p, *ptf));
+            let (full, changed) = model_item_bytes(prev_item, item, *tf);
             full_bytes += full;
             if changed > 20 {
                 // more than the unavoidable clip_boxes re-init
                 items_changed += 1;
             }
             changed_bytes += changed;
-            if let Some(p) = prev_item {
+            if let Some((p, ptf)) = prev_item {
                 let v = item;
                 pts_d += usize::from(v.points != p.points);
                 fill_d += usize::from(v.fill_rgbas != p.fill_rgbas);
                 stroke_d += usize::from(
                     v.stroke_rgbas != p.stroke_rgbas || v.stroke_widths != p.stroke_widths,
                 );
-                xform_d += usize::from(v.transform != p.transform);
+                xform_d += usize::from(*tf != ptf);
             }
         }
         prev = curr;
@@ -330,27 +342,24 @@ fn redundancy_analysis(scenario: &Scenario) {
     );
 }
 
-/// This harness profiles only placed Square and plain VItem scenes. Convert those inputs
-/// to their GPU-facing CPU fields solely for the independent redundancy model.
-fn project_vitems(frame: &EvaluatedFrame) -> Vec<(FrameItemId, RenderVItem)> {
-    let items = frame
-        .items::<PlacedSquare>()
+/// Project lowered `VItem` + `WorldTransform` columns to GPU-facing CPU fields
+/// solely for the independent redundancy model.
+fn project_vitems(frame: &EvaluatedFrame) -> Vec<(FrameItemId, RenderVItem, Mat4)> {
+    let transforms: HashMap<FrameItemId, Mat4> = frame
+        .column::<WorldTransform>()
         .iter()
-        .map(|item| {
-            let mut value = RenderVItem::from(VItem::from(item.value.inner.clone()));
-            let placement = DAffine3::from(item.value.transform);
-            value.transform = DMat4::from(placement).as_mat4() * value.transform;
-            (item.id, value)
+        .map(|(id, tf)| (*id, DMat4::from(tf.0).as_mat4()))
+        .collect();
+    let items = frame
+        .column::<VItem>()
+        .iter()
+        .map(|(id, vitem)| {
+            let tf = transforms.get(id).copied().unwrap_or(Mat4::IDENTITY);
+            (*id, RenderVItem::from(vitem.clone()), tf)
         })
-        .chain(
-            frame
-                .items::<VItem>()
-                .iter()
-                .map(|item| (item.id, RenderVItem::from(item.value.clone()))),
-        )
         .collect::<Vec<_>>();
     assert_eq!(
-        items.len() + frame.items::<CameraFrame>().len(),
+        items.len() + frame.column::<CameraFrame>().len(),
         frame.len()
     );
     items
@@ -362,18 +371,18 @@ fn project_vitems(frame: &EvaluatedFrame) -> Vec<(FrameItemId, RenderVItem)> {
 /// points3d 16B/pt, points2d 16B/pt (zero-init), fills/strokes 16B/attr,
 /// widths 4B/attr (attrs = ceil(points/2)). Camera -> viewport uniform
 /// (small, always re-uploaded) is ignored here.
-fn model_item_bytes(prev: Option<&RenderVItem>, v: &RenderVItem) -> (u64, u64) {
+fn model_item_bytes(prev: Option<(&RenderVItem, Mat4)>, v: &RenderVItem, tf: Mat4) -> (u64, u64) {
     let pts = v.points.len() as u64;
     let attrs = pts.div_ceil(2);
     let full = 16 + 32 + 64 + 20 + 16 * pts + 16 * pts + 16 * attrs + 16 * attrs + 4 * attrs;
 
-    let Some(p) = prev else {
+    let Some((p, ptf)) = prev else {
         return (full, full); // newly appeared item
     };
     let points_dirty = v.points != p.points;
     let fill_dirty = v.fill_rgbas != p.fill_rgbas;
     let stroke_dirty = v.stroke_rgbas != p.stroke_rgbas || v.stroke_widths != p.stroke_widths;
-    let transform_dirty = v.transform != p.transform;
+    let transform_dirty = tf != ptf;
     let normal_dirty = v.normal != p.normal;
     let mut changed = 0u64;
     if points_dirty {

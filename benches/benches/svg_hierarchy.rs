@@ -8,6 +8,7 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use ranim::{
     core::anchor::Aabb,
     core::frame::EvaluatedFrame,
+    core::lower::{Lower, LowerContext},
     core::traits::{Interpolatable, ShiftTransform},
     core::transformed::Transformed,
     glam::{DAffine3, DVec3},
@@ -59,13 +60,13 @@ fn hierarchy_benches(c: &mut Criterion) {
         b.iter(|| black_box(black_box(&start).lerp(&end, 0.5)));
     });
 
-    group.bench_function("replace frame with whole placed tree (tiger)", |b| {
+    group.bench_function("lower placed tree into frame (tiger)", |b| {
         let mut frame = EvaluatedFrame::new();
         b.iter_batched(
             || tree.clone(),
             |tree| {
                 frame.clear();
-                frame.push((0, 0), tree);
+                tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
                 black_box(&frame);
             },
             BatchSize::SmallInput,

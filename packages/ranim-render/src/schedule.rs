@@ -3,11 +3,11 @@ use bevy_ecs::{prelude::*, schedule::ScheduleLabel, system::SystemParam};
 use ranim_core::color::ClearColor;
 
 use crate::{
-    extract::ExtractPlugin,
+    extract::{ExtractPlugin, FrameEntitiesPlugin},
     pipelines::oit_resolve,
     resource::{OUTPUT_TEXTURE_FORMAT, RenderTextureState, RenderTextures},
     utils::WgpuContext,
-    world::{SceneOrder, resolve_scene_order},
+    world::SceneOrder,
 };
 
 /// Drives one render update: maintenance, extraction, preparation, and submission.
@@ -501,6 +501,9 @@ pub(crate) fn install_schedules(app: &mut SubApp) {
         .init_schedule(RenderSchedule::Extract)
         .init_schedule(RenderSchedule::Prepare)
         .add_systems(RenderUpdate, render_update);
+    if !app.is_plugin_added::<FrameEntitiesPlugin>() {
+        app.add_plugins(FrameEntitiesPlugin);
+    }
     app.configure_sets(
         RenderSchedule::View,
         (
@@ -532,7 +535,6 @@ pub(crate) fn install_schedules(app: &mut SubApp) {
 fn render_update(world: &mut World) {
     world.run_schedule(First);
     world.run_schedule(RenderSchedule::Extract);
-    resolve_scene_order(world);
     world.run_schedule(RenderSchedule::Prepare);
     let _span = crate::cpu_probe::span("render_graph");
     world.run_schedule(RenderGraph);
@@ -684,6 +686,7 @@ mod tests {
         struct ExecutionLog(Vec<&'static str>);
 
         let mut app = SubApp::new();
+        app.init_resource::<ranim_core::frame::EvaluatedFrame>();
         install_schedules(&mut app);
         app.init_resource::<ExecutionLog>();
         app.add_systems(First, |mut log: ResMut<ExecutionLog>| {
@@ -715,7 +718,7 @@ mod tests {
         use ranim_core::frame::EvaluatedFrame;
 
         let mut app = SubApp::new();
-        app.init_resource::<EvaluatedFrame>();
+        app.init_resource::<ranim_core::frame::EvaluatedFrame>();
         install_schedules(&mut app);
         app.add_plugins(ClearColorPlugin);
         // Stub out GPU graph so this runs headlessly without a device.
@@ -728,7 +731,8 @@ mod tests {
         // 2. Single translucent ClearColor is preserved verbatim (supports transparent exports).
         app.world_mut()
             .resource_mut::<EvaluatedFrame>()
-            .push((0, 0), ClearColor::TRANSPARENT);
+            .spawn((0, 0))
+            .insert(ClearColor::TRANSPARENT);
         app.update();
         assert_eq!(
             app.world().resource::<ResolvedClearColor>().0,
@@ -741,8 +745,8 @@ mod tests {
         {
             let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
             frame.clear();
-            frame.push((0, 0), white);
-            frame.push((1, 0), black);
+            frame.spawn((0, 0)).insert(white);
+            frame.spawn((1, 0)).insert(black);
         }
         app.update();
         let resolved = app.world().resource::<ResolvedClearColor>().0.unwrap();
@@ -753,8 +757,8 @@ mod tests {
         {
             let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
             frame.clear();
-            frame.push((0, 0), white);
-            frame.push((1, 0), half_black);
+            frame.spawn((0, 0)).insert(white);
+            frame.spawn((1, 0)).insert(half_black);
         }
         app.update();
         let resolved = app.world().resource::<ResolvedClearColor>().0.unwrap();

@@ -2,6 +2,7 @@
 
 use ranim_core::{
     animation::{AnimRecipe, AnimWriteBack, eval::Eval, node::AnimNode},
+    lower::Lower,
     traits::{Alignable, Interpolatable},
 };
 
@@ -43,7 +44,7 @@ pub struct MorphEval<T> {
     aligned_dst: T,
 }
 
-impl<T: MorphRequirement + Send + Sync + 'static> AnimRecipe<T> for Morph<T> {
+impl<T: MorphRequirement + Lower + Send + Sync + 'static> AnimRecipe<T> for Morph<T> {
     fn build(&self, input: &T) -> AnimNode {
         let mut aligned_src = input.clone();
         let mut aligned_dst = self.target.clone();
@@ -61,7 +62,7 @@ impl<T: MorphRequirement + Send + Sync + 'static> AnimRecipe<T> for Morph<T> {
         )
     }
 }
-impl<T: MorphRequirement + Send + Sync + 'static> AnimWriteBack<T> for Morph<T> {
+impl<T: MorphRequirement + Lower + Send + Sync + 'static> AnimWriteBack<T> for Morph<T> {
     fn end_value(&self, _input: &T) -> T {
         self.target.clone()
     }

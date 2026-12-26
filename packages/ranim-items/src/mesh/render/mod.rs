@@ -5,7 +5,7 @@ mod pipeline;
 
 use ranim_core::{
     components::rgba::Rgba,
-    glam::{Mat4, Vec2, Vec3},
+    glam::{Vec2, Vec3},
 };
 
 pub(crate) fn register_shaders(shaders: &mut ranim_render::ShaderRegistry) {
@@ -37,15 +37,12 @@ pub(super) fn install(app: &mut bevy_app::App) {
         utils::WgpuContext,
     };
 
-    use super::{MeshItem, Sphere, Surface};
+    use super::MeshItem;
 
     register_shaders(&mut app.world_mut().resource_mut::<ShaderRegistry>());
     let buffer = buffer::MeshItemsBuffer::new(app.world().resource::<WgpuContext>());
-    app.insert_resource(buffer).add_plugins((
-        ExtractPlugin::<MeshItem>::default(),
-        ExtractPlugin::<Sphere>::default(),
-        ExtractPlugin::<Surface>::default(),
-    ));
+    app.insert_resource(buffer)
+        .add_plugins(ExtractPlugin::<MeshItem>::default());
     app.add_systems(RenderSchedule::Prepare, pipeline::prepare_mesh_items)
         .add_systems(
             RenderSchedule::View,
@@ -63,8 +60,6 @@ pub struct RenderMeshItem {
     pub points: Vec<Vec3>,
     /// The triangle indices
     pub triangle_indices: Vec<u32>,
-    /// The transform matrix
-    pub transform: Mat4,
     /// Per-vertex colors
     pub vertex_colors: Vec<Rgba>,
     /// Per-vertex normals for smooth shading.
@@ -80,7 +75,6 @@ impl Default for RenderMeshItem {
         Self {
             points: vec![Vec3::ZERO; 3],
             triangle_indices: vec![0, 1, 2],
-            transform: Mat4::IDENTITY,
             vertex_colors: vec![Rgba::default(); 3],
             vertex_normals: vec![Vec3::ZERO; 3],
             vertex_uvs: vec![Vec2::ZERO; 3],

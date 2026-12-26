@@ -12,7 +12,7 @@
 
 use std::ops::Range;
 
-use crate::audio::AudioTrack;
+use crate::{audio::AudioTrack, lower::Lower};
 
 use super::eval::{DynOutput, Eval, EvalDyn, HeldOutput, OutputContext};
 
@@ -96,7 +96,7 @@ impl AnimNode {
     pub fn from_eval<E>(eval: E, duration_secs: f64) -> Self
     where
         E: Eval + 'static,
-        E::Output: Clone + Send + Sync + 'static,
+        E::Output: Lower + Clone + Send + Sync + 'static,
     {
         assert!(
             duration_secs.is_finite() && duration_secs >= 0.0,

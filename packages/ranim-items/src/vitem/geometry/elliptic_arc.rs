@@ -1,12 +1,10 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use std::f64::consts::TAU;
 
 use ranim_core::{
     color::{AlphaColor, Srgb},
     components::vpoint::VPointVec,
     glam::{DVec2, DVec3},
+    lower::{Lower, LowerContext},
     traits::{Aabb, Discard, Opacity, StrokeColor, StrokeWidth, With},
 };
 
@@ -139,10 +137,9 @@ impl Aabb for EllipticArc {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for EllipticArc {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for EllipticArc {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }
 

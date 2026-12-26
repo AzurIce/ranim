@@ -17,22 +17,16 @@ use benches::test_scenes::{static_squares, transform_squares};
 use criterion::{BenchmarkId, Criterion, SamplingMode, criterion_group, criterion_main};
 use ranim::{
     SceneConstructor,
-    items::{
-        camera::CameraFramePlugin,
-        vitem::{VItemPlugin, geometry::Square},
-    },
+    items::{camera::CameraFramePlugin, vitem::VItemPlugin},
     prelude::*,
 };
 use ranim_core::frame::EvaluatedFrame;
 use ranim_render::{
     RenderAppExt, build_render_app,
-    extract::ExtractPlugin,
     resource::RenderTextures,
     upload_probe::{self, UploadMode},
     utils::WgpuContext,
 };
-
-type PlacedSquare = Transformed<Square, Translation>;
 
 fn frame_benchmark(c: &mut Criterion) {
     let ctx = pollster::block_on(WgpuContext::new());
@@ -58,11 +52,7 @@ fn frame_benchmark(c: &mut Criterion) {
                 .build_scene();
                 let mut store = EvaluatedFrame::new();
                 let mut renderer = build_render_app(&ctx, 1920, 1080, 8);
-                renderer.add_plugins((
-                    CameraFramePlugin,
-                    ExtractPlugin::<PlacedSquare>::default(),
-                    VItemPlugin,
-                ));
+                renderer.add_plugins((CameraFramePlugin, VItemPlugin));
                 renderer.finish();
                 renderer.cleanup();
                 renderer.set_gpu_timers_enabled(false);

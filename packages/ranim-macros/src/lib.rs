@@ -28,25 +28,23 @@ fn ranim_path() -> proc_macro2::TokenStream {
 
 fn ranim_core_path() -> proc_macro2::TokenStream {
     if let Ok(res) = crate_name("ranim-core") {
-        match (res, std::env::var("CARGO_CRATE_NAME").as_deref()) {
-            (FoundCrate::Itself, Ok("ranim-core") | Ok("ranim_core")) => return quote!(crate),
-            (FoundCrate::Name(name), _) => {
+        match res {
+            FoundCrate::Itself => return quote!(::ranim_core),
+            FoundCrate::Name(name) => {
                 let ident = Ident::new(&name, Span::call_site());
                 return quote!(::#ident);
             }
-            _ => (),
         }
     } else if let Ok(res) = crate_name("ranim") {
-        match (res, std::env::var("CARGO_CRATE_NAME").as_deref()) {
-            (FoundCrate::Itself, Ok("ranim")) => return quote!(crate::core),
-            (FoundCrate::Name(name), _) => {
+        match res {
+            FoundCrate::Itself => return quote!(::ranim::core),
+            FoundCrate::Name(name) => {
                 let ident = Ident::new(&name, Span::call_site());
                 return quote!(::#ident::core);
             }
-            _ => (),
         }
     }
-    ranim_path()
+    quote!(::ranim::core)
 }
 
 /// 解析单个属性（#[scene(...)] /  / #[output(...)]）
@@ -464,6 +462,210 @@ pub fn derive_scale_impl(input: TokenStream) -> TokenStream {
             }
         },
     )
+}
+
+/// Derive `ranim_core::lower::Lower` for structs and enums.
+///
+/// By default, composite structs and enums recursively lower each field under
+/// its deterministic field (and variant) index via `LowerContext::with_id`.
+/// Annotate the type with `#[lower(leaf)]` to emit `self` directly as a leaf
+/// via `LowerContext::emit_leaf(self)`.
+#[proc_macro_derive(Lower, attributes(lower))]
+pub fn derive_lower(input: TokenStream) -> TokenStream {
+    let core = ranim_core_path();
+    let input = parse_macro_input!(input as DeriveInput);
+    match expand_derive_lower(&core, input) {
+        Ok(tokens) => TokenStream::from(tokens),
+        Err(err) => TokenStream::from(err.to_compile_error()),
+    }
+}
+
+fn expand_derive_lower(
+    core: &proc_macro2::TokenStream,
+    input: DeriveInput,
+) -> syn::Result<proc_macro2::TokenStream> {
+    let mut is_leaf = false;
+    for attr in &input.attrs {
+        if attr.path().is_ident("lower") {
+            attr.parse_nested_meta(|meta| {
+                if meta.path.is_ident("leaf") {
+                    is_leaf = true;
+                    Ok(())
+                } else {
+                    Err(meta.error("expected `#[lower(leaf)]`"))
+                }
+            })?;
+        }
+    }
+
+    let name = &input.ident;
+    let mut generics = input.generics.clone();
+    if is_leaf {
+        for param in generics.type_params_mut() {
+            param.bounds.push(syn::parse_quote!(::core::marker::Send));
+            param.bounds.push(syn::parse_quote!(::core::marker::Sync));
+            param.bounds.push(syn::parse_quote!('static));
+        }
+        for param in generics.lifetimes_mut() {
+            param.bounds.push(syn::parse_quote!('static));
+        }
+        let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+        return Ok(quote! {
+            impl #impl_generics #core::lower::Lower for #name #ty_generics #where_clause {
+                fn lower(self, ctx: &mut #core::lower::LowerContext<'_>) {
+                    ctx.emit_leaf(self);
+                }
+            }
+        });
+    }
+
+    for param in generics.type_params_mut() {
+        param.bounds.push(syn::parse_quote!(#core::lower::Lower));
+    }
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+
+    let body =
+        match &input.data {
+            Data::Struct(data) => match &data.fields {
+                Fields::Named(fields) => {
+                    if fields.named.is_empty() {
+                        quote! {
+                            let Self {} = self;
+                            let _ = ctx;
+                        }
+                    } else {
+                        let idents: Vec<_> = fields
+                            .named
+                            .iter()
+                            .map(|f| f.ident.as_ref().expect("named field"))
+                            .collect();
+                        let indices: Vec<usize> = (0..idents.len()).collect();
+                        quote! {
+                            let Self { #(#idents,)* } = self;
+                            #(
+                                ctx.with_id(#indices, |ctx| {
+                                    #core::lower::Lower::lower(#idents, ctx);
+                                });
+                            )*
+                        }
+                    }
+                }
+                Fields::Unnamed(fields) => {
+                    if fields.unnamed.is_empty() {
+                        quote! {
+                            let Self() = self;
+                            let _ = ctx;
+                        }
+                    } else {
+                        let bindings: Vec<_> = (0..fields.unnamed.len())
+                            .map(|i| Ident::new(&format!("__field_{i}"), Span::call_site()))
+                            .collect();
+                        let indices: Vec<usize> = (0..bindings.len()).collect();
+                        quote! {
+                            let Self(#(#bindings,)*) = self;
+                            #(
+                                ctx.with_id(#indices, |ctx| {
+                                    #core::lower::Lower::lower(#bindings, ctx);
+                                });
+                            )*
+                        }
+                    }
+                }
+                Fields::Unit => quote! {
+                    let _ = ctx;
+                },
+            },
+            Data::Enum(data) => {
+                if data.variants.is_empty() {
+                    quote! {
+                        let _ = ctx;
+                        match self {}
+                    }
+                } else {
+                    let arms = data.variants.iter().enumerate().map(|(variant_idx, variant)| {
+                    let variant_ident = &variant.ident;
+                    match &variant.fields {
+                        Fields::Unit => quote! {
+                            Self::#variant_ident => {
+                                let _ = ctx;
+                            }
+                        },
+                        Fields::Named(fields) => {
+                            if fields.named.is_empty() {
+                                quote! {
+                                    Self::#variant_ident {} => {
+                                        let _ = ctx;
+                                    }
+                                }
+                            } else {
+                                let idents: Vec<_> = fields
+                                    .named
+                                    .iter()
+                                    .map(|f| f.ident.as_ref().expect("named field"))
+                                    .collect();
+                                let indices: Vec<usize> = (0..idents.len()).collect();
+                                quote! {
+                                    Self::#variant_ident { #(#idents,)* } => {
+                                        ctx.with_id(#variant_idx, |ctx| {
+                                            #(
+                                                ctx.with_id(#indices, |ctx| {
+                                                    #core::lower::Lower::lower(#idents, ctx);
+                                                });
+                                            )*
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        Fields::Unnamed(fields) => {
+                            if fields.unnamed.is_empty() {
+                                quote! {
+                                    Self::#variant_ident() => {
+                                        let _ = ctx;
+                                    }
+                                }
+                            } else {
+                                let bindings: Vec<_> = (0..fields.unnamed.len())
+                                    .map(|i| Ident::new(&format!("__field_{i}"), Span::call_site()))
+                                    .collect();
+                                let indices: Vec<usize> = (0..bindings.len()).collect();
+                                quote! {
+                                    Self::#variant_ident(#(#bindings,)*) => {
+                                        ctx.with_id(#variant_idx, |ctx| {
+                                            #(
+                                                ctx.with_id(#indices, |ctx| {
+                                                    #core::lower::Lower::lower(#bindings, ctx);
+                                                });
+                                            )*
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+                    quote! {
+                        match self {
+                            #(#arms)*
+                        }
+                    }
+                }
+            }
+            Data::Union(u) => {
+                return Err(syn::Error::new_spanned(
+                    u.union_token,
+                    "`Lower` cannot be derived for unions",
+                ));
+            }
+        };
+
+    Ok(quote! {
+        impl #impl_generics #core::lower::Lower for #name #ty_generics #where_clause {
+            fn lower(self, ctx: &mut #core::lower::LowerContext<'_>) {
+                #body
+            }
+        }
+    })
 }
 
 /// Derive `ranim_core::traits::PointsFunc` by applying the point function to each field.

@@ -2,6 +2,7 @@
 
 use ranim_core::{
     animation::{AnimRecipe, AnimWriteBack, eval::Eval, node::AnimNode},
+    lower::Lower,
     traits::{Empty, FillColor, Interpolatable, Partial, StrokeColor, StrokeWidth},
 };
 use ranim_items::vitem::DEFAULT_STROKE_WIDTH;
@@ -33,7 +34,7 @@ pub struct CreateEval<T> {
     reverse: bool,
 }
 
-impl<T: CreationRequirement + Send + Sync + 'static> AnimRecipe<T> for Create {
+impl<T: CreationRequirement + Lower + Send + Sync + 'static> AnimRecipe<T> for Create {
     fn build(&self, input: &T) -> AnimNode {
         AnimNode::from_eval(
             CreateEval {
@@ -44,12 +45,12 @@ impl<T: CreationRequirement + Send + Sync + 'static> AnimRecipe<T> for Create {
         )
     }
 }
-impl<T: CreationRequirement + Send + Sync + 'static> AnimWriteBack<T> for Create {
+impl<T: CreationRequirement + Lower + Send + Sync + 'static> AnimWriteBack<T> for Create {
     fn end_value(&self, input: &T) -> T {
         input.clone()
     }
 }
-impl<T: CreationRequirement + Send + Sync + 'static> AnimRecipe<T> for UnCreate {
+impl<T: CreationRequirement + Lower + Send + Sync + 'static> AnimRecipe<T> for UnCreate {
     fn build(&self, input: &T) -> AnimNode {
         AnimNode::from_eval(
             CreateEval {
@@ -60,7 +61,7 @@ impl<T: CreationRequirement + Send + Sync + 'static> AnimRecipe<T> for UnCreate 
         )
     }
 }
-impl<T: CreationRequirement + Send + Sync + 'static> AnimWriteBack<T> for UnCreate {
+impl<T: CreationRequirement + Lower + Send + Sync + 'static> AnimWriteBack<T> for UnCreate {
     fn end_value(&self, _input: &T) -> T {
         T::empty()
     }
@@ -107,22 +108,22 @@ fn prepare_write<T: WritingRequirement>(input: &T, reverse: bool) -> WriteEval<T
     }
 }
 
-impl<T: WritingRequirement + Send + Sync + 'static> AnimRecipe<T> for Write {
+impl<T: WritingRequirement + Lower + Send + Sync + 'static> AnimRecipe<T> for Write {
     fn build(&self, input: &T) -> AnimNode {
         AnimNode::from_eval(prepare_write(input, false), 1.0)
     }
 }
-impl<T: WritingRequirement + Send + Sync + 'static> AnimWriteBack<T> for Write {
+impl<T: WritingRequirement + Lower + Send + Sync + 'static> AnimWriteBack<T> for Write {
     fn end_value(&self, input: &T) -> T {
         input.clone()
     }
 }
-impl<T: WritingRequirement + Send + Sync + 'static> AnimRecipe<T> for Unwrite {
+impl<T: WritingRequirement + Lower + Send + Sync + 'static> AnimRecipe<T> for Unwrite {
     fn build(&self, input: &T) -> AnimNode {
         AnimNode::from_eval(prepare_write(input, true), 1.0)
     }
 }
-impl<T: WritingRequirement + Send + Sync + 'static> AnimWriteBack<T> for Unwrite {
+impl<T: WritingRequirement + Lower + Send + Sync + 'static> AnimWriteBack<T> for Unwrite {
     fn end_value(&self, _input: &T) -> T {
         T::empty()
     }

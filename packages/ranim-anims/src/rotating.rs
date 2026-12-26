@@ -3,6 +3,7 @@
 use ranim_core::{
     animation::{AnimRecipe, AnimWriteBack, eval::Eval, node::AnimNode},
     glam::DVec3,
+    lower::Lower,
     traits::{
         AabbPoint, Locate,
         transform::{RotateTransform, ShiftTransformExt},
@@ -64,13 +65,17 @@ impl<A> Rotate<A> {
     }
 }
 
-impl<T: RotatingRequirement + Send + Sync + 'static, A: Locate<T>> AnimRecipe<T> for Rotate<A> {
+impl<T: RotatingRequirement + Lower + Send + Sync + 'static, A: Locate<T>> AnimRecipe<T>
+    for Rotate<A>
+{
     fn build(&self, input: &T) -> AnimNode {
         AnimNode::from_eval(self.prepare(input), 1.0)
     }
 }
 
-impl<T: RotatingRequirement + Send + Sync + 'static, A: Locate<T>> AnimWriteBack<T> for Rotate<A> {
+impl<T: RotatingRequirement + Lower + Send + Sync + 'static, A: Locate<T>> AnimWriteBack<T>
+    for Rotate<A>
+{
     fn end_value(&self, input: &T) -> T {
         self.prepare(input).eval_alpha(1.0)
     }

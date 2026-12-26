@@ -1,15 +1,11 @@
-# Custom render plugin example
+# Private composite output example
 
 This project demonstrates host-agnostic animation output types. `src/lib.rs`
 defines `PrivateDrawing`, a complete animation output containing both vector
 and mesh data. The type is private: nothing outside the library can name it,
-yet the scene can still play it. It implements
-`ranim::render::extract::Extract` by extracting its vector and mesh parts.
-
-`ProjectPlugin` stores a `ranim::render::RenderSetup` resource that registers
-`RanimItemsPlugin` (the built-in camera, vector, and mesh plugins) plus
-`ExtractPlugin::<PrivateDrawing>`, so every renderer built from this project
-knows how to draw the private output.
+yet the scene can still play it. By deriving `ranim::prelude::Lower`,
+`PrivateDrawing` lowers directly into built-in `VItem` and `MeshItem` columns
+in `EvaluatedFrame` without any custom `RenderSetup`.
 
 `src/main.rs` is the project binary: it assembles the App with
 `ProjectPlugin`, finalizes plugin construction with `app.build()`

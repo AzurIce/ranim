@@ -55,17 +55,18 @@ mod tests {
 
     fn sample<T, R>(definition: &AnimDef<T, R>, alpha: f64) -> T
     where
-        T: Clone + Send + Sync + 'static,
+        T: Lower + Clone + Send + Sync + 'static,
         R: AnimRecipe<T> + Clone + 'static,
     {
         let mut scene = RanimScene::new();
         scene.play(definition.clone());
         let mut frame = ranim_core::frame::EvaluatedFrame::new();
         scene.seal().eval_at_alpha(alpha, &mut frame);
-        frame.items::<T>()[0].value.clone()
+        frame.column::<T>()[0].1.clone()
     }
 
-    #[derive(Clone)]
+    #[derive(Clone, Lower)]
+    #[lower(leaf)]
     struct OpacityValue(f64);
     impl Opacity for OpacityValue {
         fn set_opacity(&mut self, opacity: f32) -> &mut Self {

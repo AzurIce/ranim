@@ -60,7 +60,8 @@ mod tests {
     };
     use crate::{frame::EvaluatedFrame, lagged, seq, stack};
 
-    #[derive(Clone, Default)]
+    #[derive(Clone, Default, ranim_macros::Lower)]
+    #[lower(leaf)]
     struct PositionX(f32);
 
     /// A stateless test double: a position fixed at x.
@@ -106,9 +107,9 @@ mod tests {
             value.write(&mut output);
         }
         frame
-            .items::<PositionX>()
+            .column::<PositionX>()
             .iter()
-            .map(|item| item.value.0)
+            .map(|(_, value)| value.0)
             .collect()
     }
 
@@ -116,9 +117,9 @@ mod tests {
         let mut frame = EvaluatedFrame::new();
         animation.eval_at(sec, &mut OutputContext::new(&mut frame, 0));
         frame
-            .items::<PositionX>()
+            .column::<PositionX>()
             .iter()
-            .map(|item| item.value.0)
+            .map(|(_, value)| value.0)
             .collect()
     }
 

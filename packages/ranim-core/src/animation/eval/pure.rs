@@ -1,5 +1,7 @@
 //! Pure (closed-form) evaluation adapters.
 
+use crate::lower::Lower;
+
 use super::Eval;
 
 /// Adapter turning a raw closure `Fn(f64) -> T` into an [`Eval`] segment.
@@ -36,14 +38,14 @@ where
 
 impl<T, F> crate::animation::build::Unplaced for Pure<F>
 where
-    T: Clone + Send + Sync + 'static,
+    T: Lower + Clone + Send + Sync + 'static,
     F: Fn(f64) -> T + Clone + 'static,
 {
 }
 
 impl<T, F> From<Pure<F>> for crate::animation::def_node::AnimDefNode
 where
-    T: Clone + Send + Sync + 'static,
+    T: Lower + Clone + Send + Sync + 'static,
     F: Fn(f64) -> T + Clone + 'static,
 {
     fn from(definition: Pure<F>) -> Self {
@@ -52,7 +54,7 @@ where
 }
 impl<T, F> crate::animation::def_node::DynAnimDef for Pure<F>
 where
-    T: Clone + Send + Sync + 'static,
+    T: Lower + Clone + Send + Sync + 'static,
     F: Fn(f64) -> T + Clone + 'static,
 {
     fn build(&self) -> crate::animation::node::AnimNode {
