@@ -110,6 +110,8 @@ pub mod prelude {
     pub use ranim_core::prelude::*;
     pub use ranim_core::{lagged, seq, stack};
     #[cfg(feature = "items")]
+    pub use ranim_items::billboard::{Billboard, BillboardExt, BillboardMode};
+    #[cfg(feature = "items")]
     pub use ranim_items::camera::CameraFrame;
     #[cfg(feature = "items")]
     pub use ranim_items::mesh::{MStyle, MStyled, MStyledExt};

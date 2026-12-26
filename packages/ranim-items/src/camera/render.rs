@@ -38,7 +38,10 @@ impl ExtractComponent for CameraFrame {
     }
 }
 
-fn effective_camera(camera: &CameraFrame, transform: Option<&RenderTransform>) -> CameraFrame {
+pub(crate) fn effective_camera(
+    camera: &CameraFrame,
+    transform: Option<&RenderTransform>,
+) -> CameraFrame {
     let mut effective = camera.clone();
     if let Some(tf) = transform {
         effective.apply(DAffine3::from_mat4(tf.0.as_dmat4()));
