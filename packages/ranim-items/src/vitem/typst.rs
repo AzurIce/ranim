@@ -9,7 +9,6 @@ use std::{
 };
 
 use chrono::{DateTime, Datelike, Local};
-use diff_match_patch_rs::{Efficient, Ops};
 use lru::LruCache;
 use regex::bytes::Regex;
 use sha1::{Digest, Sha1};
@@ -24,15 +23,58 @@ use typst::{
 };
 use typst_kit::fonts::FontStore;
 
-use crate::vitem::{VItem, svg::SvgItem};
-use ranim_core::traits::Interpolatable;
+use crate::vitem::VItem;
 use ranim_core::{
     anchor::Aabb,
-    color,
-    components::width::Width,
+    color::{self, palette::css},
+    components::{VecResizeTrait, width::Width},
     glam,
-    traits::{Alignable, ApplyTransform, FillColor, Opacity, StrokeColor, StrokeWidth, With},
+    traits::{
+        Alignable, ApplyTransform, FillColor, Interpolatable, Opacity, StrokeColor, StrokeWidth,
+        With,
+    },
+    utils::resize_preserving_order_with_repeated_indices,
 };
+use ranim_typst::{CompileOptions, TypstError, TypstPage, TypstPath};
+
+/// Converts a single neutral [`TypstPath`] into a [`VItem`].
+pub fn path_to_vitem(path: &TypstPath) -> VItem {
+    let mut vitem = VItem::from_vpoints(path.points.clone());
+    let fill_color = path.fill.unwrap_or_else(|| color::rgba(0.0, 0.0, 0.0, 0.0));
+    vitem.set_fill_color(fill_color);
+    if let Some(stroke) = path.stroke {
+        vitem.set_stroke_color(stroke.color);
+        vitem.set_stroke_width(stroke.width);
+    } else {
+        vitem.set_stroke_color(fill_color.with_alpha(0.0));
+        vitem.set_stroke_width(0.0);
+    }
+    vitem
+}
+
+/// Converts all paths on a compiled [`TypstPage`] into [`VItem`]s.
+pub fn page_to_vitems(page: &TypstPage) -> Vec<VItem> {
+    page.paths.iter().map(path_to_vitem).collect()
+}
+
+/// Compiles Typst source directly in memory via `ranim-typst` into [`VItem`]s.
+pub fn compile_vitems(source: &str) -> Result<Vec<VItem>, TypstError> {
+    compile_vitems_with_options(source, CompileOptions::default())
+}
+
+/// Compiles Typst source directly in memory with explicit [`CompileOptions`] into [`VItem`]s.
+pub fn compile_vitems_with_options(
+    source: &str,
+    options: CompileOptions,
+) -> Result<Vec<VItem>, TypstError> {
+    let output = ranim_typst::compile_with_options(source, options)?;
+    Ok(output
+        .document
+        .pages
+        .iter()
+        .flat_map(|page| page.paths.iter().map(path_to_vitem))
+        .collect())
+}
 
 struct TypstLruCache {
     inner: LruCache<[u8; 20], String>,
@@ -44,22 +86,15 @@ impl TypstLruCache {
             inner: LruCache::new(cap),
         }
     }
-    // fn get(&mut self, typst_str: &str) -> Option<&String> {
-    //     let mut sha1 = Sha1::new();
-    //     sha1.update(typst_str.as_bytes());
-    //     let sha1 = sha1.finalize();
-    //     self.inner.get::<[u8; 20]>(sha1.as_ref())
-    // }
+
     fn get_or_insert(&mut self, typst_str: &str) -> &String {
         let mut sha1 = Sha1::new();
         sha1.update(typst_str.as_bytes());
         let sha1 = sha1.finalize();
         self.inner
             .get_or_insert_ref(AsRef::<[u8; 20]>::as_ref(&sha1), || {
-                // let world = SingleFileTypstWorld::new(typst_str);
                 let world = typst_world().lock().unwrap();
                 let world = world.with_source_str(typst_str);
-                // world.set_source(typst_str);
                 let document = typst::compile(&world)
                     .output
                     .expect("failed to compile typst source");
@@ -101,13 +136,6 @@ fn typst_world() -> &'static Arc<Mutex<TypstWorld>> {
 /// Compiles typst string to SVG string
 pub fn typst_svg(source: &str) -> String {
     typst_lru().lock().unwrap().get_or_insert(source).clone()
-    // let world = SingleFileTypstWorld::new(source);
-    // let document = typst::compile(&world)
-    //     .output
-    //     .expect("failed to compile typst source");
-
-    // let svg = typst_svg::svg_merged(&document, Abs::pt(2.0));
-    // get_typst_element(&svg)
 }
 
 struct FileEntry {
@@ -118,12 +146,10 @@ struct FileEntry {
 
 impl FileEntry {
     fn source(&mut self, id: FileId) -> FileResult<Source> {
-        // Fallible `get_or_insert`.
         let source = if let Some(source) = &self.source {
             source
         } else {
             let contents = std::str::from_utf8(&self.bytes).map_err(|_| FileError::InvalidUtf8)?;
-            // Defuse the BOM!
             let contents = contents.trim_start_matches('\u{feff}');
             let source = Source::new(id, contents.into());
             self.source.insert(source)
@@ -158,31 +184,11 @@ impl TypstWorld {
         }
     }
 
-    // from https://github.com/mattfbacon/typst-bot
-    // TODO: package things
-    // Weird pattern because mapping a MutexGuard is not stable yet.
     fn file<T>(&self, id: FileId, map: impl FnOnce(&mut FileEntry) -> T) -> FileResult<T> {
         let mut files = self.files.lock().unwrap();
         if let Some(entry) = files.get_mut(&id) {
             return Ok(map(entry));
         }
-        // `files` must stay locked here so we don't download the same package multiple times.
-        // TODO proper multithreading, maybe with typst-kit.
-
-        // 'x: {
-        // 	if let Some(package) = id.package() {
-        // 		let package_dir = self.ensure_package(package)?;
-        // 		let Some(path) = id.vpath().resolve(&package_dir) else {
-        // 			break 'x;
-        // 		};
-        // 		let contents = std::fs::read(&path).map_err(|error| FileError::from_io(error, &path))?;
-        // 		let entry = files.entry(id).or_insert(FileEntry {
-        // 			bytes: Bytes::new(contents),
-        // 			source: None,
-        // 		});
-        // 		return Ok(map(entry));
-        // 	}
-        // }
 
         Err(FileError::NotFound(id.vpath().get_without_slash().into()))
     }
@@ -239,75 +245,99 @@ impl World for TypstWorldWithSource<'_> {
     }
 }
 
-/// A Text item construted through typst
+/// A Text item constructed through typst.
 ///
-/// Note that the methods this item provides assumes that the typst string
-/// you provide only produces text output, otherwise undefined behaviours may happens.
-#[derive(Clone)]
+/// Backed by `ranim-typst` direct in-memory vector collection with glyph-cluster
+/// LCS alignment so Unicode, CJK, ligatures, and math formulas morph reliably.
+#[derive(Clone, Debug)]
 pub struct TypstText {
-    chars: String,
+    keys: Vec<String>,
     vitems: Vec<VItem>,
 }
 
 impl TypstText {
-    fn _new(str: &str) -> Self {
-        let svg = SvgItem::new(typst_svg(str));
-        let chars = str.to_string();
-
-        let vitems = Vec::<VItem>::from(svg);
-        assert_eq!(chars.len(), vitems.len());
-        Self { chars, vitems }
-    }
     /// Create a TypstText with typst string.
     ///
-    /// The typst string you provide should only produces text output,
-    /// otherwise undefined behaviours may happens.
+    /// Panics if Typst fails to compile the source; see [`Self::try_new`] for a
+    /// fallible constructor.
     pub fn new(typst_str: &str) -> Self {
-        let svg = SvgItem::new(typst_svg(typst_str));
-        let chars = typst_str
-            .replace(" ", "")
-            .replace("\n", "")
-            .replace("\r", "")
-            .replace("\t", "");
+        Self::try_new(typst_str).expect("failed to compile typst source")
+    }
 
-        let vitems = Vec::<VItem>::from(svg);
-        assert_eq!(chars.len(), vitems.len());
-        Self { chars, vitems }
+    /// Create a TypstText with typst string, returning an error if compilation fails.
+    pub fn try_new(typst_str: &str) -> Result<Self, TypstError> {
+        let output = ranim_typst::compile(typst_str)?;
+        let mut keys = Vec::new();
+        let mut vitems = Vec::new();
+
+        for page in &output.document.pages {
+            let mut page_keys = vec![String::from("\0shape"); page.paths.len()];
+            for glyph in &page.glyphs {
+                if let Some(index) = glyph.item_index
+                    && index < page_keys.len()
+                {
+                    page_keys[index] = glyph.text.clone();
+                }
+            }
+            keys.extend(page_keys);
+            vitems.extend(page.paths.iter().map(path_to_vitem));
+        }
+
+        Ok(Self { keys, vitems })
     }
 
     /// Inline code
     pub fn new_inline_code(code: &str) -> Self {
-        let svg = SvgItem::new(typst_svg(format!("`{code}`").as_str()));
-        let chars = code
-            .replace(" ", "")
-            .replace("\n", "")
-            .replace("\r", "")
-            .replace("\t", "");
-
-        let vitems = Vec::<VItem>::from(svg);
-        assert_eq!(chars.len(), vitems.len());
-        Self { chars, vitems }
+        Self::new(&format!("`{code}`"))
     }
 
     /// Multiline code
     pub fn new_multiline_code(code: &str, language: Option<&str>) -> Self {
         let language = language.unwrap_or("");
-        // Self::new(format!("```{language}\n{code}\n```").as_str())
-        let svg = SvgItem::new(typst_svg(format!("```{language}\n{code}```").as_str()));
-        let chars = code
-            .replace(" ", "")
-            .replace("\n", "")
-            .replace("\r", "")
-            .replace("\t", "");
-
-        let vitems = Vec::<VItem>::from(svg);
-        assert_eq!(chars.len(), vitems.len());
-        Self { chars, vitems }
+        Self::new(&format!("```{language}\n{code}```"))
     }
 
     /// Borrow the canonical local vector outlines of this text.
     pub fn vitems(&self) -> &[VItem] {
         &self.vitems
+    }
+
+    fn align_block(
+        left: &[VItem],
+        right: &[VItem],
+        block: usize,
+        left_out: &mut Vec<VItem>,
+        right_out: &mut Vec<VItem>,
+        keys_out: &mut Vec<String>,
+    ) {
+        let mut left = left.to_vec();
+        let mut right = right.to_vec();
+        if left.is_empty() {
+            left.extend(right.iter().cloned().map(|item| {
+                item.with(|item| {
+                    item.shrink();
+                })
+            }));
+        }
+        if right.is_empty() {
+            right.extend(left.iter().cloned().map(|item| {
+                item.with(|item| {
+                    item.shrink();
+                })
+            }));
+        }
+        if left.is_empty() {
+            return;
+        }
+        let len = left.len().max(right.len());
+        resize_items(&mut left, len);
+        resize_items(&mut right, len);
+        left.iter_mut()
+            .zip(&mut right)
+            .for_each(|(left, right)| align_vitems(left, right));
+        left_out.extend(left);
+        right_out.extend(right);
+        keys_out.extend((0..len).map(|index| format!("\0aligned:{block}:{index}")));
     }
 }
 
@@ -320,103 +350,111 @@ impl Alignable for TypstText {
                 .zip(&other.vitems)
                 .all(|(a, b)| a.is_aligned(b))
     }
+
     fn align_with(&mut self, other: &mut Self) {
-        let dmp = diff_match_patch_rs::DiffMatchPatch::new();
-        let diffs = dmp
-            .diff_main::<Efficient>(&self.chars, &other.chars)
-            .unwrap();
+        let matches = lcs_matches(&self.keys, &other.keys);
+        let mut left_out = Vec::new();
+        let mut right_out = Vec::new();
+        let mut keys_out = Vec::new();
+        let mut left_start = 0;
+        let mut right_start = 0;
 
-        let len = self.vitems.len().max(other.vitems.len());
-        let mut vitems_self: Vec<VItem> = Vec::with_capacity(len);
-        let mut vitems_other: Vec<VItem> = Vec::with_capacity(len);
-        let mut ia = 0;
-        let mut ib = 0;
-        let mut last_neq_idx_a = 0;
-        let mut last_neq_idx_b = 0;
-        let align_and_push_diff = |vitems_self: &mut Vec<VItem>,
-                                   vitems_other: &mut Vec<VItem>,
-                                   ia,
-                                   ib,
-                                   last_neq_idx_a,
-                                   last_neq_idx_b| {
-            if last_neq_idx_a != ia || last_neq_idx_b != ib {
-                let mut vitems_a = self.vitems[last_neq_idx_a..ia].to_vec();
-                let mut vitems_b = other.vitems[last_neq_idx_b..ib].to_vec();
-                if vitems_a.is_empty() {
-                    vitems_a.extend(vitems_b.iter().map(|x| {
-                        x.clone().with(|x| {
-                            x.shrink();
-                        })
-                    }));
-                }
-                if vitems_b.is_empty() {
-                    vitems_b.extend(vitems_a.iter().map(|x| {
-                        x.clone().with(|x| {
-                            x.shrink();
-                        })
-                    }));
-                }
-                if last_neq_idx_a != ia && last_neq_idx_b != ib {
-                    vitems_a.align_with(&mut vitems_b);
-                }
-                vitems_self.extend(vitems_a);
-                vitems_other.extend(vitems_b);
-            }
-        };
-
-        for diff in &diffs {
-            // println!("[{ia}] {last_neq_idx_a} [{ib}] {last_neq_idx_b}");
-            // println!("{diff:?}");
-            match diff.op() {
-                Ops::Equal => {
-                    align_and_push_diff(
-                        &mut vitems_self,
-                        &mut vitems_other,
-                        ia,
-                        ib,
-                        last_neq_idx_a,
-                        last_neq_idx_b,
-                    );
-                    let l = diff.size();
-                    vitems_self.extend(self.vitems[ia..ia + l].iter().cloned());
-                    vitems_other.extend(other.vitems[ib..ib + l].iter().cloned());
-                    ia += l;
-                    ib += l;
-                    last_neq_idx_a = ia;
-                    last_neq_idx_b = ib;
-                }
-                Ops::Delete => {
-                    ia += diff.size();
-                }
-                Ops::Insert => {
-                    ib += diff.size();
-                }
-            }
+        for (block, (left_match, right_match)) in matches.into_iter().enumerate() {
+            Self::align_block(
+                &self.vitems[left_start..left_match],
+                &other.vitems[right_start..right_match],
+                block,
+                &mut left_out,
+                &mut right_out,
+                &mut keys_out,
+            );
+            let mut left = self.vitems[left_match].clone();
+            let mut right = other.vitems[right_match].clone();
+            align_vitems(&mut left, &mut right);
+            left_out.push(left);
+            right_out.push(right);
+            keys_out.push(self.keys[left_match].clone());
+            left_start = left_match + 1;
+            right_start = right_match + 1;
         }
-        align_and_push_diff(
-            &mut vitems_self,
-            &mut vitems_other,
-            ia,
-            ib,
-            last_neq_idx_a,
-            last_neq_idx_b,
+
+        Self::align_block(
+            &self.vitems[left_start..],
+            &other.vitems[right_start..],
+            keys_out.len(),
+            &mut left_out,
+            &mut right_out,
+            &mut keys_out,
         );
 
-        assert_eq!(vitems_self.len(), vitems_other.len());
-        vitems_self
-            .iter_mut()
-            .zip(vitems_other.iter_mut())
-            .for_each(|(a, b)| {
-                // println!("{i} {}", a.is_aligned(b));
-                // println!("{} {}", a.vpoints.len(), b.vpoints.len());
-                if !a.is_aligned(b) {
-                    a.align_with(b);
-                }
-            });
-
-        self.vitems = vitems_self;
-        other.vitems = vitems_other;
+        self.keys = keys_out.clone();
+        other.keys = keys_out;
+        self.vitems = left_out;
+        other.vitems = right_out;
     }
+}
+
+fn lcs_matches(left: &[String], right: &[String]) -> Vec<(usize, usize)> {
+    let mut lengths = vec![vec![0usize; right.len() + 1]; left.len() + 1];
+    for left_index in (0..left.len()).rev() {
+        for right_index in (0..right.len()).rev() {
+            lengths[left_index][right_index] = if left[left_index] == right[right_index] {
+                lengths[left_index + 1][right_index + 1] + 1
+            } else {
+                lengths[left_index + 1][right_index].max(lengths[left_index][right_index + 1])
+            };
+        }
+    }
+
+    let mut matches = Vec::new();
+    let (mut left_index, mut right_index) = (0, 0);
+    while left_index < left.len() && right_index < right.len() {
+        if left[left_index] == right[right_index] {
+            matches.push((left_index, right_index));
+            left_index += 1;
+            right_index += 1;
+        } else if lengths[left_index + 1][right_index] >= lengths[left_index][right_index + 1] {
+            left_index += 1;
+        } else {
+            right_index += 1;
+        }
+    }
+    matches
+}
+
+fn resize_items(items: &mut Vec<VItem>, len: usize) {
+    if items.len() == len {
+        return;
+    }
+    let (mut resized, repeated) = resize_preserving_order_with_repeated_indices(items, len);
+    for index in repeated {
+        resized[index].set_opacity(0.0);
+    }
+    *items = resized;
+}
+
+fn align_vitems(left: &mut VItem, right: &mut VItem) {
+    let supports_subpath_alignment = |item: &VItem| {
+        let subpaths = item.vpoints.get_subpaths();
+        !subpaths.is_empty() && subpaths.iter().all(|subpath| subpath.len() >= 3)
+    };
+    if supports_subpath_alignment(left) && supports_subpath_alignment(right) {
+        if !left.is_aligned(right) {
+            left.align_with(right);
+        }
+        return;
+    }
+
+    let points_len = left.vpoints.len().max(right.vpoints.len()).max(3);
+    left.vpoints.resize_preserving_order(points_len);
+    right.vpoints.resize_preserving_order(points_len);
+    let components_len = points_len.div_ceil(2);
+    left.fill_rgbas.resize_preserving_order(components_len);
+    right.fill_rgbas.resize_preserving_order(components_len);
+    left.stroke_rgbas.resize_preserving_order(components_len);
+    right.stroke_rgbas.resize_preserving_order(components_len);
+    left.stroke_widths.resize_preserving_order(components_len);
+    right.stroke_widths.resize_preserving_order(components_len);
 }
 
 impl Interpolatable for TypstText {
@@ -428,7 +466,7 @@ impl Interpolatable for TypstText {
             .map(|(a, b)| a.lerp(b, t))
             .collect::<Vec<_>>();
         Self {
-            chars: self.chars.clone(),
+            keys: self.keys.clone(),
             vitems,
         }
     }
@@ -464,7 +502,10 @@ impl<G: Into<glam::DAffine3>> ApplyTransform<G> for TypstText {
 
 impl FillColor for TypstText {
     fn fill_color(&self) -> color::AlphaColor<color::Srgb> {
-        self.vitems[0].fill_color()
+        self.vitems
+            .first()
+            .map(FillColor::fill_color)
+            .unwrap_or(css::WHITE)
     }
     fn set_fill_color(&mut self, color: color::AlphaColor<color::Srgb>) -> &mut Self {
         self.vitems.set_fill_color(color);
@@ -478,7 +519,10 @@ impl FillColor for TypstText {
 
 impl StrokeColor for TypstText {
     fn stroke_color(&self) -> color::AlphaColor<color::Srgb> {
-        self.vitems[0].fill_color()
+        self.vitems
+            .first()
+            .map(StrokeColor::stroke_color)
+            .unwrap_or(css::WHITE)
     }
     fn set_stroke_color(&mut self, color: color::AlphaColor<color::Srgb>) -> &mut Self {
         self.vitems.set_stroke_color(color);
@@ -500,7 +544,10 @@ impl Opacity for TypstText {
 
 impl StrokeWidth for TypstText {
     fn stroke_width(&self) -> f32 {
-        self.vitems.stroke_width()
+        self.vitems
+            .first()
+            .map(StrokeWidth::stroke_width)
+            .unwrap_or(0.0)
     }
     fn apply_stroke_func(&mut self, f: impl for<'a> Fn(&'a mut [Width])) -> &mut Self {
         self.vitems.iter_mut().for_each(|vitem| {
@@ -521,8 +568,6 @@ pub fn get_typst_element(svg: &str) -> String {
     let re = Regex::new(r#"\s+(?:viewBox|width|height)="[^"]*""#).unwrap();
     let removed_size = re.replace_all(&removed_bg, b"");
 
-    // println!("{}", String::from_utf8_lossy(&output));
-    // println!("{}", String::from_utf8_lossy(&removed_bg));
     String::from_utf8_lossy(&removed_size).to_string()
 }
 
@@ -552,11 +597,76 @@ pub fn compile_typst_code(typst_code: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use ranim_core::color::palette::css;
+
+    use crate::vitem::svg::SvgItem;
+
     use super::*;
 
     #[test]
     fn typst_element_strips_background_paths_and_canvas_size() {
         let svg = r#"<svg viewBox="0 0 5 5" width="5pt" height="5pt"><path d="M0 0"/><g/></svg>"#;
         assert_eq!(get_typst_element(svg), "<svg><g/></svg>");
+    }
+
+    #[test]
+    fn typst_text_aligns_unicode_ligatures_and_math_without_panic() {
+        let mut left = TypstText::new("office 世界");
+        let mut right = TypstText::new("official 世界!");
+        left.align_with(&mut right);
+        assert!(left.is_aligned(&right));
+        let mid = left.lerp(&right, 0.5);
+        assert!(
+            mid.vitems()
+                .iter()
+                .all(|v| v.vpoints.iter().all(|p| p.is_finite()))
+        );
+
+        let mut math_a = TypstText::new("$ s_t = (a + b) / c $");
+        let mut math_b = TypstText::new("$ op(\"arg max\", limits: #true) Q(s_t, a) $");
+        math_a.align_with(&mut math_b);
+        assert!(math_a.is_aligned(&math_b));
+        let math_mid = math_a.lerp(&math_b, 0.5);
+        assert!(!math_mid.vitems().is_empty());
+    }
+
+    #[test]
+    fn typst_text_stroke_color_and_empty_safety() {
+        let mut text = TypstText::new("Hi");
+        text.set_fill_color(css::RED).set_stroke_color(css::BLUE);
+        for (a, b) in text.fill_color().components.iter().zip(css::RED.components) {
+            assert!((a - b).abs() < 1e-5, "fill mismatch: {a} vs {b}");
+        }
+        for (a, b) in text
+            .stroke_color()
+            .components
+            .iter()
+            .zip(css::BLUE.components)
+        {
+            assert!((a - b).abs() < 1e-5, "stroke mismatch: {a} vs {b}");
+        }
+
+        let empty = TypstText::new("");
+        assert!(empty.vitems().is_empty());
+        assert_eq!(empty.fill_color(), css::WHITE);
+        assert_eq!(empty.stroke_color(), css::WHITE);
+        assert_eq!(empty.stroke_width(), 0.0);
+    }
+
+    #[test]
+    fn typst_text_geometry_matches_legacy_svg_path() {
+        let src = "ELAPSED TIME";
+        let direct = TypstText::new(src);
+        let legacy = Vec::<VItem>::from(SvgItem::new(typst_svg(src)));
+
+        assert_eq!(direct.vitems().len(), legacy.len());
+        let [dmin, dmax] = direct.aabb();
+        let [lmin, lmax] = legacy.aabb();
+        assert!(
+            (dmax - dmin).abs_diff_eq(lmax - lmin, 1e-2),
+            "size mismatch: direct {:?} vs legacy {:?}",
+            dmax - dmin,
+            lmax - lmin
+        );
     }
 }

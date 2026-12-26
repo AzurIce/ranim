@@ -755,7 +755,9 @@ dependencies = [
  "pollster",
  "ranim",
  "ranim-core",
+ "ranim-items",
  "ranim-render",
+ "ranim-typst",
  "wgpu",
 ]
 
@@ -1841,16 +1843,6 @@ dependencies = [
  "rustc_version",
  "syn 2.0.119",
  "unicode-xid",
-]
-
-[[package]]
-name = "diff-match-patch-rs"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1e836eb966678daed8789e698dbdb1016a260c3cdaca6172585e13580c4e4be"
-dependencies = [
- "chrono",
- "percent-encoding",
 ]
 
 [[package]]
@@ -5647,6 +5639,7 @@ dependencies = [
  "ranim-items",
  "ranim-macros",
  "ranim-render",
+ "ranim-typst",
  "reqwest",
  "rodio",
  "serde",
@@ -5721,13 +5714,13 @@ dependencies = [
  "bytemuck",
  "chrono",
  "derive_more",
- "diff-match-patch-rs",
  "gltf",
  "itertools 0.15.0",
  "lru",
  "ranim-core",
  "ranim-macros",
  "ranim-render",
+ "ranim-typst",
  "regex",
  "sha1 0.11.0",
  "tracing",
@@ -5775,6 +5768,20 @@ version = "0.1.0"
 dependencies = [
  "bevy_app",
  "ranim",
+]
+
+[[package]]
+name = "ranim-typst"
+version = "0.2.1"
+dependencies = [
+ "chrono",
+ "lru",
+ "ranim-core",
+ "thiserror 2.0.21",
+ "ttf-parser",
+ "typst",
+ "typst-kit",
+ "typst-layout",
 ]
 
 [[package]]
