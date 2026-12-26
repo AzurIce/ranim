@@ -1,0 +1,27 @@
+[package]
+name = "ranim-typst"
+description = "Native in-memory Typst compilation and vector collection for Ranim."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ranim-core.workspace = true
+chrono = "0.4.45"
+lru = "0.18.5"
+thiserror = "2.0.21"
+ttf-parser = "0.25.1"
+typst = "0.15.1"
+typst-kit = { version = "0.15.1", default-features = false, features = [
+  "embedded-fonts",
+  "scan-fonts",
+] }
+typst-layout = "0.15.1"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[package.metadata.release]
+tag = false

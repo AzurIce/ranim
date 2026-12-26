@@ -34,6 +34,7 @@ ranim-items = { path = "packages/ranim-items", version = "0.2.1" }
 ranim-anims = { path = "packages/ranim-anims", version = "0.2.1" }
 ranim-macros = { path = "packages/ranim-macros", version = "0.2.1" }
 ranim-render = { path = "packages/ranim-render", version = "0.2.1" }
+ranim-typst = { path = "packages/ranim-typst", version = "0.2.1" }
 wgpu-profiler = "0.28.0"
 wasm-bindgen = "0.2.129"
 web-time = "1.1.0"
@@ -67,7 +68,7 @@ rubato = "5.0"
 default = ["anims", "items", "cmd-preview"]
 anims = ["dep:ranim-anims", "items"]
 items = ["dep:ranim-items"]
-typst = ["items", "ranim-items/typst"]
+typst = ["items", "dep:ranim-typst", "ranim-items/typst"]
 gltf = ["items", "ranim-items/gltf"]
 audio-decode = ["ranim-core/audio-decode"]
 # Experimental native scene hotpatching through `dx serve --hotpatch`.
@@ -131,6 +132,7 @@ derive_more = { workspace = true, features = [
   "into_iterator",
 ] }
 ranim-render = { workspace = true, optional = true }
+ranim-typst = { workspace = true, optional = true }
 # render feature (wasm-compatible deps here, rest in target-specific section below)
 wgpu = { workspace = true, optional = true }
 
