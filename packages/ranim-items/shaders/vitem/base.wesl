@@ -1,6 +1,7 @@
 // Per-item metadata shared by vitem compute and render shaders.
 const ITEM_FLAG_STROKE_WIDTH_PIXELS: u32 = 1u;
 const ITEM_FLAG_FILL_RULE_EVEN_ODD: u32 = 2u;
+const ITEM_FLAG_ZERO_AREA: u32 = 4u;
 
 struct ItemInfo {
     point_offset: u32,
@@ -16,6 +17,10 @@ fn item_uses_pixel_stroke(info: ItemInfo) -> bool {
 
 fn item_uses_even_odd_fill(info: ItemInfo) -> bool {
     return (info.flags & ITEM_FLAG_FILL_RULE_EVEN_ODD) != 0u;
+}
+
+fn item_is_zero_area(info: ItemInfo) -> bool {
+    return (info.flags & ITEM_FLAG_ZERO_AREA) != 0u;
 }
 
 struct PlaneData {

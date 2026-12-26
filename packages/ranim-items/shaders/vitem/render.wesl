@@ -1,7 +1,8 @@
 import ranim_render::frame::{FragmentOutput, frame, output_color_or_oit};
 import ranim_render::view::{cam_uniforms, ordered_depth};
 import super::base::{
-    ItemInfo, PlaneData, basis_from_normal, item_uses_even_odd_fill, item_uses_pixel_stroke,
+    ItemInfo, PlaneData, basis_from_normal, item_is_zero_area, item_uses_even_odd_fill,
+    item_uses_pixel_stroke,
 };
 
 // === Merged VItem data (group 2) ===
@@ -287,7 +288,7 @@ fn get_subpath_attr(
             attr.nearest_idx = i;
             attr.nearest_offset = off;
         }
-        if item_is_closed(info, i) {
+        if item_is_closed(info, i) && !item_is_zero_area(info) {
             attr.winding += select(winding_bezier(pos, a, b, c), winding_line(pos, a, c), is_line);
         }
     }
@@ -338,10 +339,11 @@ fn render(pos: vec2<f32>, info: ItemInfo) -> vec4<f32> {
     let ee = dot(e, e);
     let ratio = select(0.0, clamp(dot(w, e) / max(ee, 1e-12), 0.0, 1.0), ee > 1e-12);
     let anchor_index = idx / 2u;
+    let has_fill = item_is_closed(info, idx) && !item_is_zero_area(info);
     var fill_rgba: vec4<f32> = select(
         vec4(0.0),
         mix(item_fill_rgba(info, anchor_index), item_fill_rgba(info, anchor_index + 1u), ratio),
-        item_is_closed(info, idx)
+        has_fill
     );
     fill_rgba.a *= smoothstep(AA_HALF_PX, -AA_HALF_PX, sgn_d_px);
 

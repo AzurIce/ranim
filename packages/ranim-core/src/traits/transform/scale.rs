@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 
 use glam::{DVec3, dvec3};
-use itertools::Itertools;
 
 use crate::{
     anchor::Aabb,
@@ -50,13 +49,20 @@ pub trait ScaleTransformExt: ScaleTransform {
         Self: Aabb,
     {
         let aabb_size = self.aabb_size();
+        let safe_ratio = |target: f64, size: f64| {
+            if size <= f64::EPSILON {
+                1.0
+            } else {
+                target / size
+            }
+        };
         match hint {
-            ScaleHint::X(v) => dvec3(v / (aabb_size.x), 1.0, 1.0),
-            ScaleHint::Y(v) => dvec3(1.0, v / (aabb_size.y), 1.0),
-            ScaleHint::Z(v) => dvec3(1.0, 1.0, v / aabb_size.z),
-            ScaleHint::PorportionalX(v) => DVec3::splat(v / aabb_size.x),
-            ScaleHint::PorportionalY(v) => DVec3::splat(v / aabb_size.y),
-            ScaleHint::PorportionalZ(v) => DVec3::splat(v / aabb_size.z),
+            ScaleHint::X(v) => dvec3(safe_ratio(v, aabb_size.x), 1.0, 1.0),
+            ScaleHint::Y(v) => dvec3(1.0, safe_ratio(v, aabb_size.y), 1.0),
+            ScaleHint::Z(v) => dvec3(1.0, 1.0, safe_ratio(v, aabb_size.z)),
+            ScaleHint::PorportionalX(v) => DVec3::splat(safe_ratio(v, aabb_size.x)),
+            ScaleHint::PorportionalY(v) => DVec3::splat(safe_ratio(v, aabb_size.y)),
+            ScaleHint::PorportionalZ(v) => DVec3::splat(safe_ratio(v, aabb_size.z)),
         }
     }
     /// Scale the item to a given hint (at origin).
@@ -111,13 +117,22 @@ pub trait ScaleTransformStrokeExt: ScaleTransform + StrokeWidth {
 
         if self.stroke_width_unit() == StrokeWidthUnit::World {
             let scales = [scale.x, scale.y, scale.z];
-            let idx = scales
+            if let Some(&scale) = scales
                 .iter()
-                .map(|x: &f64| if *x > 1.0 { *x } else { 1.0 / *x })
-                .position_max_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal))
-                .unwrap_or(0);
-            let scale = scales[idx];
-            self.apply_stroke_func(|widths| widths.iter_mut().for_each(|w| w.0 *= scale as f32));
+                .filter(|x| x.abs() > f64::EPSILON)
+                .max_by(|a, b| {
+                    let metric = |x: f64| {
+                        let ax = x.abs();
+                        if ax > 1.0 { ax } else { 1.0 / ax }
+                    };
+                    metric(**a)
+                        .partial_cmp(&metric(**b))
+                        .unwrap_or(Ordering::Equal)
+                })
+            {
+                let factor = scale.abs() as f32;
+                self.apply_stroke_func(|widths| widths.iter_mut().for_each(|w| w.0 *= factor));
+            }
         }
         self
     }
@@ -144,5 +159,94 @@ pub trait UniformScaleTransform {
 impl<T: ApplyTransform<Similarity> + ?Sized> UniformScaleTransform for T {
     fn scale_uniform(&mut self, s: f64) -> &mut Self {
         self.apply(Similarity::from_scale(s))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{DVec3, dvec3};
+
+    use super::{ScaleHint, ScaleTransform, ScaleTransformExt, ScaleTransformStrokeExt};
+    use crate::{
+        anchor::Aabb,
+        components::width::{StrokeWidthUnit, Width},
+        traits::StrokeWidth,
+    };
+
+    struct DummyItem {
+        half_extents: DVec3,
+        stroke: [Width; 1],
+    }
+
+    impl Aabb for DummyItem {
+        fn aabb(&self) -> [DVec3; 2] {
+            [-self.half_extents, self.half_extents]
+        }
+    }
+
+    impl ScaleTransform for DummyItem {
+        fn scale(&mut self, scale: DVec3) -> &mut Self {
+            self.half_extents *= scale;
+            self
+        }
+    }
+
+    impl StrokeWidth for DummyItem {
+        fn stroke_width(&self) -> f32 {
+            self.stroke[0].0
+        }
+        fn apply_stroke_func(&mut self, f: impl for<'a> Fn(&'a mut [Width])) -> &mut Self {
+            f(&mut self.stroke);
+            self
+        }
+        fn stroke_width_unit(&self) -> StrokeWidthUnit {
+            StrokeWidthUnit::World
+        }
+        fn set_stroke_width_unit(&mut self, _unit: StrokeWidthUnit) -> &mut Self {
+            self
+        }
+    }
+
+    #[test]
+    fn calc_scale_ratio_guards_zero_extent_axes() {
+        let zero_width = DummyItem {
+            half_extents: dvec3(0.0, 1.0, 0.0),
+            stroke: [Width(0.04)],
+        };
+        assert_eq!(zero_width.calc_scale_ratio(ScaleHint::X(4.0)), DVec3::ONE);
+        assert_eq!(zero_width.calc_scale_ratio(ScaleHint::X(0.0)), DVec3::ONE);
+        assert_eq!(
+            zero_width.calc_scale_ratio(ScaleHint::Y(4.0)),
+            dvec3(1.0, 2.0, 1.0)
+        );
+        assert_eq!(zero_width.calc_scale_ratio(ScaleHint::Z(4.0)), DVec3::ONE);
+        assert_eq!(
+            zero_width.calc_scale_ratio(ScaleHint::PorportionalX(4.0)),
+            DVec3::ONE
+        );
+        assert_eq!(
+            zero_width.calc_scale_ratio(ScaleHint::PorportionalY(4.0)),
+            DVec3::splat(2.0)
+        );
+        assert_eq!(
+            zero_width.calc_scale_ratio(ScaleHint::PorportionalZ(4.0)),
+            DVec3::ONE
+        );
+    }
+
+    #[test]
+    fn scale_with_stroke_skips_zero_axes() {
+        let mut item = DummyItem {
+            half_extents: dvec3(1.0, 1.0, 0.0),
+            stroke: [Width(0.04)],
+        };
+        item.scale_with_stroke(dvec3(0.0, 1.0, 1.0));
+        assert!((item.stroke_width() - 0.04).abs() < 1e-6);
+
+        item.scale_with_stroke(dvec3(0.0, 2.0, 1.0));
+        assert!((item.stroke_width() - 0.08).abs() < 1e-6);
+
+        item.scale_with_stroke(DVec3::ZERO);
+        assert!((item.stroke_width() - 0.08).abs() < 1e-6);
     }
 }

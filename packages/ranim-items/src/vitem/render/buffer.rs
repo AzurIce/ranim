@@ -1,4 +1,4 @@
-use super::{FillRule, RenderVItem, vitem_normal_from_points};
+use super::{FillRule, RenderVItem, vitem_plane_from_points};
 use bytemuck::{Pod, Zeroable};
 use ranim_core::components::{
     rgba::Rgba,
@@ -11,6 +11,8 @@ use ranim_render::utils::{WgpuContext, WgpuVecBuffer};
 pub const ITEM_FLAG_STROKE_WIDTH_PIXELS: u32 = 1 << 0;
 /// Bitflag in [`ItemInfo::flags`] indicating [`FillRule::EvenOdd`].
 pub const ITEM_FLAG_FILL_RULE_EVEN_ODD: u32 = 1 << 1;
+/// Bitflag in [`ItemInfo::flags`] indicating a degenerate zero-area / collinear item.
+pub const ITEM_FLAG_ZERO_AREA: u32 = 1 << 2;
 
 /// Per-item metadata stored in a GPU buffer.
 /// Tells shaders where each RenderVItem's data lives in the merged buffers.
@@ -26,19 +28,23 @@ pub struct ItemInfo {
     /// Number of attributes (= point_count.div_ceil(2))
     pub attr_count: u32,
     /// Per-item rendering flags (bit 0 = [`ITEM_FLAG_STROKE_WIDTH_PIXELS`],
-    /// bit 1 = [`ITEM_FLAG_FILL_RULE_EVEN_ODD`]).
+    /// bit 1 = [`ITEM_FLAG_FILL_RULE_EVEN_ODD`],
+    /// bit 2 = [`ITEM_FLAG_ZERO_AREA`]).
     pub flags: u32,
 }
 
 impl ItemInfo {
-    /// Encode a [`StrokeWidthUnit`] and [`FillRule`] into [`ItemInfo::flags`].
-    pub const fn flags_for(unit: StrokeWidthUnit, fill_rule: FillRule) -> u32 {
+    /// Encode per-item rendering flags into [`ItemInfo::flags`].
+    pub const fn flags_for(unit: StrokeWidthUnit, fill_rule: FillRule, is_zero_area: bool) -> u32 {
         let mut flags = 0;
         if matches!(unit, StrokeWidthUnit::Pixels) {
             flags |= ITEM_FLAG_STROKE_WIDTH_PIXELS;
         }
         if matches!(fill_rule, FillRule::EvenOdd) {
             flags |= ITEM_FLAG_FILL_RULE_EVEN_ODD;
+        }
+        if is_zero_area {
+            flags |= ITEM_FLAG_ZERO_AREA;
         }
         flags
     }
@@ -181,18 +187,18 @@ impl VItemsBuffer {
             let pc = vitem.points.len() as u32;
             let ac = pc.div_ceil(2);
 
+            let (inferred_normal, is_zero_area) = vitem_plane_from_points(&vitem.points);
+            let normal = vitem.normal.unwrap_or(inferred_normal);
+            let origin = Vec3::new(vitem.points[0].x, vitem.points[0].y, vitem.points[0].z);
+
             item_infos.push(ItemInfo {
                 point_offset,
                 point_count: pc,
                 attr_offset,
                 attr_count: ac,
-                flags: ItemInfo::flags_for(vitem.stroke_width_unit, vitem.fill_rule),
+                flags: ItemInfo::flags_for(vitem.stroke_width_unit, vitem.fill_rule, is_zero_area),
             });
 
-            let normal = vitem
-                .normal
-                .unwrap_or_else(|| vitem_normal_from_points(&vitem.points));
-            let origin = Vec3::new(vitem.points[0].x, vitem.points[0].y, vitem.points[0].z);
             planes.push(PlaneData {
                 normal: Vec4::from((normal, 0.0)),
                 // origin.w carries the item's global scene order for the
@@ -368,20 +374,24 @@ mod tests {
     fn item_info_matches_wgsl_stride_and_encodes_flags() {
         assert_eq!(std::mem::size_of::<ItemInfo>(), 20);
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero),
+            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero, false),
             0
         );
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::NonZero),
+            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::NonZero, false),
             ITEM_FLAG_STROKE_WIDTH_PIXELS
         );
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::EvenOdd),
+            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::EvenOdd, false),
             ITEM_FLAG_FILL_RULE_EVEN_ODD
         );
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::EvenOdd),
-            ITEM_FLAG_STROKE_WIDTH_PIXELS | ITEM_FLAG_FILL_RULE_EVEN_ODD
+            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero, true),
+            ITEM_FLAG_ZERO_AREA
+        );
+        assert_eq!(
+            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::EvenOdd, true),
+            ITEM_FLAG_STROKE_WIDTH_PIXELS | ITEM_FLAG_FILL_RULE_EVEN_ODD | ITEM_FLAG_ZERO_AREA
         );
     }
 }
