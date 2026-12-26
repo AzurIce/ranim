@@ -17,13 +17,9 @@ use ranim::{
 #[wasm_demo_doc]
 #[output(dir = "./output/hello_ranim")]
 fn hello_ranim(r: &mut RanimScene) {
-    let square = Square::new(2.0).with(|x| {
-        x.set_color(manim::BLUE_C);
-    });
+    let square = Square::new(2.0).vstyled().with_color(manim::BLUE_C);
 
-    let circle = Circle::new(2.0).with(|x| {
-        x.set_color(manim::RED_C);
-    });
+    let circle = Circle::new(2.0).vstyled().with_color(manim::RED_C);
 
     let mut content = AnimSequence::new();
 

@@ -39,7 +39,10 @@ use std::time::{Duration, Instant};
 use benches::test_scenes::{static_squares, transform_squares};
 use ranim::items::{
     camera::{CameraFrame, CameraFramePlugin},
-    vitem::{VItem, VItemPlugin, render::RenderVItem},
+    vitem::{
+        VItemPlugin, VPath, VStyle,
+        render::{RenderVPath, RenderVStyle},
+    },
 };
 use ranim::{SceneConstructor, prelude::*};
 use ranim_core::{
@@ -144,9 +147,15 @@ impl FrameFeed {
 
     fn pan_static_camera(&mut self, t: f64) {
         self.output.clear();
-        let vitems: HashMap<FrameItemId, &VItem> = self
+        let vpaths: HashMap<FrameItemId, &VPath> = self
             .base
-            .column::<VItem>()
+            .column::<VPath>()
+            .iter()
+            .map(|(id, v)| (*id, v))
+            .collect();
+        let vstyles: HashMap<FrameItemId, &VStyle> = self
+            .base
+            .column::<VStyle>()
             .iter()
             .map(|(id, v)| (*id, v))
             .collect();
@@ -165,8 +174,11 @@ impl FrameFeed {
 
         for entity in self.base.entities() {
             let mut leaf = self.output.spawn(entity.id);
-            if let Some(&vitem) = vitems.get(&entity.id) {
-                leaf.insert(vitem.clone());
+            if let Some(&vpath) = vpaths.get(&entity.id) {
+                leaf.insert(vpath.clone());
+            }
+            if let Some(&vstyle) = vstyles.get(&entity.id) {
+                leaf.insert(vstyle.clone());
             }
             if let Some(&tf) = transforms.get(&entity.id) {
                 leaf.insert(tf);
@@ -302,24 +314,24 @@ fn redundancy_analysis(scenario: &Scenario) {
     for _ in 1..total {
         let curr = project_vitems(feed.next().0);
         items_total = curr.len();
-        for (id, item, tf) in &curr {
+        for (id, path, style, tf) in &curr {
             let prev_item = prev
                 .iter()
-                .find(|(pid, _, _)| *pid == *id)
-                .map(|(_, p, ptf)| (p, *ptf));
-            let (full, changed) = model_item_bytes(prev_item, item, *tf);
+                .find(|(pid, _, _, _)| *pid == *id)
+                .map(|(_, p, s, ptf)| (p, s, *ptf));
+            let (full, changed) = model_item_bytes(prev_item, path, style, *tf);
             full_bytes += full;
             if changed > 20 {
                 // more than the unavoidable clip_boxes re-init
                 items_changed += 1;
             }
             changed_bytes += changed;
-            if let Some((p, ptf)) = prev_item {
-                let v = item;
-                pts_d += usize::from(v.points != p.points);
-                fill_d += usize::from(v.fill_rgbas != p.fill_rgbas);
+            if let Some((pp, ps, ptf)) = prev_item {
+                pts_d += usize::from(path.points != pp.points);
+                fill_d += usize::from(style.fill_rgbas != ps.fill_rgbas);
                 stroke_d += usize::from(
-                    v.stroke_rgbas != p.stroke_rgbas || v.stroke_widths != p.stroke_widths,
+                    style.stroke_rgbas != ps.stroke_rgbas
+                        || style.stroke_widths != ps.stroke_widths,
                 );
                 xform_d += usize::from(*tf != ptf);
             }
@@ -342,20 +354,29 @@ fn redundancy_analysis(scenario: &Scenario) {
     );
 }
 
-/// Project lowered `VItem` + `WorldTransform` columns to GPU-facing CPU fields
-/// solely for the independent redundancy model.
-fn project_vitems(frame: &EvaluatedFrame) -> Vec<(FrameItemId, RenderVItem, Mat4)> {
+/// Project lowered `VPath` + optional `VStyle` + `WorldTransform` columns to
+/// GPU-facing CPU fields solely for the independent redundancy model.
+fn project_vitems(frame: &EvaluatedFrame) -> Vec<(FrameItemId, RenderVPath, RenderVStyle, Mat4)> {
     let transforms: HashMap<FrameItemId, Mat4> = frame
         .column::<WorldTransform>()
         .iter()
         .map(|(id, tf)| (*id, DMat4::from(tf.0).as_mat4()))
         .collect();
-    let items = frame
-        .column::<VItem>()
+    let styles: HashMap<FrameItemId, &VStyle> = frame
+        .column::<VStyle>()
         .iter()
-        .map(|(id, vitem)| {
+        .map(|(id, style)| (*id, style))
+        .collect();
+    let items = frame
+        .column::<VPath>()
+        .iter()
+        .map(|(id, vpath)| {
             let tf = transforms.get(id).copied().unwrap_or(Mat4::IDENTITY);
-            (*id, RenderVItem::from(vitem.clone()), tf)
+            let style = styles
+                .get(id)
+                .map(|s| RenderVStyle::from(*s))
+                .unwrap_or_default();
+            (*id, RenderVPath::from(vpath), style, tf)
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -371,19 +392,25 @@ fn project_vitems(frame: &EvaluatedFrame) -> Vec<(FrameItemId, RenderVItem, Mat4
 /// points3d 16B/pt, points2d 16B/pt (zero-init), fills/strokes 16B/attr,
 /// widths 4B/attr (attrs = ceil(points/2)). Camera -> viewport uniform
 /// (small, always re-uploaded) is ignored here.
-fn model_item_bytes(prev: Option<(&RenderVItem, Mat4)>, v: &RenderVItem, tf: Mat4) -> (u64, u64) {
-    let pts = v.points.len() as u64;
+fn model_item_bytes(
+    prev: Option<(&RenderVPath, &RenderVStyle, Mat4)>,
+    path: &RenderVPath,
+    style: &RenderVStyle,
+    tf: Mat4,
+) -> (u64, u64) {
+    let pts = path.points.len() as u64;
     let attrs = pts.div_ceil(2);
     let full = 16 + 32 + 64 + 20 + 16 * pts + 16 * pts + 16 * attrs + 16 * attrs + 4 * attrs;
 
-    let Some((p, ptf)) = prev else {
+    let Some((pp, ps, ptf)) = prev else {
         return (full, full); // newly appeared item
     };
-    let points_dirty = v.points != p.points;
-    let fill_dirty = v.fill_rgbas != p.fill_rgbas;
-    let stroke_dirty = v.stroke_rgbas != p.stroke_rgbas || v.stroke_widths != p.stroke_widths;
+    let points_dirty = path.points != pp.points;
+    let fill_dirty = style.fill_rgbas != ps.fill_rgbas;
+    let stroke_dirty =
+        style.stroke_rgbas != ps.stroke_rgbas || style.stroke_widths != ps.stroke_widths;
     let transform_dirty = tf != ptf;
-    let normal_dirty = v.normal != p.normal;
+    let normal_dirty = style.normal != ps.normal;
     let mut changed = 0u64;
     if points_dirty {
         changed += 16 * pts; // points3d

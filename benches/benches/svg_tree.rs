@@ -27,7 +27,7 @@ fn svg_benches(c: &mut Criterion) {
     let probed = tiger();
     let points: usize = Vec::<VItem>::from(probed.clone())
         .iter()
-        .map(|leaf| leaf.vpoints.len())
+        .map(|leaf| leaf.vpoints().len())
         .sum();
     drop(probed);
     group.throughput(Throughput::Elements(points as u64));

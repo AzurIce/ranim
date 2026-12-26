@@ -1,38 +1,25 @@
 use ranim_core::{
     anchor::{Aabb, AabbPoint, Locate},
-    lower::{Lower, LowerContext},
-    traits::{ApplyTransform, Opacity, ScaleTransform, ShiftTransform, StrokeColor},
-};
-use ranim_core::{
-    color::{AlphaColor, Srgb},
     glam::{self, DVec3},
+    lower::{Lower, LowerContext},
+    traits::{Alignable, ApplyTransform, ScaleTransform, ShiftTransform},
 };
 
-use crate::vitem::geometry::EllipticArc;
-use crate::vitem::{DEFAULT_STROKE_WIDTH, VItem};
+use crate::vitem::{VPath, geometry::EllipticArc};
 
 /// An arc centered at the origin in the XY plane.
-#[derive(Clone, Debug, ranim_macros::Interpolatable)]
+#[derive(Clone, Debug, PartialEq, ranim_macros::Interpolatable)]
 pub struct Arc {
     /// Radius.
     pub radius: f64,
     /// Span angle in radians.
     pub angle: f64,
-    /// Stroke rgba.
-    pub stroke_rgba: AlphaColor<Srgb>,
-    /// Stroke width.
-    pub stroke_width: f32,
 }
 
 impl Arc {
     /// Creates an arc with the given angle and radius.
     pub fn new(angle: f64, radius: f64) -> Self {
-        Self {
-            radius,
-            angle,
-            stroke_rgba: AlphaColor::WHITE,
-            stroke_width: DEFAULT_STROKE_WIDTH,
-        }
+        Self { radius, angle }
     }
 
     /// Scales the intrinsic radius.
@@ -54,32 +41,18 @@ impl Arc {
 
 impl Aabb for Arc {
     fn aabb(&self) -> Option<[DVec3; 2]> {
-        VItem::from(self.clone()).aabb()
+        VPath::from(self.clone()).aabb()
     }
 }
 
-impl Opacity for Arc {
-    fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self
+impl Alignable for Arc {
+    fn is_aligned(&self, _other: &Self) -> bool {
+        true
     }
+    fn align_with(&mut self, _other: &mut Self) {}
 }
 
-impl StrokeColor for Arc {
-    fn stroke_color(&self) -> AlphaColor<Srgb> {
-        self.stroke_rgba
-    }
-    fn set_stroke_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.stroke_rgba = color;
-        self
-    }
-    fn set_stroke_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self
-    }
-}
-
-impl From<Arc> for VItem {
+impl From<Arc> for VPath {
     fn from(value: Arc) -> Self {
         EllipticArc::from(value).into()
     }
@@ -87,12 +60,12 @@ impl From<Arc> for VItem {
 
 impl Lower for Arc {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        VItem::from(self).lower(ctx);
+        VPath::from(self).lower(ctx);
     }
 }
 
 /// An arc whose local geometry is defined by its start and end points.
-#[derive(Clone, Debug, ranim_macros::Interpolatable)]
+#[derive(Clone, Debug, PartialEq, ranim_macros::Interpolatable)]
 pub struct ArcBetweenPoints {
     /// Start point.
     pub start: DVec3,
@@ -100,22 +73,12 @@ pub struct ArcBetweenPoints {
     pub end: DVec3,
     /// Arc angle.
     pub angle: f64,
-    /// Stroke rgba.
-    pub stroke_rgba: AlphaColor<Srgb>,
-    /// Stroke width.
-    pub stroke_width: f32,
 }
 
 impl ArcBetweenPoints {
     /// Creates an arc between two local points.
     pub fn new(start: DVec3, end: DVec3, angle: f64) -> Self {
-        Self {
-            start,
-            end,
-            angle,
-            stroke_rgba: AlphaColor::WHITE,
-            stroke_width: DEFAULT_STROKE_WIDTH,
-        }
+        Self { start, end, angle }
     }
 
     /// Returns the circle center in local coordinates.
@@ -153,8 +116,15 @@ impl ArcBetweenPoints {
 
 impl Aabb for ArcBetweenPoints {
     fn aabb(&self) -> Option<[DVec3; 2]> {
-        VItem::from(self.clone()).aabb()
+        VPath::from(self.clone()).aabb()
     }
+}
+
+impl Alignable for ArcBetweenPoints {
+    fn is_aligned(&self, _other: &Self) -> bool {
+        true
+    }
+    fn align_with(&mut self, _other: &mut Self) {}
 }
 
 impl<G: Into<ranim_core::prelude::Similarity>> ApplyTransform<G> for ArcBetweenPoints {
@@ -166,48 +136,25 @@ impl<G: Into<ranim_core::prelude::Similarity>> ApplyTransform<G> for ArcBetweenP
     }
 }
 
-impl Opacity for ArcBetweenPoints {
-    fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self
-    }
-}
-
-impl StrokeColor for ArcBetweenPoints {
-    fn stroke_color(&self) -> AlphaColor<Srgb> {
-        self.stroke_rgba
-    }
-    fn set_stroke_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.stroke_rgba = color;
-        self
-    }
-    fn set_stroke_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self
-    }
-}
-
-impl From<ArcBetweenPoints> for VItem {
+impl From<ArcBetweenPoints> for VPath {
     fn from(value: ArcBetweenPoints) -> Self {
         let center = value.center();
         let radius = value.start.distance(center);
         let start = value.start - center;
         let start_angle = start.y.atan2(start.x);
-        let mut item = VItem::from(EllipticArc {
+        let mut path = VPath::from(EllipticArc {
             radius: glam::DVec2::splat(radius),
             start_angle,
             angle: value.angle,
-            stroke_rgba: value.stroke_rgba,
-            stroke_width: value.stroke_width,
         });
-        item.shift(center);
-        item
+        path.shift(center);
+        path
     }
 }
 
 impl Lower for ArcBetweenPoints {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        VItem::from(self).lower(ctx);
+        VPath::from(self).lower(ctx);
     }
 }
 
@@ -220,6 +167,7 @@ mod tests {
     use ranim_core::traits::{RotateTransform, ShiftTransform};
 
     use super::*;
+    use crate::vitem::VItem;
 
     #[test]
     fn arcs_preserve_their_endpoints() {
@@ -236,10 +184,10 @@ mod tests {
         placed
             .rotate_on_axis(DVec3::Z, PI / 2.0 - angle / 2.0)
             .shift(dvec3(2.0, 2.0, 0.0));
-        assert!(placed.vpoints[0].abs_diff_eq(dvec3(3.732050807568877, 3.0, 0.0), 1e-10));
+        assert!(placed.vpoints()[0].abs_diff_eq(dvec3(3.732050807568877, 3.0, 0.0), 1e-10));
         assert!(
             placed
-                .vpoints
+                .vpoints()
                 .last()
                 .unwrap()
                 .abs_diff_eq(dvec3(0.2679491924311228, 3.0, 0.0), 1e-10)
@@ -249,12 +197,12 @@ mod tests {
         assert_float_absolute_eq!(arc.center().distance_squared(DVec3::ZERO), 0.0, 1e-10);
         let item = VItem::from(arc);
         assert_float_absolute_eq!(
-            item.vpoints[0].distance_squared(dvec3(2.0, 0.0, 0.0)),
+            item.vpoints()[0].distance_squared(dvec3(2.0, 0.0, 0.0)),
             0.0,
             1e-10
         );
         assert_float_absolute_eq!(
-            item.vpoints[item.vpoints.len() - 1].distance_squared(dvec3(0.0, 2.0, 0.0)),
+            item.vpoints()[item.vpoints().len() - 1].distance_squared(dvec3(0.0, 2.0, 0.0)),
             0.0,
             1e-10
         );

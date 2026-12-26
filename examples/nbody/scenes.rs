@@ -131,18 +131,22 @@ impl Lower for NBodyState {
         // Trails: dim dots at recent positions.
         for (i, trail) in self.trails.into_iter().enumerate() {
             for (j, p) in trail.into_iter().enumerate() {
-                let mut dot = Circle::new(0.02).transformed(Translation(p));
-                dot.set_fill_color(self.colors[i]);
-                dot.set_fill_opacity(0.15);
-                dot.set_stroke_opacity(0.0);
+                let dot = Circle::new(0.02)
+                    .vstyled()
+                    .with_fill_color(self.colors[i])
+                    .with_fill_opacity(0.15)
+                    .with_stroke_opacity(0.0)
+                    .transformed(Translation(p));
                 ctx.with_id((0u8, i, j), |ctx| dot.lower(ctx));
             }
         }
         // Bodies.
         for (i, body) in self.bodies.into_iter().enumerate() {
-            let mut ball = Circle::new(0.32).transformed(Translation(body.pos));
-            ball.set_fill_color(self.colors[i]);
-            ball.set_stroke_opacity(0.0);
+            let ball = Circle::new(0.32)
+                .vstyled()
+                .with_fill_color(self.colors[i])
+                .with_stroke_opacity(0.0)
+                .transformed(Translation(body.pos));
             ctx.with_id((1u8, i), |ctx| ball.lower(ctx));
         }
     }

@@ -30,9 +30,8 @@ fn output_formats(r: &mut RanimScene) {
             let offset = DVec3::new(angle.cos() * radius, angle.sin() * radius, 0.0);
             {
                 let mut circle: VItem = Circle::new(radius)
-                    .with(|c| {
-                        c.set_color(color.with_alpha(0.5));
-                    })
+                    .vstyled()
+                    .with_color(color.with_alpha(0.5))
                     .into();
                 circle.shift(offset);
                 circle

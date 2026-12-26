@@ -406,11 +406,11 @@ mod tests {
         let leaf = &inner.inner.children()[0];
         assert_eq!(leaf.inner.id.as_deref(), Some("leaf-a"));
         assert_eq!(
-            leaf.inner.item().unwrap().vpoints.0[0],
+            leaf.inner.item().unwrap().vpoints().0[0],
             dvec3(10.0, 10.0, 0.0)
         );
         assert_eq!(
-            leaf.inner.item().unwrap().vpoints.0[2],
+            leaf.inner.item().unwrap().vpoints().0[2],
             dvec3(20.0, 10.0, 0.0)
         );
     }
@@ -428,10 +428,10 @@ mod tests {
             ),
             (&vitems[1], "leaf-b", outer_rel()),
         ] {
-            let raw = &svg.by_id(id).unwrap().vpoints.0;
-            assert_eq!(item.vpoints.len(), raw.len());
+            let raw = &svg.by_id(id).unwrap().vpoints().0;
+            assert_eq!(item.vpoints().len(), raw.len());
             let affine = widen_to_daffine3(affine);
-            for (world, raw) in item.vpoints.iter().zip(raw) {
+            for (world, raw) in item.vpoints().iter().zip(raw) {
                 assert!(world.abs_diff_eq(affine.transform_point3(*raw), 1e-5));
             }
         }
@@ -449,7 +449,7 @@ mod tests {
         // old: move_to(ZERO) then rotate_on_x(PI) — i.e. flip(p - center).
         let flip = DVec3::new(1.0, -1.0, -1.0);
         for (new, raw) in new_items.iter().zip(raw_items.iter()) {
-            for (new_p, raw_p) in new.vpoints.0.iter().zip(raw.vpoints.0.iter()) {
+            for (new_p, raw_p) in new.vpoints().0.iter().zip(raw.vpoints().0.iter()) {
                 let expected = (raw_p - center) * flip;
                 assert!(
                     new_p.abs_diff_eq(expected, 1e-9),
@@ -505,20 +505,20 @@ mod tests {
         let mut svg = SvgItem::from_tree(&parse(NESTED_SVG));
         assert!(svg.by_id("missing").is_none());
 
-        let sibling_before = svg.by_id("leaf-b").unwrap().vpoints.0.clone();
+        let sibling_before = svg.by_id("leaf-b").unwrap().vpoints().0.clone();
         svg.by_id_mut("leaf-a").unwrap().shift(DVec3::X);
         assert!(
-            svg.by_id("leaf-a").unwrap().vpoints.0[0].abs_diff_eq(dvec3(11.0, 10.0, 0.0), 1e-9)
+            svg.by_id("leaf-a").unwrap().vpoints().0[0].abs_diff_eq(dvec3(11.0, 10.0, 0.0), 1e-9)
         );
         assert_eq!(
-            svg.by_id("leaf-b").unwrap().vpoints.0,
+            svg.by_id("leaf-b").unwrap().vpoints().0,
             sibling_before,
             "the sibling leaf must be untouched"
         );
 
         // A group id resolves to its first leaf.
         assert_eq!(
-            svg.by_id("inner").unwrap().vpoints.0[0],
+            svg.by_id("inner").unwrap().vpoints().0[0],
             dvec3(11.0, 10.0, 0.0)
         );
     }
@@ -531,9 +531,18 @@ mod tests {
             <path id="evenodd" d="M 0 0 L 10 0 L 10 10 Z" fill="#ffffff" fill-rule="evenodd"/>
         </svg>"##;
         let item = SvgItem::from_tree(&parse(svg));
-        assert_eq!(item.by_id("default").unwrap().fill_rule, FillRule::NonZero);
-        assert_eq!(item.by_id("nonzero").unwrap().fill_rule, FillRule::NonZero);
-        assert_eq!(item.by_id("evenodd").unwrap().fill_rule, FillRule::EvenOdd);
+        assert_eq!(
+            item.by_id("default").unwrap().style.fill_rule,
+            FillRule::NonZero
+        );
+        assert_eq!(
+            item.by_id("nonzero").unwrap().style.fill_rule,
+            FillRule::NonZero
+        );
+        assert_eq!(
+            item.by_id("evenodd").unwrap().style.fill_rule,
+            FillRule::EvenOdd
+        );
     }
 }
 
@@ -549,6 +558,6 @@ mod typst_tests {
         let vitems = vitems_from_svg(&svg);
 
         assert!(!vitems.is_empty(), "typst output produced no vitems");
-        assert!(vitems.iter().all(|item| !item.vpoints.is_empty()));
+        assert!(vitems.iter().all(|item| !item.vpoints().is_empty()));
     }
 }

@@ -14,7 +14,7 @@ use ranim::{
     glam::{DVec3, dvec3},
     items::vitem::{
         VItem,
-        geometry::{Circle, Polygon, RegularPolygon, Square},
+        geometry::{Circle, RegularPolygon, Square},
     },
     prelude::*,
     utils::rate_functions::smooth,
@@ -28,11 +28,13 @@ pub fn containers(r: &mut RanimScene) {
     let total_secs = 3.2;
 
     // Row 1 (Top): `AnimSequence` — four sequential steps on a single square.
-    let mut runner = VItem::from(Square::new(0.85).with(|s| {
-        s.set_fill_color(manim::BLUE_C.with_alpha(0.75))
-            .set_stroke_color(manim::BLUE_A);
-        s.stroke_width = 0.055;
-    }));
+    let mut runner = VItem::from(
+        Square::new(0.85)
+            .vstyled()
+            .with_fill_color(manim::BLUE_C.with_alpha(0.75))
+            .with_stroke_color(manim::BLUE_A)
+            .with_stroke_width(0.055),
+    );
     runner.shift(dvec3(-2.4, 1.8, 0.0));
     let mut top_seq = seq![
         runner
@@ -61,11 +63,13 @@ pub fn containers(r: &mut RanimScene) {
     // Row 2 (Middle): `AnimStack` — all four tiles start at t = 0 in parallel.
     let mut stack_items: Vec<VItem> = (0..4)
         .map(|i| {
-            let mut sq = VItem::from(Square::new(0.75).with(|s| {
-                s.set_fill_color(manim::GREEN_C.with_alpha(0.72))
-                    .set_stroke_color(manim::GREEN_A);
-                s.stroke_width = 0.05;
-            }));
+            let mut sq = VItem::from(
+                Square::new(0.75)
+                    .vstyled()
+                    .with_fill_color(manim::GREEN_C.with_alpha(0.72))
+                    .with_stroke_color(manim::GREEN_A)
+                    .with_stroke_width(0.05),
+            );
             sq.shift(dvec3(i as f64 * 1.6 - 2.4, 0.0, 0.0));
             sq
         })
@@ -92,11 +96,13 @@ pub fn containers(r: &mut RanimScene) {
     // Row 3 (Bottom): `AnimLagged` — four tiles staggered by lag_ratio = 0.3.
     let mut lag_items: Vec<VItem> = (0..4)
         .map(|i| {
-            let mut sq = VItem::from(Square::new(0.75).with(|s| {
-                s.set_fill_color(manim::ORANGE.with_alpha(0.75))
-                    .set_stroke_color(manim::YELLOW_C);
-                s.stroke_width = 0.05;
-            }));
+            let mut sq = VItem::from(
+                Square::new(0.75)
+                    .vstyled()
+                    .with_fill_color(manim::ORANGE.with_alpha(0.75))
+                    .with_stroke_color(manim::YELLOW_C)
+                    .with_stroke_width(0.05),
+            );
             sq.shift(dvec3(i as f64 * 1.6 - 2.4, -1.8, 0.0));
             sq
         })
@@ -127,11 +133,13 @@ pub fn recipes(r: &mut RanimScene) {
     let total_secs = 3.6;
 
     // Left: `Create` stroke/fill reveal followed by `Rotate` around its center.
-    let mut left = VItem::from(Square::new(1.5).with(|sq| {
-        sq.set_fill_color(manim::BLUE_C.with_alpha(0.6))
-            .set_stroke_color(manim::BLUE_A);
-        sq.stroke_width = 0.06;
-    }));
+    let mut left = VItem::from(
+        Square::new(1.5)
+            .vstyled()
+            .with_fill_color(manim::BLUE_C.with_alpha(0.6))
+            .with_stroke_color(manim::BLUE_A)
+            .with_stroke_width(0.06),
+    );
     left.shift(dvec3(-3.4, 0.0, 0.0));
     let mut left_seq = seq![
         left.anim_mut(Create)
@@ -148,16 +156,20 @@ pub fn recipes(r: &mut RanimScene) {
         .push(left.anim_mut(FadeOut).with_duration(0.6));
 
     // Center: `Write` outline-then-fill followed by `Morph` into a circle.
-    let mut center = VItem::from(Polygon::from(RegularPolygon::new(6, 0.95).with(|poly| {
-        poly.set_fill_color(manim::TEAL_C.with_alpha(0.65))
-            .set_stroke_color(manim::TEAL_A);
-        poly.stroke_width = 0.06;
-    })));
-    let target_circle = VItem::from(Circle::new(0.95).with(|c| {
-        c.set_fill_color(manim::YELLOW_C.with_alpha(0.65))
-            .set_stroke_color(manim::YELLOW_A);
-        c.stroke_width = 0.06;
-    }));
+    let mut center = VItem::from(
+        RegularPolygon::new(6, 0.95)
+            .vstyled()
+            .with_fill_color(manim::TEAL_C.with_alpha(0.65))
+            .with_stroke_color(manim::TEAL_A)
+            .with_stroke_width(0.06),
+    );
+    let target_circle = VItem::from(
+        Circle::new(0.95)
+            .vstyled()
+            .with_fill_color(manim::YELLOW_C.with_alpha(0.65))
+            .with_stroke_color(manim::YELLOW_A)
+            .with_stroke_width(0.06),
+    );
     let mut center_seq = seq![
         center
             .anim_mut(Write)
@@ -175,11 +187,13 @@ pub fn recipes(r: &mut RanimScene) {
         .push(center.anim_mut(FadeOut).with_duration(0.6));
 
     // Right: `FadeIn` followed by `UnCreate`.
-    let mut right = VItem::from(Circle::new(0.85).with(|c| {
-        c.set_fill_color(manim::RED_C.with_alpha(0.65))
-            .set_stroke_color(manim::RED_A);
-        c.stroke_width = 0.06;
-    }));
+    let mut right = VItem::from(
+        Circle::new(0.85)
+            .vstyled()
+            .with_fill_color(manim::RED_C.with_alpha(0.65))
+            .with_stroke_color(manim::RED_A)
+            .with_stroke_width(0.06),
+    );
     right.shift(dvec3(3.4, 0.0, 0.0));
     let mut right_seq = seq![
         right

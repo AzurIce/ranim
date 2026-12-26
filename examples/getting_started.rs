@@ -9,13 +9,9 @@ use ranim::{
 #[scene]
 #[output]
 fn hello_ranim(r: &mut RanimScene) {
-    let square = Square::new(2.0).with(|x| {
-        x.set_color(manim::BLUE_C);
-    });
+    let square = Square::new(2.0).vstyled().with_color(manim::BLUE_C);
 
-    let circle = Circle::new(2.0).with(|x| {
-        x.set_color(manim::RED_C);
-    });
+    let circle = Circle::new(2.0).vstyled().with_color(manim::RED_C);
 
     r.play(square.show());
     r.play(circle.show().with_duration(2.0));

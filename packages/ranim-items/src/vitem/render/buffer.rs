@@ -1,4 +1,4 @@
-use super::{FillRule, RenderVItem, vitem_plane_from_points};
+use super::{FillRule, RenderVPath, RenderVStyle, vitem_plane_from_points};
 use bytemuck::{Pod, Zeroable};
 use ranim_core::components::{
     rgba::Rgba,
@@ -15,7 +15,7 @@ pub const ITEM_FLAG_FILL_RULE_EVEN_ODD: u32 = 1 << 1;
 pub const ITEM_FLAG_ZERO_AREA: u32 = 1 << 2;
 
 /// Per-item metadata stored in a GPU buffer.
-/// Tells shaders where each RenderVItem's data lives in the merged buffers.
+/// Tells shaders where each vector item's data lives in the merged buffers.
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
 pub struct ItemInfo {
@@ -76,9 +76,9 @@ pub struct PlaneData {
     pub origin: Vec4, // xyz = first point, w = scene order
 }
 
-/// Merged GPU buffers for all VItems in a frame.
+/// Merged GPU buffers for all vector items in a frame.
 ///
-/// Instead of one set of buffers per RenderVItem, all data is packed into
+/// Instead of one set of buffers per [`RenderVPath`], all data is packed into
 /// contiguous arrays with an index table (`item_infos`) that tells
 /// shaders where each item's data lives.
 #[derive(bevy_ecs::prelude::Resource)]
@@ -92,7 +92,7 @@ pub struct VItemsBuffer {
     /// Per-item local-to-world transforms
     pub(crate) transforms_buffer: WgpuVecBuffer<VitemTransform>,
 
-    /// Merged 3D points from all VItems
+    /// Merged 3D points from all vector items
     pub(crate) points3d_buffer: WgpuVecBuffer<Vec4>,
     /// Merged 2D projected points (written by compute shader)
     pub(crate) points2d_buffer: WgpuVecBuffer<Vec4>,
@@ -128,7 +128,7 @@ impl VItemsBuffer {
             clip_boxes_buffer: WgpuVecBuffer::new(ctx, Some("Merged ClipBoxes"), storage_rw, 5),
             transforms_buffer: WgpuVecBuffer::new(
                 ctx,
-                Some("Merged RenderVItem Transforms"),
+                Some("Merged RenderVPath Transforms"),
                 storage_ro,
                 1,
             ),
@@ -149,27 +149,31 @@ impl VItemsBuffer {
         }
     }
 
-    /// Pack all VItems into the merged buffers. Called once per frame.
+    /// Pack all vector items into the merged buffers. Called once per frame.
     pub fn update<'a, I>(&mut self, ctx: &WgpuContext, vitems: I)
     where
-        I: IntoIterator<Item = (f32, &'a RenderVItem, glam::Mat4)>,
-        I::IntoIter: ExactSizeIterator + Clone,
+        I: IntoIterator<Item = (f32, &'a RenderVPath, &'a RenderVStyle, glam::Mat4)>,
+        I::IntoIter: Clone,
     {
         let vitems = vitems.into_iter();
-        if vitems.len() == 0 {
+        let mut item_count = 0usize;
+        let mut total_points = 0usize;
+        let mut total_attrs = 0usize;
+
+        for (_, path, _, _) in vitems.clone() {
+            if path.points.is_empty() {
+                continue;
+            }
+            item_count += 1;
+            total_points += path.points.len();
+            total_attrs += path.points.len().div_ceil(2);
+        }
+
+        if item_count == 0 {
             self.item_count = 0;
             self.total_points = 0;
             return;
         }
-
-        let item_count = vitems.len();
-
-        // Pre-calculate total sizes
-        let total_points: usize = vitems.clone().map(|(_, v, _)| v.points.len()).sum();
-        let total_attrs: usize = vitems
-            .clone()
-            .map(|(_, v, _)| v.points.len().div_ceil(2))
-            .sum();
 
         // Build index table and collect data
         let mut item_infos = Vec::with_capacity(item_count);
@@ -183,20 +187,23 @@ impl VItemsBuffer {
         let mut point_offset: u32 = 0;
         let mut attr_offset: u32 = 0;
 
-        for (order, vitem, transform) in vitems {
-            let pc = vitem.points.len() as u32;
+        for (order, path, style, transform) in vitems {
+            if path.points.is_empty() {
+                continue;
+            }
+            let pc = path.points.len() as u32;
             let ac = pc.div_ceil(2);
 
-            let (inferred_normal, is_zero_area) = vitem_plane_from_points(&vitem.points);
-            let normal = vitem.normal.unwrap_or(inferred_normal);
-            let origin = Vec3::new(vitem.points[0].x, vitem.points[0].y, vitem.points[0].z);
+            let (inferred_normal, is_zero_area) = vitem_plane_from_points(&path.points);
+            let normal = style.normal.unwrap_or(inferred_normal);
+            let origin = Vec3::new(path.points[0].x, path.points[0].y, path.points[0].z);
 
             item_infos.push(ItemInfo {
                 point_offset,
                 point_count: pc,
                 attr_offset,
                 attr_count: ac,
-                flags: ItemInfo::flags_for(vitem.stroke_width_unit, vitem.fill_rule, is_zero_area),
+                flags: ItemInfo::flags_for(style.stroke_width_unit, style.fill_rule, is_zero_area),
             });
 
             planes.push(PlaneData {
@@ -206,13 +213,19 @@ impl VItemsBuffer {
                 origin: Vec4::from((origin, order)),
             });
 
-            all_points3d.extend_from_slice(&vitem.points);
+            all_points3d.extend_from_slice(&path.points);
             transforms.push(VitemTransform {
                 transform: transform.to_cols_array_2d(),
             });
-            all_fill_rgbas.extend_from_slice(&vitem.fill_rgbas);
-            all_stroke_rgbas.extend_from_slice(&vitem.stroke_rgbas);
-            all_stroke_widths.extend_from_slice(&vitem.stroke_widths);
+            style
+                .fill_rgbas
+                .write_to_vec(ac as usize, &mut all_fill_rgbas);
+            style
+                .stroke_rgbas
+                .write_to_vec(ac as usize, &mut all_stroke_rgbas);
+            style
+                .stroke_widths
+                .write_to_vec(ac as usize, &mut all_stroke_widths);
 
             point_offset += pc;
             attr_offset += ac;
@@ -262,7 +275,7 @@ impl VItemsBuffer {
     pub fn compute_bind_group_layout(ctx: &WgpuContext) -> wgpu::BindGroupLayout {
         ctx.device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Merged RenderVItem Compute BGL"),
+                label: Some("Merged RenderVPath Compute BGL"),
                 entries: &[
                     // binding 0: item_infos (read-only)
                     bgl_entry(0, wgpu::ShaderStages::COMPUTE, false),
@@ -285,7 +298,7 @@ impl VItemsBuffer {
         let v = wgpu::ShaderStages::VERTEX;
         ctx.device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Merged RenderVItem Render BGL"),
+                label: Some("Merged RenderVPath Render BGL"),
                 entries: &[
                     // binding 0: item_infos
                     bgl_entry(0, vf, false),
@@ -309,7 +322,7 @@ impl VItemsBuffer {
 
     fn create_compute_bind_group(ctx: &WgpuContext, this: &Self) -> wgpu::BindGroup {
         ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Merged RenderVItem Compute BG"),
+            label: Some("Merged RenderVPath Compute BG"),
             layout: &Self::compute_bind_group_layout(ctx),
             entries: &[
                 bg_entry(0, this.item_infos_buffer.buffer()),
@@ -324,7 +337,7 @@ impl VItemsBuffer {
 
     fn create_render_bind_group(ctx: &WgpuContext, this: &Self) -> wgpu::BindGroup {
         ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Merged RenderVItem Render BG"),
+            label: Some("Merged RenderVPath Render BG"),
             layout: &Self::render_bind_group_layout(ctx),
             entries: &[
                 bg_entry(0, this.item_infos_buffer.buffer()),

@@ -24,7 +24,7 @@ use ranim::{
         mesh::{self, render::RenderMeshItem},
         vitem::{
             self,
-            render::{RenderVItem, vitem_normal_from_points},
+            render::{RenderVPath, RenderVStyle, vitem_normal_from_points},
         },
     },
 };
@@ -519,8 +519,14 @@ fn inspect_frame(
 
     let mut primary_types: HashMap<FrameItemId, &'static str> = HashMap::new();
     let world_tf_id = TypeId::of::<WorldTransform>();
+    #[cfg(feature = "items")]
+    let vstyle_id = TypeId::of::<vitem::VStyle>();
     for meta in frame.column_metadata() {
-        if meta.type_id != world_tf_id {
+        #[cfg(feature = "items")]
+        let is_aux = meta.type_id == world_tf_id || meta.type_id == vstyle_id;
+        #[cfg(not(feature = "items"))]
+        let is_aux = meta.type_id == world_tf_id;
+        if !is_aux {
             primary_types.entry(meta.id).or_insert(meta.type_name);
         }
     }
@@ -529,7 +535,7 @@ fn inspect_frame(
     }
 
     #[cfg(feature = "items")]
-    let (transforms, cameras, vitems, meshes) = {
+    let (transforms, cameras, vpaths, vstyles, meshes) = {
         let transforms: HashMap<FrameItemId, DAffine3> = frame
             .column::<WorldTransform>()
             .iter()
@@ -540,17 +546,22 @@ fn inspect_frame(
             .iter()
             .map(|(id, cam)| (*id, cam))
             .collect();
-        let vitems: HashMap<FrameItemId, &vitem::VItem> = frame
-            .column::<vitem::VItem>()
+        let vpaths: HashMap<FrameItemId, &vitem::VPath> = frame
+            .column::<vitem::VPath>()
             .iter()
-            .map(|(id, item)| (*id, item))
+            .map(|(id, path)| (*id, path))
+            .collect();
+        let vstyles: HashMap<FrameItemId, &vitem::VStyle> = frame
+            .column::<vitem::VStyle>()
+            .iter()
+            .map(|(id, style)| (*id, style))
             .collect();
         let meshes: HashMap<FrameItemId, &mesh::MeshItem> = frame
             .column::<mesh::MeshItem>()
             .iter()
             .map(|(id, item)| (*id, item))
             .collect();
-        (transforms, cameras, vitems, meshes)
+        (transforms, cameras, vpaths, vstyles, meshes)
     };
 
     frame
@@ -572,10 +583,15 @@ fn inspect_frame(
                         std::any::type_name::<CameraFrame>(),
                         FrameItemDataDto::from_camera(&effective),
                     )
-                } else if let Some(&item) = vitems.get(&entity.id) {
+                } else if let Some(&path) = vpaths.get(&entity.id) {
+                    let render_path = RenderVPath::from(path);
+                    let render_style = vstyles
+                        .get(&entity.id)
+                        .map(|style| RenderVStyle::from(*style))
+                        .unwrap_or_default();
                     (
-                        std::any::type_name::<vitem::VItem>(),
-                        inspect_vitem(RenderVItem::from(item.clone()), placement, _verbose),
+                        std::any::type_name::<vitem::VPath>(),
+                        inspect_vitem(&render_path, &render_style, placement, _verbose),
                     )
                 } else if let Some(&item) = meshes.get(&entity.id) {
                     (
@@ -601,9 +617,14 @@ fn inspect_frame(
 }
 
 #[cfg(feature = "items")]
-fn inspect_vitem(value: RenderVItem, placement: DAffine3, verbose: bool) -> FrameItemDataDto {
+fn inspect_vitem(
+    path: &RenderVPath,
+    style: &RenderVStyle,
+    placement: DAffine3,
+    verbose: bool,
+) -> FrameItemDataDto {
     let transform = DMat4::from(placement).as_mat4();
-    FrameItemDataDto::from_vitem(&value, transform, verbose)
+    FrameItemDataDto::from_vitem(path, style, transform, verbose)
 }
 
 #[cfg(feature = "items")]
@@ -644,13 +665,18 @@ impl FrameItemDto {
 
 #[cfg(feature = "items")]
 impl FrameItemDataDto {
-    fn from_vitem(item: &RenderVItem, transform: Mat4, verbose: bool) -> Self {
-        // RenderVItem data lives in the item's local space; the inspect dump
+    fn from_vitem(
+        path: &RenderVPath,
+        style: &RenderVStyle,
+        transform: Mat4,
+        verbose: bool,
+    ) -> Self {
+        // RenderVPath data lives in the item's local space; the inspect dump
         // reports world-space values, so apply the entity transform here
         // (in the same f32 precision used by the renderer).
         let normal_matrix = Mat3::from_mat4(transform).inverse().transpose();
         let vpoints = VPointVec(
-            item.points
+            path.points
                 .iter()
                 .map(|point| transform.transform_point3(point.truncate()).as_dvec3())
                 .collect(),
@@ -668,23 +694,39 @@ impl FrameItemDataDto {
                     .unwrap_or(false)
             })
             .collect();
-        let normal_local = item
+        let normal_local = style
             .normal
-            .unwrap_or_else(|| vitem_normal_from_points(&item.points));
+            .unwrap_or_else(|| vitem_normal_from_points(&path.points));
         let normal = (normal_matrix * normal_local).normalize_or_zero();
         let bounds = dvec3_bounds(vpoints.aabb().unwrap_or([DVec3::ZERO; 2]));
+        let attr_count = path.points.len().div_ceil(2);
 
         Self::VItem(VItemDataDto {
-            point_count: item.points.len(),
+            point_count: path.points.len(),
             subpath_count: subpaths.len(),
             closed,
-            fill_colors: item.fill_rgbas.iter().map(rgba_to_hex).collect(),
-            stroke_colors: item.stroke_rgbas.iter().map(rgba_to_hex).collect(),
-            stroke_widths: item.stroke_widths.iter().map(|width| width.0).collect(),
+            fill_colors: style
+                .fill_rgbas
+                .expand_to_len(attr_count)
+                .iter()
+                .map(rgba_to_hex)
+                .collect(),
+            stroke_colors: style
+                .stroke_rgbas
+                .expand_to_len(attr_count)
+                .iter()
+                .map(rgba_to_hex)
+                .collect(),
+            stroke_widths: style
+                .stroke_widths
+                .expand_to_len(attr_count)
+                .iter()
+                .map(|width| width.0)
+                .collect(),
             normal: normal.to_array(),
             bounds,
             points: verbose.then(|| {
-                item.points
+                path.points
                     .iter()
                     .map(|point| {
                         let world = transform.transform_point3(point.truncate());
@@ -945,22 +987,29 @@ mod tests {
     #[cfg(feature = "items")]
     #[test]
     fn maps_vitem_to_frame_dto() {
+        use ranim::core::{
+            components::PointVec,
+            lower::{Lower, LowerContext},
+        };
+
         let vitem = vitem::VItem {
-            vpoints: VPointVec(vec![
+            inner: vitem::VPath::from_vpoints(vec![
                 DVec3::new(-1.0, -1.0, 0.0),
                 DVec3::new(1.0, 0.0, 0.0),
                 DVec3::new(-1.0, -1.0, 0.0),
             ]),
-            fill_rgbas: vec![Vec4::new(1.0, 1.0, 1.0, 1.0).into()].into(),
-            stroke_rgbas: vec![Vec4::new(0.0, 0.0, 0.0, 1.0).into()].into(),
-            stroke_widths: vec![0.0.into()].into(),
-            stroke_width_unit: ranim_core::components::width::StrokeWidthUnit::World,
-            normal: None,
-            fill_rule: vitem::FillRule::NonZero,
+            style: vitem::VStyle {
+                fill_rgbas: PointVec::uniform(Vec4::new(1.0, 1.0, 1.0, 1.0).into()),
+                stroke_rgbas: PointVec::uniform(Vec4::new(0.0, 0.0, 0.0, 1.0).into()),
+                stroke_widths: PointVec::uniform(0.0.into()),
+                stroke_width_unit: ranim_core::components::width::StrokeWidthUnit::World,
+                normal: None,
+                fill_rule: vitem::FillRule::NonZero,
+            },
         };
 
         let mut frame = EvaluatedFrame::new();
-        frame.spawn((0, 0)).insert(vitem);
+        vitem.lower(&mut LowerContext::new(&mut frame, 0, 0));
         let dto = inspect_frame(&frame, &[sample_definition()], false).remove(0);
 
         assert_eq!(dto.id, [0, 0]);
@@ -974,8 +1023,8 @@ mod tests {
         assert_eq!(data.point_count, 3);
         assert_eq!(data.subpath_count, 1);
         assert_eq!(data.closed, [true]);
-        assert_eq!(data.fill_colors, ["#ffffffff"]);
-        assert_eq!(data.stroke_colors, ["#000000ff"]);
+        assert_eq!(data.fill_colors, ["#ffffffff", "#ffffffff"]);
+        assert_eq!(data.stroke_colors, ["#000000ff", "#000000ff"]);
         assert!(data.points.is_none());
 
         let bounds = dvec3_bounds([DVec3::new(-1.0, -2.0, -3.0), DVec3::new(1.0, 2.0, 3.0)]);
@@ -1006,7 +1055,7 @@ mod tests {
         );
         assert_eq!(items[0].input_type, std::any::type_name::<CustomInput>());
         assert!(matches!(items[0].data, FrameItemDataDto::Opaque {}));
-        assert_eq!(items[1].input_type, std::any::type_name::<vitem::VItem>());
+        assert_eq!(items[1].input_type, std::any::type_name::<vitem::VPath>());
         let FrameItemDataDto::VItem(data) = &items[1].data else {
             panic!("expected lowered square geometry");
         };

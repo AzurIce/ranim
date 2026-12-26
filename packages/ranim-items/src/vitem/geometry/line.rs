@@ -1,25 +1,20 @@
 use ranim_core::{
-    color::{AlphaColor, Srgb},
     glam::DVec3,
     lower::{Lower, LowerContext},
-    traits::{Aabb, ApplyTransform, Discard, Locate, Opacity, StrokeColor, StrokeWidth, With},
+    traits::{Aabb, Alignable, ApplyTransform, Locate},
 };
 use ranim_macros::Interpolatable;
 
-use crate::vitem::{DEFAULT_STROKE_WIDTH, VItem};
+use crate::vitem::VPath;
 
 /// A line segment.
-#[derive(Debug, Clone, Interpolatable)]
+#[derive(Debug, Clone, PartialEq, Interpolatable)]
 pub struct Line {
     /// The start and end points of the line.
     pub points: [DVec3; 2],
     /// The distance two endpoints extends or shrinks from its original position.
     /// Positive value means extension and negative value means shrinking.
     pub extrude: [f64; 2],
-    /// Stroke RGBA values.
-    pub stroke_rgba: AlphaColor<Srgb>,
-    /// Stroke width.
-    pub stroke_width: f32,
 }
 
 impl Line {
@@ -28,8 +23,6 @@ impl Line {
         Self {
             points: [start, end],
             extrude: [0., 0.],
-            stroke_rgba: AlphaColor::WHITE,
-            stroke_width: DEFAULT_STROKE_WIDTH,
         }
     }
 
@@ -62,6 +55,13 @@ impl Aabb for Line {
     }
 }
 
+impl Alignable for Line {
+    fn is_aligned(&self, _other: &Self) -> bool {
+        true
+    }
+    fn align_with(&mut self, _other: &mut Self) {}
+}
+
 impl<G: Into<ranim_core::glam::DAffine3>> ApplyTransform<G> for Line {
     fn apply(&mut self, transform: G) -> &mut Self {
         let transform = transform.into();
@@ -75,42 +75,15 @@ impl<G: Into<ranim_core::glam::DAffine3>> ApplyTransform<G> for Line {
     }
 }
 
-impl StrokeColor for Line {
-    fn stroke_color(&self) -> AlphaColor<Srgb> {
-        self.stroke_rgba
-    }
-
-    fn set_stroke_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self
-    }
-
-    fn set_stroke_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.stroke_rgba = color;
-        self
-    }
-}
-
-impl From<Line> for VItem {
+impl From<Line> for VPath {
     fn from(value: Line) -> Self {
         let [p1, p2] = value.points_with_extrude();
-        VItem::from_vpoints(vec![p1, (p1 + p2) / 2., p2]).with(|item| {
-            item.set_stroke_color(value.stroke_rgba)
-                .set_stroke_width(value.stroke_width)
-                .discard()
-        })
-    }
-}
-
-impl Opacity for Line {
-    fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.set_stroke_opacity(opacity);
-        self
+        VPath::from_vpoints(vec![p1, (p1 + p2) / 2., p2])
     }
 }
 
 impl Lower for Line {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        VItem::from(self).lower(ctx);
+        VPath::from(self).lower(ctx);
     }
 }

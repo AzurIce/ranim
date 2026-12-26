@@ -25,14 +25,13 @@ pub fn pose_vs_morph(r: &mut RanimScene) {
     let angle = PI * 0.92;
     let total_secs = 3.2;
 
-    // Left: `Transformed<Square, Rigid>` interpolates rotation via quaternion slerp,
+    // Left: `Transformed<VStyled<Square>, Rigid>` interpolates rotation via quaternion slerp,
     // preserving side lengths and right angles throughout the turn.
     let mut rigid_sq = Square::new(2.0)
-        .with(|sq| {
-            sq.set_fill_color(manim::BLUE_C.with_alpha(0.65))
-                .set_stroke_color(manim::BLUE_B);
-            sq.stroke_width = 0.06;
-        })
+        .vstyled()
+        .with_fill_color(manim::BLUE_C.with_alpha(0.65))
+        .with_stroke_color(manim::BLUE_B)
+        .with_stroke_width(0.06)
         .transformed(Rigid::from_translation(dvec3(-2.6, -0.8, 0.0)));
     let rigid_target = rigid_sq.clone().with(|sq| {
         sq.transform = Rigid {
@@ -44,20 +43,18 @@ pub fn pose_vs_morph(r: &mut RanimScene) {
     // Right: `.bake()` writes points into world space; `Morph` linearly interpolates
     // each control point along a chord, visibly shrinking through the center.
     let mut baked_sq = Square::new(2.0)
-        .with(|sq| {
-            sq.set_fill_color(manim::ORANGE.with_alpha(0.65))
-                .set_stroke_color(manim::YELLOW_C);
-            sq.stroke_width = 0.06;
-        })
+        .vstyled()
+        .with_fill_color(manim::ORANGE.with_alpha(0.65))
+        .with_stroke_color(manim::YELLOW_C)
+        .with_stroke_width(0.06)
         .transformed(Rigid::from_translation(dvec3(2.6, -0.8, 0.0)))
         .map_inner(VItem::from)
         .bake();
     let baked_target = Square::new(2.0)
-        .with(|sq| {
-            sq.set_fill_color(manim::ORANGE.with_alpha(0.65))
-                .set_stroke_color(manim::YELLOW_C);
-            sq.stroke_width = 0.06;
-        })
+        .vstyled()
+        .with_fill_color(manim::ORANGE.with_alpha(0.65))
+        .with_stroke_color(manim::YELLOW_C)
+        .with_stroke_width(0.06)
         .transformed(Rigid {
             rotation: DQuat::from_rotation_z(angle),
             translation: dvec3(2.6, 0.8, 0.0),
@@ -98,17 +95,17 @@ pub fn pose_vs_morph(r: &mut RanimScene) {
 #[wasm_demo_doc]
 pub fn outer_vs_inner(r: &mut RanimScene) {
     let total_secs = 3.0;
-    let origin_dot = Circle::new(0.1).with(|c| {
-        c.set_fill_color(manim::GREY_B).set_stroke_opacity(0.0);
-    });
+    let origin_dot = Circle::new(0.1)
+        .vstyled()
+        .with_fill_color(manim::GREY_B)
+        .with_stroke_opacity(0.0);
 
     // Blue square: shifted to +X first, then composed on the OUTSIDE (`H * F`),
     // so rotating on Z orbits around the world origin.
     let mut outer_sq = Square::new(1.1)
-        .with(|sq| {
-            sq.set_fill_color(manim::TEAL_C.with_alpha(0.7))
-                .set_stroke_color(manim::TEAL_A);
-        })
+        .vstyled()
+        .with_fill_color(manim::TEAL_C.with_alpha(0.7))
+        .with_stroke_color(manim::TEAL_A)
         .transformed(Rigid::from_translation(dvec3(2.2, 0.0, 0.0)));
     let outer_end = outer_sq.clone().with(|sq| {
         sq.compose_outer(Rigid::from_rotation(DQuat::from_rotation_z(PI * 0.75)));
@@ -117,10 +114,9 @@ pub fn outer_vs_inner(r: &mut RanimScene) {
     // Coral square: shifted to -X first, then composed on the INSIDE (`F * H`),
     // so rotating on Z spins around its own local center at (-2.2, 0, 0).
     let mut inner_sq = Square::new(1.1)
-        .with(|sq| {
-            sq.set_fill_color(manim::RED_C.with_alpha(0.7))
-                .set_stroke_color(manim::RED_A);
-        })
+        .vstyled()
+        .with_fill_color(manim::RED_C.with_alpha(0.7))
+        .with_stroke_color(manim::RED_A)
         .transformed(Rigid::from_translation(dvec3(-2.2, 0.0, 0.0)));
     let inner_end = inner_sq.clone().with(|sq| {
         sq.compose_inner(Rigid::from_rotation(DQuat::from_rotation_z(PI * 0.75)));

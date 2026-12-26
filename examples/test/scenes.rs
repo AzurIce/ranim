@@ -30,9 +30,12 @@ fn test(r: &mut RanimScene) {
         x.perspective_blend = 1.0;
         x.pos = DVec3::Z * 5.0;
     });
-    let mut square = VItem::from(Square::new(4.0).with(|x| {
-        x.set_color(manim::BLUE_C).set_fill_opacity(0.5);
-    }));
+    let mut square = VItem::from(
+        Square::new(4.0)
+            .vstyled()
+            .with_color(manim::BLUE_C)
+            .with_fill_opacity(0.5),
+    );
     let mut content = seq![
         square
             .anim_mut(Morph::to(square.clone().with(|x| {

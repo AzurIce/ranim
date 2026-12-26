@@ -36,11 +36,10 @@ pub fn regular_polygon(r: &mut RanimScene) {
             let color = start_color.lerp(end_color, t, HueDirection::Increasing);
 
             RegularPolygon::new(sides, 0.0)
-                .with(|p| {
-                    p.set_stroke_color(color);
-                    p.stroke_width = 0.05;
-                    p.set_fill_color(color.with_alpha(0.08));
-                })
+                .vstyled()
+                .with_stroke_color(color)
+                .with_stroke_width(0.05)
+                .with_fill_color(color.with_alpha(0.08))
                 .transformed(Similarity::IDENTITY)
         })
         .collect::<Vec<_>>();
@@ -53,7 +52,7 @@ pub fn regular_polygon(r: &mut RanimScene) {
         .zip(radii.iter())
         .map(|(poly, &target_radius)| {
             poly.anim_mut(Morph::to(poly.clone().with(|p| {
-                p.inner.radius = target_radius;
+                p.inner.inner.radius = target_radius;
             })))
             .with_rate_func(smooth)
         })
@@ -94,7 +93,7 @@ pub fn regular_polygon(r: &mut RanimScene) {
         .rev()
         .map(|poly| {
             poly.anim_mut(Morph::to(poly.clone().with(|p| {
-                p.inner.radius = 0.0;
+                p.inner.inner.radius = 0.0;
             })))
             .with_rate_func(smooth)
         })

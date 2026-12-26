@@ -17,17 +17,11 @@ use ranim::{
 
 #[scene]
 pub fn hello_ranim(r: &mut RanimScene) {
-    let mut square = Square::new(2.0).with(|square| {
-        square.set_color(manim::BLUE_C);
-    });
+    let mut square = Square::new(2.0).vstyled().with_color(manim::BLUE_C);
 
     let mut content = seq![square.anim_mut(FadeIn).with_rate_func(smooth)];
 
-    let mut circle: VItem = Circle::new(2.0)
-        .with(|circle| {
-            circle.set_color(manim::RED_C);
-        })
-        .into();
+    let mut circle: VItem = Circle::new(2.0).vstyled().with_color(manim::RED_C).into();
     circle.with_origin(AabbPoint::CENTER, |x| {
         x.rotate_on_z(PI / 4.0 + PI);
     });
