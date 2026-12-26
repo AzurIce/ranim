@@ -28,6 +28,8 @@ pub mod bubble_sort;
 pub mod cloth_wrap;
 #[path = "composable_choreography/scenes.rs"]
 pub mod composable_choreography;
+#[path = "dashed_stroke/scenes.rs"]
+pub mod dashed_stroke;
 #[path = "ellipse/scenes.rs"]
 pub mod ellipse;
 #[path = "extract_vitem_visualize/scenes.rs"]

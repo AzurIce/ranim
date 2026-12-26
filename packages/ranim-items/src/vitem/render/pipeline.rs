@@ -40,11 +40,14 @@ pub(crate) fn prepare_vitems(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute(
     mut render: RenderContext,
     ctx: Res<WgpuContext>,
     shaders: Res<ShaderRegistry>,
     pipelines: Res<PipelinesPool>,
+    resolution: Res<ResolutionInfo>,
+    viewport: Res<ViewportGpuPacket>,
     merged: Res<VItemsBuffer>,
     profiler: Res<RenderProfiler>,
 ) {
@@ -59,9 +62,15 @@ pub(crate) fn compute(
         });
     profiler.scope_pass("vitem::compute", &mut pass, |pass| {
         let pipeline = pipelines.get_or_init_with(|| VItemComputePipeline::new(&ctx, &shaders));
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, merged.compute_bind_group.as_ref().unwrap(), &[]);
+        pass.set_bind_group(0, resolution.bind_group(), &[]);
+        pass.set_bind_group(1, viewport.bind_group(), &[]);
+        pass.set_bind_group(2, merged.compute_bind_group.as_ref().unwrap(), &[]);
+        pass.set_pipeline(&pipeline.points_pipeline);
         pass.dispatch_workgroups(merged.total_points().div_ceil(256), 1, 1);
+        if merged.has_any_dashed() {
+            pass.set_pipeline(&pipeline.arc_lengths_pipeline);
+            pass.dispatch_workgroups(merged.item_count().div_ceil(64), 1, 1);
+        }
     });
 }
 
@@ -162,13 +171,14 @@ pub(crate) fn color(
 // MARK: Compute pipeline
 
 pub struct VItemComputePipeline {
-    pipeline: wgpu::ComputePipeline,
+    points_pipeline: wgpu::ComputePipeline,
+    arc_lengths_pipeline: wgpu::ComputePipeline,
 }
 
 impl Deref for VItemComputePipeline {
     type Target = wgpu::ComputePipeline;
     fn deref(&self) -> &Self::Target {
-        &self.pipeline
+        &self.points_pipeline
     }
 }
 
@@ -183,20 +193,37 @@ impl VItemComputePipeline {
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("VItem Compute Pipeline Layout"),
-                bind_group_layouts: &[Some(&VItemsBuffer::compute_bind_group_layout(ctx))],
+                bind_group_layouts: &[
+                    Some(&ResolutionInfo::create_bind_group_layout(ctx)),
+                    Some(&ViewportBindGroup::bind_group_layout(ctx)),
+                    Some(&VItemsBuffer::compute_bind_group_layout(ctx)),
+                ],
                 immediate_size: 0,
             });
-        let pipeline = ctx
-            .device
-            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("VItem Compute Pipeline"),
-                layout: Some(&layout),
-                module,
-                entry_point: Some("cs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
-            });
-        Self { pipeline }
+        let points_pipeline =
+            ctx.device
+                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("VItem Compute Points Pipeline"),
+                    layout: Some(&layout),
+                    module,
+                    entry_point: Some("cs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    cache: None,
+                });
+        let arc_lengths_pipeline =
+            ctx.device
+                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("VItem Compute Arc Lengths Pipeline"),
+                    layout: Some(&layout),
+                    module,
+                    entry_point: Some("cs_arc_lengths"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    cache: None,
+                });
+        Self {
+            points_pipeline,
+            arc_lengths_pipeline,
+        }
     }
 }
 
