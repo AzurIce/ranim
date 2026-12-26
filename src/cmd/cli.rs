@@ -9,7 +9,7 @@ use tracing::{error, info};
 use crate::{App, AppExt, Output, RanimApp, Scene, app::render_setup_of};
 
 use super::inspect::{self, InspectCommand};
-use super::render::{StillFrame, render_still};
+use super::render::{StillFrame, StillRequest, render_stills};
 
 /// Initialize tracing logging for a project binary.
 ///
@@ -141,15 +141,35 @@ pub fn preview_command(app: RanimApp, scene_name: Option<&str>) -> Result<()> {
 }
 
 #[derive(Args, Debug)]
-#[group(id = "still", multiple = false)]
+#[group(id = "still", multiple = true)]
 struct FrameSelector {
-    /// Render a PNG at this exact scene time in seconds
-    #[arg(long, value_name = "SECONDS")]
-    at: Option<f64>,
+    /// Render PNG(s) at exact scene time(s) in seconds (repeatable or comma-separated)
+    #[arg(long, value_name = "SECONDS", value_delimiter = ',')]
+    at: Vec<f64>,
 
-    /// Render a PNG of this zero-based frame of the default 60 fps export
-    #[arg(long, value_name = "INDEX")]
-    frame: Option<u64>,
+    /// Render PNG(s) of zero-based frame(s) of the default 60 fps export (repeatable or comma-separated)
+    #[arg(long, value_name = "INDEX", value_delimiter = ',')]
+    frame: Vec<u64>,
+
+    /// Render PNG(s) for every `TimeMark::Capture` registered on the scene timeline
+    #[arg(long)]
+    marks: bool,
+}
+
+impl FrameSelector {
+    fn is_still(&self) -> bool {
+        !self.at.is_empty() || !self.frame.is_empty() || self.marks
+    }
+
+    fn into_request(self) -> StillRequest {
+        let mut frames = Vec::with_capacity(self.at.len() + self.frame.len());
+        frames.extend(self.at.into_iter().map(StillFrame::Time));
+        frames.extend(self.frame.into_iter().map(StillFrame::Index));
+        StillRequest {
+            frames,
+            marks: self.marks,
+        }
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -170,7 +190,10 @@ enum Commands {
         #[arg(long, default_value_t = 2)]
         buffer_count: usize,
     },
-    /// Render a scene at 1920x1080 as a 60 fps video or a single PNG
+    /// Render a scene at 1920x1080 as a 60 fps video, or export PNG still(s)
+    ///
+    /// Combine `--at`, `--frame`, and `--marks` to batch-render multiple PNGs
+    /// in a single GPU pass.
     Render {
         /// Scene name to render
         scene: String,
@@ -178,7 +201,7 @@ enum Commands {
         #[command(flatten)]
         selector: FrameSelector,
 
-        /// PNG path (defaults to a file named for the scene and position under ./output)
+        /// Output PNG path (single `--at`/`--frame`) or output directory (multiple stills or `--marks`; defaults to ./output)
         #[arg(short, long, value_name = "PATH", requires = "still")]
         output: Option<PathBuf>,
 
@@ -217,18 +240,17 @@ impl ProjectCli {
                 output,
                 buffer_count,
             } => {
-                let frame = selector
-                    .at
-                    .map(StillFrame::Time)
-                    .or_else(|| selector.frame.map(StillFrame::Index));
-                if let Some(frame) = frame {
+                if selector.is_still() {
                     let scene = select_scene(&app, Some(&scene))?;
                     let settings = Output::default();
-                    let path = output.unwrap_or_else(|| {
-                        PathBuf::from(&settings.dir).join(frame.filename(&scene.name))
-                    });
-                    render_still(&scene, &render_setup_of(&app), &settings, frame, &path)?;
-                    println!("{}", path.display());
+                    let request = selector.into_request();
+                    render_stills(
+                        &scene,
+                        &render_setup_of(&app),
+                        &settings,
+                        &request,
+                        output.as_deref(),
+                    )?;
                     Ok(())
                 } else {
                     render_command(&app, &scene, buffer_count)
@@ -336,7 +358,6 @@ mod tests {
 
         assert!(parse(&["demo", "render", "intro", "--frame", "0", "-o", "frame.png"]).is_ok());
         assert!(parse(&["demo", "render", "intro", "--at", "1.25"]).is_ok());
-        assert!(parse(&["demo", "render", "intro", "--frame", "0", "--at", "1.25"]).is_err());
         assert!(parse(&["demo", "render", "intro", "-o", "frame.png"]).is_err());
 
         #[cfg(feature = "cmd-preview")]
@@ -356,5 +377,102 @@ mod tests {
                 }
             }
         ));
+    }
+
+    #[test]
+    fn cli_parses_render_still_selectors() {
+        let parse_render = |args: &[&str]| match ProjectCli::try_parse_from(args) {
+            Ok(ProjectCli {
+                command:
+                    Commands::Render {
+                        selector, output, ..
+                    },
+            }) => Ok((selector.into_request(), output)),
+            Ok(other) => panic!("expected render command, got {other:?}"),
+            Err(err) => Err(err),
+        };
+
+        // Single --at
+        let (req, out) = parse_render(&["demo", "render", "intro", "--at", "1.25"]).unwrap();
+        assert_eq!(req.frames, vec![StillFrame::Time(1.25)]);
+        assert!(!req.marks);
+        assert_eq!(out, None);
+
+        // Multi --at: comma-separated, repeated, and mixed
+        let (req, out) = parse_render(&[
+            "demo", "render", "intro", "--at", "0.5,1.25", "--at", "2.0", "-o", "shots/",
+        ])
+        .unwrap();
+        assert_eq!(
+            req.frames,
+            vec![
+                StillFrame::Time(0.5),
+                StillFrame::Time(1.25),
+                StillFrame::Time(2.0),
+            ]
+        );
+        assert!(!req.marks);
+        assert_eq!(out, Some(PathBuf::from("shots/")));
+
+        // Multi --frame: comma-separated and repeated
+        let (req, _) = parse_render(&[
+            "demo", "render", "intro", "--frame", "0,30", "--frame", "60",
+        ])
+        .unwrap();
+        assert_eq!(
+            req.frames,
+            vec![
+                StillFrame::Index(0),
+                StillFrame::Index(30),
+                StillFrame::Index(60),
+            ]
+        );
+        assert!(!req.marks);
+
+        // --marks alone and combined with --at / --frame
+        let (req, out) =
+            parse_render(&["demo", "render", "intro", "--marks", "-o", "captures"]).unwrap();
+        assert!(req.frames.is_empty());
+        assert!(req.marks);
+        assert_eq!(out, Some(PathBuf::from("captures")));
+
+        let (req, _) = parse_render(&[
+            "demo", "render", "intro", "--at", "1.0", "--frame", "30", "--marks",
+        ])
+        .unwrap();
+        assert_eq!(
+            req.frames,
+            vec![StillFrame::Time(1.0), StillFrame::Index(30)]
+        );
+        assert!(req.marks);
+
+        // --buffer-count conflicts with any still selector
+        assert!(
+            parse_render(&[
+                "demo",
+                "render",
+                "intro",
+                "--at",
+                "1.0",
+                "--buffer-count",
+                "4"
+            ])
+            .is_err()
+        );
+        assert!(
+            parse_render(&[
+                "demo",
+                "render",
+                "intro",
+                "--frame",
+                "0",
+                "--buffer-count",
+                "4"
+            ])
+            .is_err()
+        );
+        assert!(
+            parse_render(&["demo", "render", "intro", "--marks", "--buffer-count", "4"]).is_err()
+        );
     }
 }

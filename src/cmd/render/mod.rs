@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 
 use crate::cmd::render::file_writer::OutputFormatExt;
 use crate::{Output, Scene, SceneConstructor};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use bevy_app::SubApp;
 use file_writer::{FileWriter, FileWriterBuilder};
 use indicatif::{ProgressState, ProgressStyle};
@@ -11,10 +11,10 @@ use ranim_core::color::{self, LinearSrgb};
 use ranim_core::{SceneEvaluator, TimeMark, frame::EvaluatedFrame};
 use ranim_render::resource::RenderTextures;
 use ranim_render::{RenderAppExt, RenderSetup, build_render_app, utils::WgpuContext};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use std::time::Instant;
-use tracing::{Span, info, instrument, trace};
+use tracing::{Span, info, instrument, trace, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 pub(crate) mod audio;
@@ -176,15 +176,38 @@ pub fn render_scene_job(
 }
 
 /// A position on the scene timeline or in the exported video.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum StillFrame {
     Time(f64),
     Index(u64),
 }
 
+/// A batch of still PNGs to render from one scene build and GPU context.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct StillRequest {
+    pub(super) frames: Vec<StillFrame>,
+    pub(super) marks: bool,
+}
+
+impl StillRequest {
+    fn is_single_frame(&self) -> bool {
+        !self.marks && self.frames.len() == 1
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ResolvedStill {
+    sec: f64,
+    path: PathBuf,
+}
+
 impl StillFrame {
     pub(super) fn filename(&self, scene: &str) -> String {
         match self {
-            Self::Time(sec) => format!("{scene}_at_{sec}s.png"),
+            Self::Time(sec) => {
+                let sec = normalize_zero(*sec);
+                format!("{scene}_at_{sec}s.png")
+            }
             Self::Index(frame) => format!("{scene}_frame_{frame:04}.png"),
         }
     }
@@ -196,7 +219,7 @@ impl StillFrame {
                     (0.0..=total_secs).contains(&sec) && sec.is_finite(),
                     "expected a finite time between 0 and {total_secs} seconds, got {sec}"
                 );
-                Ok(sec)
+                Ok(normalize_zero(sec))
             }
             Self::Index(index) => {
                 let count = frame_count(total_secs, fps);
@@ -208,6 +231,135 @@ impl StillFrame {
             }
         }
     }
+}
+
+fn normalize_zero(sec: f64) -> f64 {
+    if sec == 0.0 { 0.0 } else { sec }
+}
+
+fn has_png_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+}
+
+fn ends_with_path_separator(path: &Path) -> bool {
+    path.as_os_str()
+        .to_str()
+        .is_some_and(|s| s.ends_with(std::path::is_separator))
+}
+
+fn is_dir_hint(path: &Path) -> bool {
+    path.is_dir() || ends_with_path_separator(path)
+}
+
+fn resolve_capture_path(base_dir: &Path, filename: &str) -> Result<PathBuf> {
+    ensure!(
+        !filename.is_empty(),
+        "capture mark filename cannot be empty"
+    );
+    let mut relative = PathBuf::new();
+    for component in Path::new(filename).components() {
+        match component {
+            Component::Normal(part) => relative.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                bail!("capture mark path `{filename}` must not contain parent directory (`..`)")
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                bail!("capture mark path `{filename}` must be relative, not absolute")
+            }
+        }
+    }
+    ensure!(
+        !relative.as_os_str().is_empty(),
+        "capture mark filename `{filename}` resolves to an empty path"
+    );
+    Ok(base_dir.join(relative))
+}
+
+fn resolve_still_targets(
+    scene_name: &str,
+    total_secs: f64,
+    fps: u32,
+    time_marks: &[(f64, TimeMark)],
+    request: &StillRequest,
+    output: Option<&Path>,
+    default_dir: &Path,
+) -> Result<Vec<ResolvedStill>> {
+    ensure!(
+        request.marks || !request.frames.is_empty(),
+        "expected at least one of `--at`, `--frame`, or `--marks`"
+    );
+
+    if request.is_single_frame() {
+        let frame = request.frames[0];
+        let sec = frame.seconds(total_secs, fps)?;
+        let path = match output {
+            None => default_dir.join(frame.filename(scene_name)),
+            Some(out) => {
+                ensure!(!out.as_os_str().is_empty(), "output path cannot be empty");
+                if is_dir_hint(out) {
+                    out.join(frame.filename(scene_name))
+                } else if has_png_extension(out) {
+                    out.to_path_buf()
+                } else if out.extension().is_none() {
+                    out.join(frame.filename(scene_name))
+                } else {
+                    bail!(
+                        "expected a .png file path or output directory, got {}",
+                        out.display()
+                    );
+                }
+            }
+        };
+        return Ok(vec![ResolvedStill { sec, path }]);
+    }
+
+    let out_dir = match output {
+        None => default_dir.to_path_buf(),
+        Some(out) => {
+            ensure!(
+                !out.as_os_str().is_empty(),
+                "output directory path cannot be empty"
+            );
+            if !is_dir_hint(out) && has_png_extension(out) {
+                bail!(
+                    "rendering multiple frames or `--marks` requires `-o/--output` to be a directory, got PNG file path {}",
+                    out.display()
+                );
+            }
+            if out.is_file() {
+                bail!(
+                    "rendering multiple frames or `--marks` requires `-o/--output` to be a directory, got existing file {}",
+                    out.display()
+                );
+            }
+            out.to_path_buf()
+        }
+    };
+
+    let mut targets =
+        Vec::with_capacity(request.frames.len() + usize::from(request.marks) * time_marks.len());
+    for frame in &request.frames {
+        let sec = frame.seconds(total_secs, fps)?;
+        let path = out_dir.join(frame.filename(scene_name));
+        targets.push(ResolvedStill { sec, path });
+    }
+    if request.marks {
+        for (sec, mark) in time_marks {
+            let TimeMark::Capture(filename) = mark;
+            ensure!(
+                sec.is_finite() && *sec >= 0.0,
+                "capture mark `{filename}` has invalid timestamp {sec}"
+            );
+            let path = resolve_capture_path(&out_dir, filename)?;
+            targets.push(ResolvedStill {
+                sec: normalize_zero(*sec),
+                path,
+            });
+        }
+    }
+    Ok(targets)
 }
 
 // Keep frame indices identical to the video and its numbered PNG sequence.
@@ -226,26 +378,46 @@ fn frame_seconds(index: u64, total_secs: f64, fps: u32) -> f64 {
     (index as f64 / f64::from(fps)).min(total_secs)
 }
 
-pub(super) fn render_still(
+pub(super) fn render_stills(
     scene: &Scene,
     setup: &RenderSetup,
     output: &Output,
-    frame: StillFrame,
-    path: &Path,
-) -> Result<()> {
-    ensure!(
-        path.extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
-        "expected a .png output path, got {}",
-        path.display()
-    );
+    request: &StillRequest,
+    output_path: Option<&Path>,
+) -> Result<Vec<PathBuf>> {
     let timeline = scene.build_scene();
-    let sec = frame.seconds(timeline.total_secs(), output.fps)?;
-    let mut store = EvaluatedFrame::default();
-    timeline.eval_at_sec(sec, &mut store);
+    let targets = resolve_still_targets(
+        &scene.name,
+        timeline.total_secs(),
+        output.fps,
+        timeline.time_marks(),
+        request,
+        output_path,
+        Path::new(&output.dir),
+    )?;
+
+    if request.marks && timeline.time_marks().is_empty() {
+        if targets.is_empty() {
+            warn!(
+                "scene {:?} has no `TimeMark::Capture` marks; nothing to render",
+                scene.name
+            );
+            return Ok(Vec::new());
+        }
+        warn!("scene {:?} has no `TimeMark::Capture` marks", scene.name);
+    }
+
     let mut worker = RenderWorker::new(scene, setup, output, 1);
-    worker.render_store(&mut store);
-    worker.save_image(0, path)
+    let mut store = EvaluatedFrame::default();
+    let mut written = Vec::with_capacity(targets.len());
+    for target in targets {
+        timeline.eval_at_sec(target.sec, &mut store);
+        worker.render_store(&mut store);
+        worker.save_image(0, &target.path)?;
+        println!("{}", target.path.display());
+        written.push(target.path);
+    }
+    Ok(written)
 }
 
 /// Default logic grid resolution (Hz), per the time model design.
@@ -723,7 +895,17 @@ pub fn download_ffmpeg(target_dir: impl AsRef<Path>) -> Result<PathBuf, anyhow::
 
 #[cfg(test)]
 mod tests {
-    use super::{StillFrame, render_output_basename};
+    use std::path::{Path, PathBuf};
+
+    use ranim_core::TimeMark;
+
+    use crate::{Output, Scene};
+    use ranim_render::RenderSetup;
+
+    use super::{
+        ResolvedStill, StillFrame, StillRequest, render_output_basename, render_stills,
+        resolve_capture_path, resolve_still_targets,
+    };
 
     #[test]
     fn still_positions_match_export_boundaries() {
@@ -741,6 +923,208 @@ mod tests {
         for invalid in [-0.1, 1.01, f64::NAN, f64::INFINITY] {
             assert!(at(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn resolve_still_targets_handles_single_multi_and_marks() {
+        let default_dir = Path::new("./output");
+        let marks = vec![
+            (0.25, TimeMark::Capture("preview.png".to_string())),
+            (0.75, TimeMark::Capture("nested/final.png".to_string())),
+        ];
+
+        // Single frame accepts explicit .png path, directory, or default directory.
+        let single = StillRequest {
+            frames: vec![StillFrame::Time(0.5)],
+            marks: false,
+        };
+        assert_eq!(
+            resolve_still_targets(
+                "intro",
+                1.0,
+                4,
+                &[],
+                &single,
+                Some(Path::new("out.png")),
+                default_dir
+            )
+            .unwrap(),
+            vec![ResolvedStill {
+                sec: 0.5,
+                path: PathBuf::from("out.png"),
+            }]
+        );
+        assert_eq!(
+            resolve_still_targets(
+                "intro",
+                1.0,
+                4,
+                &[],
+                &single,
+                Some(Path::new("out_dir/")),
+                default_dir
+            )
+            .unwrap(),
+            vec![ResolvedStill {
+                sec: 0.5,
+                path: PathBuf::from("out_dir/intro_at_0.5s.png"),
+            }]
+        );
+        assert_eq!(
+            resolve_still_targets("intro", 1.0, 4, &[], &single, None, default_dir).unwrap(),
+            vec![ResolvedStill {
+                sec: 0.5,
+                path: PathBuf::from("./output/intro_at_0.5s.png"),
+            }]
+        );
+        assert!(
+            resolve_still_targets(
+                "intro",
+                1.0,
+                4,
+                &[],
+                &single,
+                Some(Path::new("out.jpg")),
+                default_dir
+            )
+            .is_err()
+        );
+
+        // Multi-frame rejects .png file path and writes into directory otherwise.
+        let multi = StillRequest {
+            frames: vec![StillFrame::Time(0.5), StillFrame::Index(3)],
+            marks: false,
+        };
+        let err = resolve_still_targets(
+            "intro",
+            1.0,
+            4,
+            &[],
+            &multi,
+            Some(Path::new("out.png")),
+            default_dir,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("directory"));
+        assert_eq!(
+            resolve_still_targets(
+                "intro",
+                1.0,
+                4,
+                &[],
+                &multi,
+                Some(Path::new("out_dir/")),
+                default_dir
+            )
+            .unwrap(),
+            vec![
+                ResolvedStill {
+                    sec: 0.5,
+                    path: PathBuf::from("out_dir/intro_at_0.5s.png"),
+                },
+                ResolvedStill {
+                    sec: 0.75,
+                    path: PathBuf::from("out_dir/intro_frame_0003.png"),
+                },
+            ]
+        );
+
+        // Out-of-range item fails the whole batch up front.
+        let out_of_range = StillRequest {
+            frames: vec![StillFrame::Time(0.5), StillFrame::Index(4)],
+            marks: false,
+        };
+        assert!(
+            resolve_still_targets("intro", 1.0, 4, &[], &out_of_range, None, default_dir).is_err()
+        );
+
+        // --marks always treats -o as a directory (even with 1 mark) and resolves capture filenames.
+        let marks_only = StillRequest {
+            frames: vec![],
+            marks: true,
+        };
+        assert!(
+            resolve_still_targets(
+                "intro",
+                1.0,
+                4,
+                &marks[..1],
+                &marks_only,
+                Some(Path::new("out.png")),
+                default_dir,
+            )
+            .is_err()
+        );
+        assert_eq!(
+            resolve_still_targets(
+                "intro",
+                1.0,
+                4,
+                &marks,
+                &marks_only,
+                Some(Path::new("shots")),
+                default_dir,
+            )
+            .unwrap(),
+            vec![
+                ResolvedStill {
+                    sec: 0.25,
+                    path: PathBuf::from("shots/preview.png"),
+                },
+                ResolvedStill {
+                    sec: 0.75,
+                    path: PathBuf::from("shots/nested/final.png"),
+                },
+            ]
+        );
+        assert!(
+            resolve_still_targets("intro", 1.0, 4, &[], &marks_only, None, default_dir)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn resolve_capture_path_rejects_traversal_and_absolute_paths() {
+        let base = Path::new("shots");
+        assert_eq!(
+            resolve_capture_path(base, "preview.png").unwrap(),
+            PathBuf::from("shots/preview.png")
+        );
+        assert_eq!(
+            resolve_capture_path(base, "./sub/preview.png").unwrap(),
+            PathBuf::from("shots/sub/preview.png")
+        );
+        for invalid in [
+            "",
+            ".",
+            "../escape.png",
+            "sub/../../escape.png",
+            "/etc/passwd.png",
+        ] {
+            assert!(
+                resolve_capture_path(base, invalid).is_err(),
+                "expected `{invalid}` to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn render_stills_marks_without_captures_returns_empty_without_gpu() {
+        let scene = Scene::new("empty", |_: &mut crate::RanimScene| {});
+        let request = StillRequest {
+            frames: vec![],
+            marks: true,
+        };
+        let written = render_stills(
+            &scene,
+            &RenderSetup::new(|_| {}),
+            &Output::default(),
+            &request,
+            None,
+        )
+        .unwrap();
+        assert!(written.is_empty());
     }
 
     #[test]
