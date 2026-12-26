@@ -18,6 +18,7 @@
 //! ```
 
 #![warn(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod collector;
 mod glyph_cache;
@@ -47,6 +48,7 @@ use typst_layout::PagedDocument;
 
 pub use crate::glyph_cache::GlyphCacheStats;
 pub use crate::world::{FontRegistry, SingleSourceWorld};
+pub use typst::text::{FontStretch, FontStyle, FontVariant, FontWeight};
 
 const DEFAULT_COMPILE_CACHE_CAPACITY: usize = 256;
 
@@ -666,6 +668,7 @@ mod tests {
         assert_eq!(count_node_paths(&page.nodes), page.paths.len());
     }
 
+    #[cfg(feature = "embedded-fonts")]
     #[test]
     fn registers_custom_font_bytes_in_isolated_registry() {
         let compiler = TypstCompiler::with_fonts(FontRegistry::empty());
