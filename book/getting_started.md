@@ -12,13 +12,9 @@ use ranim::{
 #[scene]
 #[output]
 fn hello_ranim(r: &mut RanimScene) {
-    let square = Square::new(2.0).with(|x| {
-        x.set_color(manim::BLUE_C);
-    });
+    let square = Square::new(2.0).vstyled().with_color(manim::BLUE_C);
 
-    let circle = Circle::new(2.0).with(|x| {
-        x.set_color(manim::RED_C);
-    });
+    let circle = Circle::new(2.0).vstyled().with_color(manim::RED_C);
 
     r.play(square.show());
     r.play(circle.show().with_duration(2.0));
@@ -53,8 +49,9 @@ Ranim 引擎的扩展与资源组织基于 Bevy 的 App，并通过 `AppExt` tra
 - `render <scene>`：渲染场景
 - `inspect`：// TODO: 补全
 
-`with` 来自 prelude 中的 `With` trait：接管一个值，将它的可变引用传入闭包，
-执行闭包后返回修改后的值。这里先创建物件，再在闭包中设置颜色。
+几何原语（如 `Square`、`Circle`）本身只存纯几何参数；调用 prelude 中的 `.vstyled()`
+为其套上样式包装 `VStyled<T>` 后，即可链式调用 `.with_color(...)` / `.with_fill_color(...)` /
+`.with_stroke_width(...)` 等方法（也可用 `With` trait 的 `.with(|x| ...)` 做就地修改）。
 
 Ranim 用树组织动画：叶节点产生物件状态，组合节点安排子动画的时间。
 定义树中的节点是 `AnimDefNode`，播放前会从定义构建用于求值的 `AnimNode`。
@@ -76,13 +73,9 @@ AnimStack
 #[scene]
 #[output]
 fn hello_ranim(r: &mut RanimScene) {
-    let square = Square::new(2.0).with(|x| {
-        x.set_color(manim::BLUE_C);
-    });
+    let square = Square::new(2.0).vstyled().with_color(manim::BLUE_C);
 
-    let circle = Circle::new(2.0).with(|x| {
-        x.set_color(manim::RED_C);
-    });
+    let circle = Circle::new(2.0).vstyled().with_color(manim::RED_C);
 
     let mut content = AnimSequence::new();
 
@@ -157,7 +150,7 @@ ranim = "0.3"
 `ranim::prelude::*` 覆盖日常作者 API：`AnimDef` / `AnimDefNode`、`AnimRecipe` /
 `AnimWriteBack`、`Eval` / `Unplaced` / `PlaybackExt`，`AnimSequence` / `AnimStack` / `AnimLagged` 与
 `seq!` / `stack!` / `lagged!`，`Pure` / `Iterative` / `Static`，`Sound` /
-`AudioClip`，以及 `RanimScene` / `TimeMark` / `App` / `AppExt` / `Plugin`。
+`AudioClip`，`VStyle` / `VStyled` / `VStyledExt` 与 `MStyle` / `MStyled` / `MStyledExt`，以及 `RanimScene` / `TimeMark` / `App` / `AppExt` / `Plugin`。
 
 以下类型有意**不**放进 prelude，需要时显式导入：
 

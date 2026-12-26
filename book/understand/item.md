@@ -62,9 +62,12 @@ pub struct LabeledPin {
 
 impl LabeledPin {
     pub fn new(height: f64) -> Self {
-        let head = VItem::from(Circle::new(0.25).with(|c| {
-            c.set_color(manim::RED_C).set_fill_opacity(0.8);
-        }))
+        let head = VItem::from(
+            Circle::new(0.25)
+                .vstyled()
+                .with_color(manim::RED_C)
+                .with_fill_opacity(0.8),
+        )
         .with(|v| {
             v.shift(ranim::glam::DVec3::Y * height);
         });

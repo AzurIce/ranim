@@ -57,8 +57,8 @@ render_app.render_frame(&mut render_textures, clear_color, &mut frame);
 | 插件 | 注册的默认帧输入类型 | 安装的 GPU 管线与系统 |
 |---|---|---|
 | `CameraFramePlugin` | `CameraFrame` | `Prepare` 阶段计算视图/投影矩阵与深度偏置步长，更新 `ViewportGpuPacket` |
-| `VItemPlugin` | `VItem`、`Vec<VItem>`、全部 `geometry` 原语、`SvgItem`，以及 `typst` 下的 `TextItem` / `TypstText` | `VItemsBuffer`；`Prepare` 合并上传；`ViewPhase::{Compute, Depth, Color}` SDF 矢量管线 |
-| `MeshItemPlugin` | `MeshItem`、`Surface`、`Sphere` | `MeshItemsBuffer`；`Prepare` 合并上传；`ViewPhase::{Depth, Color}` 3D 网格管线 |
+| `VItemPlugin` | `VPath`、`VStyle`（涵盖 `VItem`、全部 `geometry` 原语、`VStyled<T>`、`SvgItem`、`TextItem`、`TypstText`） | `VItemsBuffer`；`Prepare` 合并上传；`ViewPhase::{Compute, Depth, Color}` SDF 矢量管线 |
+| `MeshItemPlugin` | `Mesh`、`MStyle`（涵盖 `MeshItem`、`MStyled<T>`、`Surface`、`Sphere`） | `MeshItemsBuffer`；`Prepare` 合并上传；`ViewPhase::{Depth, Color}` 3D 网格管线 |
 
 > [!WARNING]
 > `RanimItemsPlugin` 与上述三个单件插件在同一个渲染 `SubApp` 中互斥（Bevy 默认要求同一 Plugin 类型唯一，重复添加会 panic）。自定义 `RenderSetup` 时，要么直接添加 `RanimItemsPlugin` 再追加额外的 `ExtractPlugin<T>`，要么只按需挑选单件插件。
@@ -69,4 +69,4 @@ render_app.render_frame(&mut render_textures, clear_color, &mut frame);
 
 - **[EvaluatedFrame 与值级 Extract](./extract.md)**：帧批次存储、递归值级提取、`ExtractContext` 实体持久化与 `ExtractPlugin<T>` 的精确类型注册规则。
 - **[Schedule 渲染管线与自定义扩展](./schedule.md)**：`RenderSchedule` 与 8 阶段 `ViewPhase` 的完整生命周期、渲染世界内置资源、`ShaderRegistry`（WESL）着色器扩展，以及光照 / 透射 / 后处理三轴扩展指南。
-- **[内置管线剖析：RenderVItem](./vitem.md)** 与 **[RenderMeshItem](./mesh_item.md)**：剖析内置矢量与三维网格插件是如何构建在这套 Schedule 之上的。
+- **[内置管线剖析：`RenderVPath` 与 `RenderVStyle`](./vitem.md)** 与 **[`RenderMesh` 与 `RenderMStyle`](./mesh_item.md)**：剖析内置矢量与三维网格插件是如何构建在这套 Schedule 之上的。

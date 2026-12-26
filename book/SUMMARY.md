@@ -17,8 +17,8 @@
 - [Render：求值帧、提取与 Schedule 管线](./understand/render/README.md)
     - [EvaluatedFrame 与值级 Extract](./understand/render/extract.md)
     - [Schedule 渲染管线与自定义扩展](./understand/render/schedule.md)
-    - [内置管线剖析：RenderVItem](./understand/render/vitem.md)
-    - [内置管线剖析：RenderMeshItem](./understand/render/mesh_item.md)
+    - [内置管线剖析：RenderVPath / RenderVStyle](./understand/render/vitem.md)
+    - [内置管线剖析：RenderMesh / RenderMStyle](./understand/render/mesh_item.md)
 
 # 内置库参考
 

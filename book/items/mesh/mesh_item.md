@@ -1,20 +1,30 @@
-# `MeshItem`
+# `MeshItem`（`Mesh` + `MStyled<T>`）
 
-`ranim_items::mesh::MeshItem` 是三维网格族的通用表示。它的顶点、颜色与法线数组都包裹在 `PointVec` 中以支持不同顶点数网格之间的自动对齐（`Alignable`）与插值（`Interpolatable`）：
+网格族与矢量族对称地将纯几何与样式拆分为 `Mesh`、`MStyle`、`MStyled<T>`，并保留 `pub type MeshItem = MStyled<Mesh>` 作为便捷别名。`Mesh` 中的顶点、法线、UV 以及 `MStyle::colors` 均使用 `PointVec<T>(SmallVec<[T; 1]>)`（统一纯色 `len == 1` 栈上内联零堆分配，逐顶点色自动按顶点数对齐/展开），支持不同顶点数网格之间的自动对齐（`Alignable`）与插值（`Interpolatable`）：
 
 ```rust
-pub struct MeshItem {
+pub struct Mesh {
     /// 局部空间顶点坐标
     pub points: PointVec<DVec3>,
     /// 三角形索引（每 3 个下标构成一个面片）
     pub triangle_indices: Vec<u32>,
-    /// 逐顶点 RGBA 颜色
-    pub vertex_colors: PointVec<Rgba>,
     /// 逐顶点平滑法线；全零时自动回退为 flat shading
     pub vertex_normals: PointVec<DVec3>,
     /// 逐顶点纹理坐标（[0, 1] x [0, 1] 约定；Surface 与 glTF 导入会自动填充）
     pub vertex_uvs: PointVec<DVec2>,
 }
+
+pub struct MStyle {
+    /// 统一（len == 1 内联）或逐顶点 RGBA 颜色
+    pub colors: PointVec<Rgba>,
+}
+
+pub struct MStyled<T> {
+    pub inner: T,
+    pub style: MStyle,
+}
+
+pub type MeshItem = MStyled<Mesh>;
 ```
 
 ## 1. 构造与网格辅助函数
