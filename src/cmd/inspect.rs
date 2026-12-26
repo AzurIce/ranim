@@ -964,6 +964,7 @@ mod tests {
             fill_rgbas: vec![Vec4::new(1.0, 1.0, 1.0, 1.0).into()].into(),
             stroke_rgbas: vec![Vec4::new(0.0, 0.0, 0.0, 1.0).into()].into(),
             stroke_widths: vec![0.0.into()].into(),
+            stroke_width_unit: ranim_core::components::width::StrokeWidthUnit::World,
             normal: None,
         };
 

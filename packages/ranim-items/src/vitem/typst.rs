@@ -512,6 +512,16 @@ impl StrokeWidth for TypstText {
         self.vitems.set_stroke_width(width);
         self
     }
+    fn stroke_width_unit(&self) -> ranim_core::components::width::StrokeWidthUnit {
+        self.vitems.stroke_width_unit()
+    }
+    fn set_stroke_width_unit(
+        &mut self,
+        unit: ranim_core::components::width::StrokeWidthUnit,
+    ) -> &mut Self {
+        self.vitems.set_stroke_width_unit(unit);
+        self
+    }
 }
 
 /// remove `r"<path[^>]*(?:>.*?<\/path>|\/>)"`

@@ -4,7 +4,10 @@ mod buffer;
 mod pipeline;
 
 use ranim_core::{
-    components::{rgba::Rgba, width::Width},
+    components::{
+        rgba::Rgba,
+        width::{StrokeWidthUnit, Width},
+    },
     glam::{Mat4, Vec3, Vec4},
 };
 
@@ -157,6 +160,8 @@ pub struct RenderVItem {
     pub stroke_rgbas: Vec<Rgba>,
     /// Stroke widths, see [`Width`].
     pub stroke_widths: Vec<Width>,
+    /// Unit used to interpret [`Self::stroke_widths`].
+    pub stroke_width_unit: StrokeWidthUnit,
 }
 
 impl Default for RenderVItem {
@@ -166,6 +171,7 @@ impl Default for RenderVItem {
             points: vec![Vec4::ZERO; 3],
             transform: Mat4::IDENTITY,
             stroke_widths: vec![Width::default(); 2],
+            stroke_width_unit: StrokeWidthUnit::default(),
             stroke_rgbas: vec![Rgba::default(); 2],
             fill_rgbas: vec![Rgba::default(); 2],
         }

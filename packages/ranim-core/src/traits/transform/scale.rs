@@ -5,6 +5,7 @@ use itertools::Itertools;
 
 use crate::{
     anchor::Aabb,
+    components::width::StrokeWidthUnit,
     traits::{StrokeWidth, transform::group::Similarity},
 };
 
@@ -108,14 +109,16 @@ pub trait ScaleTransformStrokeExt: ScaleTransform + StrokeWidth {
     fn scale_with_stroke(&mut self, scale: DVec3) -> &mut Self {
         self.scale(scale);
 
-        let scales = [scale.x, scale.y, scale.z];
-        let idx = scales
-            .iter()
-            .map(|x: &f64| if *x > 1.0 { *x } else { 1.0 / *x })
-            .position_max_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal))
-            .unwrap_or(0);
-        let scale = scales[idx];
-        self.apply_stroke_func(|widths| widths.iter_mut().for_each(|w| w.0 *= scale as f32));
+        if self.stroke_width_unit() == StrokeWidthUnit::World {
+            let scales = [scale.x, scale.y, scale.z];
+            let idx = scales
+                .iter()
+                .map(|x: &f64| if *x > 1.0 { *x } else { 1.0 / *x })
+                .position_max_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal))
+                .unwrap_or(0);
+            let scale = scales[idx];
+            self.apply_stroke_func(|widths| widths.iter_mut().for_each(|w| w.0 *= scale as f32));
+        }
         self
     }
     /// Scale the item to a given hint with stroke width.

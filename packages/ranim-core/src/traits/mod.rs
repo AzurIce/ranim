@@ -17,7 +17,10 @@ use glam::{
 };
 use num::complex::Complex64;
 
-use crate::{components::width::Width, utils::resize_preserving_order_with_repeated_indices};
+use crate::{
+    components::width::{StrokeWidthUnit, Width},
+    utils::resize_preserving_order_with_repeated_indices,
+};
 
 // MARK: With
 /// A trait for mutating a value in place.
@@ -362,6 +365,19 @@ pub trait StrokeWidth {
     fn set_stroke_width(&mut self, width: f32) -> &mut Self {
         self.apply_stroke_func(|widths| widths.fill(width.into()))
     }
+    /// Get the unit used to interpret this item's stroke width values.
+    fn stroke_width_unit(&self) -> StrokeWidthUnit {
+        StrokeWidthUnit::World
+    }
+    /// Set the unit used to interpret this item's stroke width values.
+    fn set_stroke_width_unit(&mut self, _unit: StrokeWidthUnit) -> &mut Self {
+        self
+    }
+    /// Set the stroke width in screen pixels (`StrokeWidthUnit::Pixels`).
+    fn set_stroke_width_px(&mut self, width_px: f32) -> &mut Self {
+        self.set_stroke_width_unit(StrokeWidthUnit::Pixels)
+            .set_stroke_width(width_px)
+    }
 }
 
 impl<T: StrokeWidth> StrokeWidth for [T] {
@@ -374,6 +390,16 @@ impl<T: StrokeWidth> StrokeWidth for [T] {
     ) -> &mut Self {
         self.iter_mut().for_each(|x| {
             x.apply_stroke_func(&f);
+        });
+        self
+    }
+    fn stroke_width_unit(&self) -> StrokeWidthUnit {
+        self.first()
+            .map_or(StrokeWidthUnit::World, StrokeWidth::stroke_width_unit)
+    }
+    fn set_stroke_width_unit(&mut self, unit: StrokeWidthUnit) -> &mut Self {
+        self.iter_mut().for_each(|x| {
+            x.set_stroke_width_unit(unit);
         });
         self
     }

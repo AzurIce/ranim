@@ -46,6 +46,7 @@ use frame::EvaluatedFrame;
 /// Commonly used ranim APIs.
 pub mod prelude {
     pub use crate::color::prelude::*;
+    pub use crate::components::width::StrokeWidthUnit;
     pub use crate::traits::*;
 
     pub use crate::animation::build::{PlaybackExt, Unplaced};

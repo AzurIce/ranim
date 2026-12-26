@@ -9,6 +9,7 @@ use std::{
 use bevy_app::{App, Plugin};
 use bevy_ecs::{prelude::*, world::EntityWorldMut};
 use ranim_core::{
+    color::ClearColor,
     frame::{EvaluatedFrame, FrameItemId},
     glam::DAffine3,
     transformed::Transformed,
@@ -232,6 +233,15 @@ impl<T: Extract, const N: usize> Extract for [T; N] {
 
 impl Extract for () {
     fn extract(&self, _ctx: &mut ExtractContext<'_>) {}
+}
+
+impl Extract for ClearColor {
+    fn extract(&self, ctx: &mut ExtractContext<'_>) {
+        let mut entity = ctx.entity::<ClearColor>();
+        if entity.get::<ClearColor>() != Some(self) {
+            entity.insert(*self);
+        }
+    }
 }
 
 macro_rules! impl_extract_for_tuple {

@@ -175,6 +175,16 @@ impl StrokeWidth for SvgItem {
         self.0.set_stroke_width(width);
         self
     }
+    fn stroke_width_unit(&self) -> ranim_core::components::width::StrokeWidthUnit {
+        self.0.stroke_width_unit()
+    }
+    fn set_stroke_width_unit(
+        &mut self,
+        unit: ranim_core::components::width::StrokeWidthUnit,
+    ) -> &mut Self {
+        self.0.set_stroke_width_unit(unit);
+        self
+    }
 }
 
 // MARK: Conversions

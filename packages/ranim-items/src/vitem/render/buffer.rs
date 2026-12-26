@@ -1,13 +1,19 @@
 use super::{RenderVItem, vitem_normal_from_points};
 use bytemuck::{Pod, Zeroable};
-use ranim_core::components::{rgba::Rgba, width::Width};
+use ranim_core::components::{
+    rgba::Rgba,
+    width::{StrokeWidthUnit, Width},
+};
 use ranim_core::glam::{self, Vec3, Vec4};
 use ranim_render::utils::{WgpuContext, WgpuVecBuffer};
+
+/// Bitflag in [`ItemInfo::flags`] indicating [`StrokeWidthUnit::Pixels`].
+pub const ITEM_FLAG_STROKE_WIDTH_PIXELS: u32 = 1 << 0;
 
 /// Per-item metadata stored in a GPU buffer.
 /// Tells shaders where each RenderVItem's data lives in the merged buffers.
 #[repr(C)]
-#[derive(Debug, Default, Clone, Copy, Pod, Zeroable)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
 pub struct ItemInfo {
     /// Offset into the merged points buffer
     pub point_offset: u32,
@@ -17,6 +23,18 @@ pub struct ItemInfo {
     pub attr_offset: u32,
     /// Number of attributes (= point_count.div_ceil(2))
     pub attr_count: u32,
+    /// Per-item rendering flags (bit 0 = [`ITEM_FLAG_STROKE_WIDTH_PIXELS`]).
+    pub flags: u32,
+}
+
+impl ItemInfo {
+    /// Encode a [`StrokeWidthUnit`] into [`ItemInfo::flags`].
+    pub const fn flags_for(unit: StrokeWidthUnit) -> u32 {
+        match unit {
+            StrokeWidthUnit::World => 0,
+            StrokeWidthUnit::Pixels => ITEM_FLAG_STROKE_WIDTH_PIXELS,
+        }
+    }
 }
 
 /// Per-item local-to-world transform, applied by the vertex stage after
@@ -161,6 +179,7 @@ impl VItemsBuffer {
                 point_count: pc,
                 attr_offset,
                 attr_count: ac,
+                flags: ItemInfo::flags_for(vitem.stroke_width_unit),
             });
 
             let normal = vitem
@@ -331,5 +350,20 @@ fn bg_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding,
         resource: wgpu::BindingResource::Buffer(buffer.as_entire_buffer_binding()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_info_matches_wgsl_stride_and_encodes_stroke_width_unit() {
+        assert_eq!(std::mem::size_of::<ItemInfo>(), 20);
+        assert_eq!(ItemInfo::flags_for(StrokeWidthUnit::World), 0);
+        assert_eq!(
+            ItemInfo::flags_for(StrokeWidthUnit::Pixels),
+            ITEM_FLAG_STROKE_WIDTH_PIXELS
+        );
     }
 }

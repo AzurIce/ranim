@@ -1,11 +1,13 @@
-use bevy_app::{First, SubApp};
+use bevy_app::{App, First, Plugin, SubApp};
 use bevy_ecs::{prelude::*, schedule::ScheduleLabel, system::SystemParam};
+use ranim_core::color::ClearColor;
 
 use crate::{
+    extract::ExtractPlugin,
     pipelines::oit_resolve,
     resource::{OUTPUT_TEXTURE_FORMAT, RenderTextureState, RenderTextures},
     utils::WgpuContext,
-    world::resolve_scene_order,
+    world::{SceneOrder, resolve_scene_order},
 };
 
 /// Drives one render update: maintenance, extraction, preparation, and submission.
@@ -82,6 +84,7 @@ struct OutputTarget {
     depth_bind_group: wgpu::BindGroup,
     format: wgpu::TextureFormat,
     size: wgpu::Extent3d,
+    default_clear_color: wgpu::Color,
     clear_color: wgpu::Color,
     texture_state: RenderTextureState,
 }
@@ -159,6 +162,7 @@ impl FrameTarget {
             depth_bind_group: textures.depth_bind_group.clone(),
             format: OUTPUT_TEXTURE_FORMAT,
             size,
+            default_clear_color: clear_color,
             clear_color,
             texture_state: textures.state(),
         });
@@ -295,8 +299,32 @@ impl FrameTarget {
         &self.output().depth_bind_group
     }
 
-    pub(crate) fn clear_color(&self) -> wgpu::Color {
+    /// Active clear color used by [`ViewPhase::Clear`].
+    pub fn clear_color(&self) -> wgpu::Color {
         self.output().clear_color
+    }
+
+    /// Fallback clear color supplied by the scene host (e.g. `#[scene(clear_color = ...)]`).
+    pub fn default_clear_color(&self) -> wgpu::Color {
+        self.output().default_clear_color
+    }
+
+    /// Override the active clear color for the current frame.
+    ///
+    /// Has no effect if no output target is currently bound.
+    pub fn set_clear_color(&mut self, color: wgpu::Color) {
+        if let Some(output) = self.output.as_mut() {
+            output.clear_color = color;
+        }
+    }
+
+    /// Restore the active clear color to the bound target's default clear color.
+    ///
+    /// Has no effect if no output target is currently bound.
+    pub fn reset_clear_color(&mut self) {
+        if let Some(output) = self.output.as_mut() {
+            output.clear_color = output.default_clear_color;
+        }
     }
 
     pub(crate) fn mark_dirty(&self) {
@@ -389,6 +417,81 @@ impl RenderProfiler {
         };
         let mut scope = profiler.scope(label.to_string(), pass);
         f(&mut *scope)
+    }
+}
+
+/// Installs dynamic [`ClearColor`] extraction and per-frame clear color
+/// preparation for [`ViewPhase::Clear`].
+///
+/// Installed automatically by [`crate::build_render_app`]. When a frame
+/// contains one or more [`ClearColor`] items, they are composited in
+/// [`SceneOrder`] and applied to [`FrameTarget`] during
+/// [`RenderSchedule::Prepare`]. When none are active, [`FrameTarget`] reverts
+/// to the scene's default clear color (`#[scene(clear_color = ...)]`).
+pub struct ClearColorPlugin;
+
+impl Plugin for ClearColorPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<FrameTarget>()
+            .init_resource::<ResolvedClearColor>()
+            .add_plugins(ExtractPlugin::<ClearColor>::default())
+            .add_systems(RenderSchedule::Prepare, prepare_clear_color);
+    }
+}
+
+/// Resolved dynamic clear color override for the current frame, if any
+/// [`ClearColor`] item was active in [`ranim_core::frame::EvaluatedFrame`].
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedClearColor(pub Option<wgpu::Color>);
+
+fn composite_linear_over(dst: [f64; 4], src: [f64; 4]) -> [f64; 4] {
+    let sa = src[3].clamp(0.0, 1.0);
+    let da = dst[3].clamp(0.0, 1.0);
+    let out_a = sa + da * (1.0 - sa);
+    if out_a <= 0.0 {
+        return [0.0, 0.0, 0.0, 0.0];
+    }
+    [
+        (src[0] * sa + dst[0] * da * (1.0 - sa)) / out_a,
+        (src[1] * sa + dst[1] * da * (1.0 - sa)) / out_a,
+        (src[2] * sa + dst[2] * da * (1.0 - sa)) / out_a,
+        out_a,
+    ]
+}
+
+/// Resolve an iterator of `(SceneOrder, ClearColor)` items into a single linear
+/// [`wgpu::Color`], compositing multiple active items in ascending [`SceneOrder`]
+/// with standard alpha-over blending in linear sRGB space.
+pub fn resolve_clear_color<'a>(
+    items: impl IntoIterator<Item = (SceneOrder, &'a ClearColor)>,
+) -> Option<wgpu::Color> {
+    let mut ordered = items.into_iter().collect::<Vec<_>>();
+    if ordered.is_empty() {
+        return None;
+    }
+    ordered.sort_unstable_by_key(|(order, _)| order.0);
+    let mut acc = ordered[0].1.to_linear_rgba().map(f64::from);
+    for (_, color) in ordered.iter().skip(1) {
+        acc = composite_linear_over(acc, color.to_linear_rgba().map(f64::from));
+    }
+    Some(wgpu::Color {
+        r: acc[0],
+        g: acc[1],
+        b: acc[2],
+        a: acc[3],
+    })
+}
+
+fn prepare_clear_color(
+    clear_colors: Query<(&SceneOrder, &ClearColor)>,
+    mut resolved: ResMut<ResolvedClearColor>,
+    mut target: ResMut<FrameTarget>,
+) {
+    let color = resolve_clear_color(clear_colors.iter().map(|(&order, color)| (order, color)));
+    resolved.0 = color;
+    match color {
+        Some(color) => target.set_clear_color(color),
+        None => target.reset_clear_color(),
     }
 }
 
@@ -605,5 +708,64 @@ mod tests {
             app.world().resource::<ExecutionLog>().0,
             ["first", "extract", "prepare", "graph"].repeat(2)
         );
+    }
+
+    #[test]
+    fn clear_color_plugin_extracts_composites_by_scene_order_and_reverts() {
+        use ranim_core::frame::EvaluatedFrame;
+
+        let mut app = SubApp::new();
+        app.init_resource::<EvaluatedFrame>();
+        install_schedules(&mut app);
+        app.add_plugins(ClearColorPlugin);
+        // Stub out GPU graph so this runs headlessly without a device.
+        app.add_schedule(Schedule::new(RenderGraph));
+
+        // 1. Empty frame -> None (falls back to static scene clear_color).
+        app.update();
+        assert_eq!(app.world().resource::<ResolvedClearColor>().0, None);
+
+        // 2. Single translucent ClearColor is preserved verbatim (supports transparent exports).
+        app.world_mut()
+            .resource_mut::<EvaluatedFrame>()
+            .push((0, 0), ClearColor::TRANSPARENT);
+        app.update();
+        assert_eq!(
+            app.world().resource::<ResolvedClearColor>().0,
+            Some(wgpu::Color::TRANSPARENT)
+        );
+
+        // 3. Base opaque white + higher-order opaque black -> black wins.
+        let white = ClearColor::from_rgb8(255, 255, 255);
+        let black = ClearColor::from_rgb8(0, 0, 0);
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            frame.clear();
+            frame.push((0, 0), white);
+            frame.push((1, 0), black);
+        }
+        app.update();
+        let resolved = app.world().resource::<ResolvedClearColor>().0.unwrap();
+        assert!(resolved.r < 1e-6 && resolved.g < 1e-6 && resolved.b < 1e-6 && resolved.a == 1.0);
+
+        // 4. Base opaque white + higher-order 50% black -> linear 0.5 gray.
+        let half_black = ClearColor::new(black.color().with_alpha(0.5));
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            frame.clear();
+            frame.push((0, 0), white);
+            frame.push((1, 0), half_black);
+        }
+        app.update();
+        let resolved = app.world().resource::<ResolvedClearColor>().0.unwrap();
+        assert!((resolved.r - 0.5).abs() < 1e-5);
+        assert!((resolved.g - 0.5).abs() < 1e-5);
+        assert!((resolved.b - 0.5).abs() < 1e-5);
+        assert!((resolved.a - 1.0).abs() < 1e-5);
+
+        // 5. Removing ClearColor items reverts to fallback (None).
+        app.world_mut().resource_mut::<EvaluatedFrame>().clear();
+        app.update();
+        assert_eq!(app.world().resource::<ResolvedClearColor>().0, None);
     }
 }
