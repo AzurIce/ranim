@@ -5626,6 +5626,7 @@ dependencies = [
  "egui-phosphor",
  "flate2",
  "getrandom 0.4.3",
+ "image",
  "indicatif",
  "itertools 0.15.0",
  "js-sys",

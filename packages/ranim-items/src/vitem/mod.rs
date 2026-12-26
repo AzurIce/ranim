@@ -52,6 +52,8 @@ use ranim_core::{
     traits::{ApplyTransform, PointsFunc, StrokeColor},
 };
 
+pub use ranim_core::components::width::StrokeWidthUnit;
+
 /// A vectorized item.
 ///
 /// It is built from four components:
@@ -81,6 +83,8 @@ pub struct VItem {
     pub vpoints: VPointVec,
     /// stroke widths
     pub stroke_widths: PointVec<Width>,
+    /// Unit used to interpret [`Self::stroke_widths`].
+    pub stroke_width_unit: StrokeWidthUnit,
     /// stroke rgbas
     pub stroke_rgbas: PointVec<Rgba>,
     /// fill rgbas
@@ -98,6 +102,7 @@ impl ranim_core::traits::Interpolatable for VItem {
             },
             vpoints: self.vpoints.lerp(&target.vpoints, t),
             stroke_widths: self.stroke_widths.lerp(&target.stroke_widths, t),
+            stroke_width_unit: self.stroke_width_unit.lerp(&target.stroke_width_unit, t),
             stroke_rgbas: self.stroke_rgbas.lerp(&target.stroke_rgbas, t),
             fill_rgbas: self.fill_rgbas.lerp(&target.fill_rgbas, t),
         }
@@ -172,6 +177,16 @@ impl VItem {
     pub fn set_normal(&mut self, normal: DVec3) {
         self.normal = Some(normal);
     }
+    /// Set the unit used to interpret this item's stroke widths and return `Self`.
+    pub fn with_stroke_width_unit(mut self, unit: StrokeWidthUnit) -> Self {
+        self.stroke_width_unit = unit;
+        self
+    }
+    /// Set the stroke width in screen pixels (`StrokeWidthUnit::Pixels`) and return `Self`.
+    pub fn with_stroke_width_px(mut self, width_px: f32) -> Self {
+        self.set_stroke_width_px(width_px);
+        self
+    }
     /// Construct a [`VItem`] form vpoints
     pub fn from_vpoints(vpoints: Vec<DVec3>) -> Self {
         let stroke_widths = vec![DEFAULT_STROKE_WIDTH.into(); vpoints.len().div_ceil(2)];
@@ -182,6 +197,7 @@ impl VItem {
             vpoints: VPointVec(vpoints),
             stroke_rgbas: stroke_rgbas.into(),
             stroke_widths: stroke_widths.into(),
+            stroke_width_unit: StrokeWidthUnit::default(),
             fill_rgbas: fill_rgbas.into(),
         }
     }
@@ -220,6 +236,7 @@ impl From<VItem> for render::RenderVItem {
             fill_rgbas: value.fill_rgbas.iter().cloned().collect(),
             stroke_rgbas: value.stroke_rgbas.iter().cloned().collect(),
             stroke_widths: value.stroke_widths.iter().cloned().collect(),
+            stroke_width_unit: value.stroke_width_unit,
         }
     }
 }
@@ -274,6 +291,7 @@ impl Partial for VItem {
             normal: self.normal,
             vpoints,
             stroke_widths,
+            stroke_width_unit: self.stroke_width_unit,
             stroke_rgbas,
             fill_rgbas,
         }
@@ -297,6 +315,7 @@ impl Empty for VItem {
             normal: None,
             vpoints: VPointVec(vec![DVec3::ZERO; 3]),
             stroke_widths: vec![0.0.into(); 2].into(),
+            stroke_width_unit: StrokeWidthUnit::default(),
             stroke_rgbas: vec![Vec4::ZERO.into(); 2].into(),
             fill_rgbas: vec![Vec4::ZERO.into(); 2].into(),
         }
@@ -347,6 +366,13 @@ impl StrokeWidth for VItem {
     }
     fn apply_stroke_func(&mut self, f: impl for<'a> Fn(&'a mut [Width])) -> &mut Self {
         f(self.stroke_widths.as_mut());
+        self
+    }
+    fn stroke_width_unit(&self) -> StrokeWidthUnit {
+        self.stroke_width_unit
+    }
+    fn set_stroke_width_unit(&mut self, unit: StrokeWidthUnit) -> &mut Self {
+        self.stroke_width_unit = unit;
         self
     }
 }
@@ -429,5 +455,36 @@ mod tests {
             filled_partial.vpoints.first(),
             filled_partial.vpoints.last()
         );
+    }
+
+    #[test]
+    fn stroke_width_unit_propagates_and_scale_with_stroke_respects_pixels() {
+        use ranim_core::{
+            components::width::StrokeWidthUnit,
+            glam::DVec3,
+            traits::{Partial, ScaleTransformStrokeExt, StrokeWidth},
+        };
+
+        let mut world_sq = VItem::from(Square::new(2.0));
+        assert_eq!(world_sq.stroke_width_unit(), StrokeWidthUnit::World);
+        let orig_world_w = world_sq.stroke_width();
+        world_sq.scale_with_stroke(DVec3::splat(3.0));
+        assert!((world_sq.stroke_width() - orig_world_w * 3.0).abs() < 1e-6);
+
+        let mut px_sq = VItem::from(Square::new(2.0)).with_stroke_width_px(4.0);
+        assert_eq!(px_sq.stroke_width_unit(), StrokeWidthUnit::Pixels);
+        assert_eq!(px_sq.stroke_width(), 4.0);
+        assert_eq!(
+            px_sq.get_partial(0.0..0.5).stroke_width_unit(),
+            StrokeWidthUnit::Pixels
+        );
+        px_sq.scale_with_stroke(DVec3::splat(3.0));
+        assert_eq!(px_sq.stroke_width(), 4.0);
+
+        #[cfg(feature = "render")]
+        {
+            let render = super::render::RenderVItem::from(px_sq);
+            assert_eq!(render.stroke_width_unit, StrokeWidthUnit::Pixels);
+        }
     }
 }

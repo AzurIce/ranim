@@ -38,6 +38,7 @@ pub use bevy_app;
 pub use bevy_ecs;
 pub use bytemuck;
 pub use primitives::viewport::LightingBindings;
+pub use schedule::ClearColorPlugin;
 pub use setup::RenderSetup;
 pub use shader::ShaderRegistry;
 pub use wgpu;
@@ -104,6 +105,7 @@ pub fn build_render_app(ctx: &WgpuContext, width: u32, height: u32, oit_layers: 
         .init_resource::<PipelinesPool>()
         .init_resource::<EvaluatedFrame>();
     install_schedules(&mut render_app);
+    render_app.add_plugins(ClearColorPlugin);
     render_app
 }
 

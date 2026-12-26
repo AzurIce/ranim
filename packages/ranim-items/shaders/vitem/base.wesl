@@ -1,9 +1,16 @@
 // Per-item metadata shared by vitem compute and render shaders.
+const ITEM_FLAG_STROKE_WIDTH_PIXELS: u32 = 1u;
+
 struct ItemInfo {
     point_offset: u32,
     point_count: u32,
     attr_offset: u32,
     attr_count: u32,
+    flags: u32,
+}
+
+fn item_uses_pixel_stroke(info: ItemInfo) -> bool {
+    return (info.flags & ITEM_FLAG_STROKE_WIDTH_PIXELS) != 0u;
 }
 
 struct PlaneData {
