@@ -117,3 +117,74 @@ pub mod prelude {
     pub use ranim_items::vitem::{VStyle, VStyled, VStyledExt};
     pub use ranim_macros::{output, scene, wasm_demo_doc};
 }
+
+#[cfg(all(test, feature = "anims"))]
+mod typography_anim_tests {
+    use crate::{
+        RanimScene,
+        anims::{
+            creation::{Unwrite, Write},
+            fading::{FadeIn, FadeOut},
+            morph::Morph,
+        },
+        core::frame::EvaluatedFrame,
+        items::vitem::{VPath, svg::SvgItem},
+        prelude::*,
+    };
+
+    #[test]
+    fn svg_item_runs_write_fade_and_morph_directly() {
+        let svg_a = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+            <path d="M 10 10 L 90 10 L 90 90 L 10 90 Z" fill="#ff0000"/>
+        </svg>"##;
+        let svg_b = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+            <path d="M 20 20 L 80 20 L 50 80 Z" fill="#00ff00"/>
+        </svg>"##;
+
+        let mut item = SvgItem::from_svg_scaled(svg_a, 0.01);
+        let mut scene = RanimScene::new();
+        scene.play(seq![
+            item.anim_mut(Write),
+            item.anim_mut(Morph::to(SvgItem::from_svg_scaled(svg_b, 0.01))),
+            item.anim_mut(FadeIn),
+            item.anim_mut(FadeOut),
+            item.anim_mut(Unwrite),
+        ]);
+        let sealed = scene.seal();
+        let mut frame = EvaluatedFrame::new();
+        for t in [0.25, 0.75, 1.5, 2.5, 3.5, 4.5] {
+            sealed.eval_at_sec(t, &mut frame);
+            assert!(!frame.column::<VPath>().is_empty());
+        }
+    }
+
+    #[cfg(feature = "typst")]
+    #[test]
+    fn typst_item_and_text_item_run_write_fade_and_morph_directly() {
+        use crate::items::vitem::{text::TextItem, typst::TypstItem};
+
+        let mut typst_item = TypstItem::math("a + b = c");
+        let mut text_item = TextItem::new("user_id < 50% ($100)", 0.5);
+        let mut scene = RanimScene::new();
+        scene.play(stack![
+            seq![
+                typst_item.anim_mut(Write),
+                typst_item.anim_mut(Morph::to(TypstItem::math_display("x^2 + y^2 = r^2"))),
+                typst_item.anim_mut(FadeIn),
+                typst_item.anim_mut(FadeOut),
+            ],
+            seq![
+                text_item.anim_mut(Write),
+                text_item.anim_mut(Morph::to(TextItem::new("#tag *bold*", 0.6))),
+                text_item.anim_mut(FadeIn),
+                text_item.anim_mut(Unwrite),
+            ],
+        ]);
+        let sealed = scene.seal();
+        let mut frame = EvaluatedFrame::new();
+        for t in [0.25, 0.75, 1.5, 2.5, 3.5] {
+            sealed.eval_at_sec(t, &mut frame);
+            assert!(!frame.column::<VPath>().is_empty());
+        }
+    }
+}

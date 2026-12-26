@@ -26,8 +26,6 @@ derive_more = { workspace = true, features = [
   "from",
   "into_iterator",
 ] }
-sha1 = { version = "0.11.0", optional = true }
-lru = { version = "0.18.5", optional = true }
 # glTF scene-graph import. `default-features` pulls `import` (image decoding
 # + HTTP); only `utils` (accessor reading) and `names` (node name access) are
 # needed, both dependency-free.
@@ -36,14 +34,6 @@ gltf = { version = "1.4.1", default-features = false, features = [
   "utils",
 ], optional = true }
 usvg = "0.48.1"
-typst = { version = "0.15.1", optional = true }
-typst-kit = { version = "0.15.1", default-features = false, features = [
-  "scan-fonts",
-  "embedded-fonts",
-], optional = true }
-typst-svg = { version = "0.15.1", optional = true }
-chrono = { version = "0.4.45", optional = true }
-regex = { version = "1.13.1", optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 wgpu = { workspace = true, optional = true }
@@ -55,16 +45,7 @@ wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"], opt
 default = []
 render = ["dep:ranim-render", "dep:bevy_app", "dep:bevy_ecs", "dep:bytemuck", "dep:wgpu"]
 gltf = ["dep:gltf"]
-typst = [
-  "dep:ranim-typst",
-  "dep:chrono",
-  "dep:lru",
-  "dep:regex",
-  "dep:sha1",
-  "dep:typst",
-  "dep:typst-kit",
-  "dep:typst-svg",
-]
+typst = ["dep:ranim-typst"]
 
 [dev-dependencies]
 assert_float_eq = "1.2.0"

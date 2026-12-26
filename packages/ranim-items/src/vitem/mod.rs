@@ -27,6 +27,13 @@ mod vpath;
 mod vstyle;
 
 pub use ranim_core::components::width::StrokeWidthUnit;
+pub use svg::SvgItem;
+#[cfg(feature = "typst")]
+#[cfg_attr(docsrs, doc(cfg(feature = "typst")))]
+pub use text::{TextFont, TextItem};
+#[cfg(feature = "typst")]
+#[cfg_attr(docsrs, doc(cfg(feature = "typst")))]
+pub use typst::TypstItem;
 pub use vpath::VPath;
 pub use vstyle::{DEFAULT_STROKE_WIDTH, FillRule, VItem, VStyle, VStyled, VStyledExt};
 
