@@ -21,7 +21,10 @@ use ranim::{
     glam::{DAffine3, DMat4, DVec3, Mat3, Mat4},
     items::{
         camera::CameraFrame,
-        mesh::{self, render::RenderMeshItem},
+        mesh::{
+            self,
+            render::{RenderMStyle, RenderMesh},
+        },
         vitem::{
             self,
             render::{RenderVPath, RenderVStyle, vitem_normal_from_points},
@@ -521,9 +524,12 @@ fn inspect_frame(
     let world_tf_id = TypeId::of::<WorldTransform>();
     #[cfg(feature = "items")]
     let vstyle_id = TypeId::of::<vitem::VStyle>();
+    #[cfg(feature = "items")]
+    let mstyle_id = TypeId::of::<mesh::MStyle>();
     for meta in frame.column_metadata() {
         #[cfg(feature = "items")]
-        let is_aux = meta.type_id == world_tf_id || meta.type_id == vstyle_id;
+        let is_aux =
+            meta.type_id == world_tf_id || meta.type_id == vstyle_id || meta.type_id == mstyle_id;
         #[cfg(not(feature = "items"))]
         let is_aux = meta.type_id == world_tf_id;
         if !is_aux {
@@ -535,7 +541,7 @@ fn inspect_frame(
     }
 
     #[cfg(feature = "items")]
-    let (transforms, cameras, vpaths, vstyles, meshes) = {
+    let (transforms, cameras, vpaths, vstyles, meshes, mstyles) = {
         let transforms: HashMap<FrameItemId, DAffine3> = frame
             .column::<WorldTransform>()
             .iter()
@@ -556,12 +562,17 @@ fn inspect_frame(
             .iter()
             .map(|(id, style)| (*id, style))
             .collect();
-        let meshes: HashMap<FrameItemId, &mesh::MeshItem> = frame
-            .column::<mesh::MeshItem>()
+        let meshes: HashMap<FrameItemId, &mesh::Mesh> = frame
+            .column::<mesh::Mesh>()
             .iter()
             .map(|(id, item)| (*id, item))
             .collect();
-        (transforms, cameras, vpaths, vstyles, meshes)
+        let mstyles: HashMap<FrameItemId, &mesh::MStyle> = frame
+            .column::<mesh::MStyle>()
+            .iter()
+            .map(|(id, style)| (*id, style))
+            .collect();
+        (transforms, cameras, vpaths, vstyles, meshes, mstyles)
     };
 
     frame
@@ -594,9 +605,14 @@ fn inspect_frame(
                         inspect_vitem(&render_path, &render_style, placement, _verbose),
                     )
                 } else if let Some(&item) = meshes.get(&entity.id) {
+                    let render_mesh = RenderMesh::from(item);
+                    let render_style = mstyles
+                        .get(&entity.id)
+                        .map(|style| RenderMStyle::from(*style))
+                        .unwrap_or_default();
                     (
-                        std::any::type_name::<mesh::MeshItem>(),
-                        inspect_mesh(RenderMeshItem::from(item.clone()), placement, _verbose),
+                        std::any::type_name::<mesh::Mesh>(),
+                        inspect_mesh(&render_mesh, &render_style, placement, _verbose),
                     )
                 } else {
                     (
@@ -628,9 +644,14 @@ fn inspect_vitem(
 }
 
 #[cfg(feature = "items")]
-fn inspect_mesh(value: RenderMeshItem, placement: DAffine3, verbose: bool) -> FrameItemDataDto {
+fn inspect_mesh(
+    mesh: &RenderMesh,
+    style: &RenderMStyle,
+    placement: DAffine3,
+    verbose: bool,
+) -> FrameItemDataDto {
     let transform = DMat4::from(placement).as_mat4();
-    FrameItemDataDto::from_mesh(&value, transform, verbose)
+    FrameItemDataDto::from_mesh(mesh, style, transform, verbose)
 }
 
 impl FrameItemDto {
@@ -737,7 +758,7 @@ impl FrameItemDataDto {
         })
     }
 
-    fn from_mesh(item: &RenderMeshItem, transform: Mat4, verbose: bool) -> Self {
+    fn from_mesh(item: &RenderMesh, style: &RenderMStyle, transform: Mat4, verbose: bool) -> Self {
         let transformed_points = item
             .points
             .iter()
@@ -757,7 +778,14 @@ impl FrameItemDataDto {
                     .collect()
             }),
             triangle_indices: verbose.then(|| item.triangle_indices.clone()),
-            vertex_colors: verbose.then(|| item.vertex_colors.iter().map(rgba_to_hex).collect()),
+            vertex_colors: verbose.then(|| {
+                style
+                    .colors
+                    .expand_to_len(item.points.len())
+                    .iter()
+                    .map(rgba_to_hex)
+                    .collect()
+            }),
             vertex_normals: verbose.then(|| {
                 item.vertex_normals
                     .iter()

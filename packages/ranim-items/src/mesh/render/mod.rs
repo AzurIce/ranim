@@ -4,7 +4,7 @@ mod buffer;
 mod pipeline;
 
 use ranim_core::{
-    components::rgba::Rgba,
+    components::{PointVec, rgba::Rgba},
     glam::{Vec2, Vec3},
 };
 
@@ -37,12 +37,14 @@ pub(super) fn install(app: &mut bevy_app::App) {
         utils::WgpuContext,
     };
 
-    use super::MeshItem;
+    use super::{MStyle, Mesh};
 
     register_shaders(&mut app.world_mut().resource_mut::<ShaderRegistry>());
     let buffer = buffer::MeshItemsBuffer::new(app.world().resource::<WgpuContext>());
-    app.insert_resource(buffer)
-        .add_plugins(ExtractPlugin::<MeshItem>::default());
+    app.insert_resource(buffer).add_plugins((
+        ExtractPlugin::<Mesh>::default(),
+        ExtractPlugin::<MStyle>::default(),
+    ));
     app.add_systems(RenderSchedule::Prepare, pipeline::prepare_mesh_items)
         .add_systems(
             RenderSchedule::View,
@@ -53,31 +55,164 @@ pub(super) fn install(app: &mut bevy_app::App) {
         );
 }
 
-/// A primitive for rendering a mesh item.
+/// Render-world triangle mesh geometry in local space.
 #[derive(bevy_ecs::component::Component, Debug, Clone, PartialEq)]
-pub struct RenderMeshItem {
-    /// The vertices of the mesh
+pub struct RenderMesh {
+    /// The vertices of the mesh.
     pub points: Vec<Vec3>,
-    /// The triangle indices
+    /// The triangle indices.
     pub triangle_indices: Vec<u32>,
-    /// Per-vertex colors
-    pub vertex_colors: Vec<Rgba>,
     /// Per-vertex normals for smooth shading.
-    /// All-zero (or empty) → shader falls back to flat shading via `dpdx`/`dpdy`.
+    /// All-zero (or empty) -> shader falls back to flat shading via `dpdx`/`dpdy`.
     pub vertex_normals: Vec<Vec3>,
     /// Per-vertex texture coordinates.
-    /// Empty (or shorter than `points`) → padded with `Vec2::ZERO`.
+    /// Empty (or shorter than `points`) -> padded with `Vec2::ZERO`.
     pub vertex_uvs: Vec<Vec2>,
 }
 
-impl Default for RenderMeshItem {
+impl Default for RenderMesh {
     fn default() -> Self {
         Self {
             points: vec![Vec3::ZERO; 3],
             triangle_indices: vec![0, 1, 2],
-            vertex_colors: vec![Rgba::default(); 3],
             vertex_normals: vec![Vec3::ZERO; 3],
             vertex_uvs: vec![Vec2::ZERO; 3],
         }
+    }
+}
+
+/// Render-world mesh styling attributes.
+#[derive(bevy_ecs::component::Component, Debug, Clone, PartialEq)]
+pub struct RenderMStyle {
+    /// Uniform (`len == 1` inline) or per-vertex mesh colors.
+    pub colors: PointVec<Rgba>,
+}
+
+impl Default for RenderMStyle {
+    fn default() -> Self {
+        Self {
+            colors: PointVec::uniform(Rgba::default()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RenderMStyle, RenderMesh};
+    use crate::mesh::{MStyle, MStyledExt, Mesh, Sphere};
+    use bevy_app::SubApp;
+    use ranim_core::{
+        color::palettes::manim,
+        frame::EvaluatedFrame,
+        glam::DVec3,
+        lower::{Lower, LowerContext, WorldTransform},
+        traits::Rigid,
+        transformed::TransformedExt,
+    };
+    use ranim_render::{
+        RenderTransform, SceneOrder,
+        extract::{ExtractPlugin, FrameEntities},
+        schedule::RenderSchedule,
+    };
+
+    #[test]
+    fn bare_sphere_extracts_only_render_mesh_and_falls_back_to_default_style() {
+        let mut app = SubApp::new();
+        app.init_resource::<EvaluatedFrame>().add_plugins((
+            ExtractPlugin::<Mesh>::default(),
+            ExtractPlugin::<MStyle>::default(),
+        ));
+
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            Sphere::new(1.0)
+                .with_resolution((4, 4))
+                .lower(&mut LowerContext::new(&mut frame, 0, 0));
+        }
+        app.world_mut().run_schedule(RenderSchedule::Extract);
+
+        let entity = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 0))
+            .unwrap();
+        assert_eq!(app.world().get::<RenderMStyle>(entity), None);
+
+        let world = app.world_mut();
+        let items = world
+            .query::<(&SceneOrder, &RenderMesh, Option<&RenderMStyle>)>()
+            .iter(world)
+            .map(|(order, mesh, style)| (*order, mesh.points.len(), style.cloned()))
+            .collect::<Vec<_>>();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].2.is_none());
+        let default_style = RenderMStyle::default();
+        let effective = items[0].2.as_ref().unwrap_or(&default_style);
+        assert_eq!(effective.colors.expand_to_len(items[0].1).len(), items[0].1);
+    }
+
+    #[test]
+    fn transformed_mstyled_and_mstyled_transformed_extract_identical_components() {
+        let rigid = Rigid::from_translation(DVec3::new(2.0, -1.0, 0.5));
+        let style = MStyle::new().with_color(manim::TEAL_C);
+
+        let mut app = SubApp::new();
+        app.init_resource::<EvaluatedFrame>().add_plugins((
+            ExtractPlugin::<Mesh>::default(),
+            ExtractPlugin::<MStyle>::default(),
+            ExtractPlugin::<WorldTransform>::default(),
+        ));
+
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            Sphere::new(1.0)
+                .with_resolution((4, 4))
+                .with_mstyle(style.clone())
+                .transformed(rigid)
+                .lower(&mut LowerContext::new(&mut frame, 0, 0));
+            Sphere::new(1.0)
+                .with_resolution((4, 4))
+                .transformed(rigid)
+                .with_mstyle(style)
+                .lower(&mut LowerContext::new(&mut frame, 0, 1));
+        }
+        app.world_mut().run_schedule(RenderSchedule::Extract);
+
+        let e0 = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 0))
+            .unwrap();
+        let e1 = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 1))
+            .unwrap();
+
+        assert_eq!(
+            app.world().get::<RenderMesh>(e0),
+            app.world().get::<RenderMesh>(e1)
+        );
+        assert_eq!(
+            app.world().get::<RenderMStyle>(e0),
+            app.world().get::<RenderMStyle>(e1)
+        );
+        assert_eq!(
+            app.world().get::<RenderTransform>(e0),
+            app.world().get::<RenderTransform>(e1)
+        );
+
+        // Next frame: drop MStyle from (0, 0) -> RenderMStyle is removed cleanly.
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            frame.clear();
+            Sphere::new(1.0)
+                .with_resolution((4, 4))
+                .lower(&mut LowerContext::new(&mut frame, 0, 0));
+        }
+        app.world_mut().run_schedule(RenderSchedule::Extract);
+        assert!(app.world().get::<RenderMesh>(e0).is_some());
+        assert_eq!(app.world().get::<RenderMStyle>(e0), None);
+        assert_eq!(app.world().get::<RenderTransform>(e0), None);
     }
 }

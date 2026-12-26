@@ -10,7 +10,7 @@ use ranim::{
         components::{PointVec, rgba::Rgba},
         glam::{DQuat, DVec2, DVec3, dvec2, dvec3},
     },
-    items::mesh::MeshItem,
+    items::mesh::{MStyledExt, Mesh, MeshItem},
 };
 
 fn rgba(r: f32, g: f32, b: f32, a: f32) -> Rgba {
@@ -181,13 +181,14 @@ impl MeshBuilder {
     }
 
     fn build(self) -> MeshItem {
-        MeshItem {
+        Mesh {
             points: PointVec::from(self.points),
             triangle_indices: self.indices,
-            vertex_colors: PointVec::from(self.colors),
             vertex_normals: PointVec::from(self.normals),
             vertex_uvs: PointVec::from(self.uvs),
         }
+        .mstyled()
+        .with_vertex_colors(self.colors)
     }
 }
 

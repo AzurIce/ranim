@@ -112,6 +112,8 @@ pub mod prelude {
     #[cfg(feature = "items")]
     pub use ranim_items::camera::CameraFrame;
     #[cfg(feature = "items")]
+    pub use ranim_items::mesh::{MStyle, MStyled, MStyledExt};
+    #[cfg(feature = "items")]
     pub use ranim_items::vitem::{VStyle, VStyled, VStyledExt};
     pub use ranim_macros::{output, scene, wasm_demo_doc};
 }

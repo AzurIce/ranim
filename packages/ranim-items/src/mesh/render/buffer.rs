@@ -1,4 +1,4 @@
-use super::RenderMeshItem;
+use super::{RenderMStyle, RenderMesh};
 use bytemuck::{Pod, Zeroable};
 use ranim_core::components::rgba::Rgba;
 use ranim_core::glam::{Vec2, Vec3};
@@ -72,7 +72,14 @@ impl MeshItemsBuffer {
 
     pub fn update<'a, I>(&mut self, ctx: &WgpuContext, mesh_items: I)
     where
-        I: IntoIterator<Item = (f32, &'a RenderMeshItem, ranim_core::glam::Mat4)>,
+        I: IntoIterator<
+            Item = (
+                f32,
+                &'a RenderMesh,
+                &'a RenderMStyle,
+                ranim_core::glam::Mat4,
+            ),
+        >,
         I::IntoIter: ExactSizeIterator + Clone,
     {
         let mesh_items = mesh_items.into_iter();
@@ -84,10 +91,10 @@ impl MeshItemsBuffer {
         }
 
         let item_count = mesh_items.len();
-        let total_vertices: usize = mesh_items.clone().map(|(_, m, _)| m.points.len()).sum();
+        let total_vertices: usize = mesh_items.clone().map(|(_, m, _, _)| m.points.len()).sum();
         let total_indices: usize = mesh_items
             .clone()
-            .map(|(_, m, _)| m.triangle_indices.len())
+            .map(|(_, m, _, _)| m.triangle_indices.len())
             .sum();
 
         let mut transforms = Vec::with_capacity(item_count);
@@ -101,7 +108,7 @@ impl MeshItemsBuffer {
 
         let mut vertex_offset: u32 = 0;
 
-        for (mesh_idx, (order, mesh, transform)) in mesh_items.enumerate() {
+        for (mesh_idx, (order, mesh, style, transform)) in mesh_items.enumerate() {
             let vc = mesh.points.len() as u32;
 
             transforms.push(MeshTransform {
@@ -111,7 +118,9 @@ impl MeshItemsBuffer {
 
             all_vertices.extend_from_slice(&mesh.points);
             all_mesh_ids.extend(std::iter::repeat_n(mesh_idx as u32, vc as usize));
-            all_vertex_colors.extend_from_slice(&mesh.vertex_colors);
+            style
+                .colors
+                .write_to_vec(vc as usize, &mut all_vertex_colors);
 
             // Pad normals with zero if shorter than points (flat shading fallback)
             let normals = &mesh.vertex_normals;

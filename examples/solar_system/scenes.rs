@@ -24,7 +24,7 @@ trait OrbitItem: Clone {
     fn set_orbit_position(&mut self, position: DVec3);
 }
 
-impl OrbitItem for Transformed<Surface, Translation> {
+impl OrbitItem for Transformed<MStyled<Surface>, Translation> {
     fn set_orbit_position(&mut self, position: DVec3) {
         self.transform = Translation(position);
     }
@@ -142,7 +142,10 @@ fn orbit<T: OrbitItem>(item: &mut T, planet: &PlanetData, z: f64) -> OrbitMotion
 }
 
 /// One body layer: stay visible through the intro, then enter the shared orbit.
-fn body_layer(mut surface: Transformed<Surface, Translation>, planet: &PlanetData) -> AnimSequence {
+fn body_layer(
+    mut surface: Transformed<MStyled<Surface>, Translation>,
+    planet: &PlanetData,
+) -> AnimSequence {
     seq![
         surface.show().with_duration(INTRO_SECS),
         orbit(&mut surface, planet, 0.0)
@@ -193,30 +196,24 @@ fn planet_system(planet: &PlanetData) -> AnimStack {
     let mut body_layers = AnimStack::new();
 
     if planet.has_atmosphere {
-        let core = Surface::from(
-            Sphere::new(planet.radius * 0.9)
-                .with_resolution((20, 10))
-                .with_fill_color(planet.color.with_alpha(1.0)),
-        )
-        .transformed(Translation(position));
+        let core = Surface::from(Sphere::new(planet.radius * 0.9).with_resolution((20, 10)))
+            .mstyled()
+            .with_color(planet.color.with_alpha(1.0))
+            .transformed(Translation(position));
         body_layers.push(body_layer(core, planet));
 
-        let atmosphere = Surface::from(
-            Sphere::new(planet.radius)
-                .with_resolution((20, 10))
-                .with_fill_color(planet.color.with_alpha(0.3)),
-        )
-        .with_smooth_normals()
-        .transformed(Translation(position));
+        let atmosphere = Surface::from(Sphere::new(planet.radius).with_resolution((20, 10)))
+            .with_smooth_normals()
+            .mstyled()
+            .with_color(planet.color.with_alpha(0.3))
+            .transformed(Translation(position));
         body_layers.push(body_layer(atmosphere, planet));
     } else {
-        let surface = Surface::from(
-            Sphere::new(planet.radius)
-                .with_resolution((20, 10))
-                .with_fill_color(planet.color.with_alpha(1.0)),
-        )
-        .with_smooth_normals()
-        .transformed(Translation(position));
+        let surface = Surface::from(Sphere::new(planet.radius).with_resolution((20, 10)))
+            .with_smooth_normals()
+            .mstyled()
+            .with_color(planet.color.with_alpha(1.0))
+            .transformed(Translation(position));
         body_layers.push(body_layer(surface, planet));
     }
 
@@ -240,9 +237,9 @@ fn orbit_ring(planet: &PlanetData) -> AnimSequence {
         (0.0, 1.0),
         (0.0, 1.0),
         (128, 16),
-    );
-    let color = manim::GREY_C.with_alpha(0.3);
-    ring.vertex_colors = vec![color; ring.vertices.len()];
+    )
+    .mstyled()
+    .with_color(manim::GREY_C.with_alpha(0.3));
 
     let mut sequence = seq![
         ring.anim_mut(FadeIn)
@@ -279,11 +276,10 @@ fn solar_system(r: &mut RanimScene) {
     let mut camera = CameraFrame::from_spherical(phi, theta, distance);
     camera.fovy = 30.0f64.to_radians();
 
-    let sun = Surface::from(
-        Sphere::new(2.0)
-            .with_resolution((30, 15))
-            .with_fill_color(manim::YELLOW_C.with_alpha(0.5)),
-    );
+    let sun = Sphere::new(2.0)
+        .with_resolution((30, 15))
+        .mstyled()
+        .with_color(manim::YELLOW_C.with_alpha(0.5));
     // Stack -> Stack -> Sequence: orbit rings and reusable planet systems
     // remain visible as semantic groups in the preview Timeline.
     r.play(camera.show().with_duration(TOTAL_SECS));
