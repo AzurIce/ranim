@@ -1,4 +1,4 @@
-use super::{FillRule, RenderVPath, RenderVStyle, vitem_plane_from_points};
+use super::{FillRule, RenderVPath, RenderVStyle, StrokeDash, vitem_plane_from_points};
 use bytemuck::{Pod, Zeroable};
 use ranim_core::components::{
     rgba::Rgba,
@@ -13,11 +13,15 @@ pub const ITEM_FLAG_STROKE_WIDTH_PIXELS: u32 = 1 << 0;
 pub const ITEM_FLAG_FILL_RULE_EVEN_ODD: u32 = 1 << 1;
 /// Bitflag in [`ItemInfo::flags`] indicating a degenerate zero-area / collinear item.
 pub const ITEM_FLAG_ZERO_AREA: u32 = 1 << 2;
+/// Bitflag in [`ItemInfo::flags`] indicating an active dashed stroke pattern.
+pub const ITEM_FLAG_STROKE_DASHED: u32 = 1 << 3;
+/// Bit shift in [`ItemInfo::flags`] for the 2-bit [`DashCap`](super::super::DashCap) field.
+pub const ITEM_FLAG_DASH_CAP_SHIFT: u32 = 4;
 
 /// Per-item metadata stored in a GPU buffer.
 /// Tells shaders where each vector item's data lives in the merged buffers.
 #[repr(C)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct ItemInfo {
     /// Offset into the merged points buffer
     pub point_offset: u32,
@@ -29,13 +33,26 @@ pub struct ItemInfo {
     pub attr_count: u32,
     /// Per-item rendering flags (bit 0 = [`ITEM_FLAG_STROKE_WIDTH_PIXELS`],
     /// bit 1 = [`ITEM_FLAG_FILL_RULE_EVEN_ODD`],
-    /// bit 2 = [`ITEM_FLAG_ZERO_AREA`]).
+    /// bit 2 = [`ITEM_FLAG_ZERO_AREA`],
+    /// bit 3 = [`ITEM_FLAG_STROKE_DASHED`],
+    /// bits 4..=5 = [`DashCap`](super::super::DashCap)).
     pub flags: u32,
+    /// Clamped visible dash length (`>= 0.0`, or `0.0` when solid).
+    pub dash_len: f32,
+    /// Gap length between consecutive dashes (`> 0.0` when dashed, `0.0` when solid).
+    pub dash_gap: f32,
+    /// Phase offset along each subpath (`0.0` when solid).
+    pub dash_offset: f32,
 }
 
 impl ItemInfo {
     /// Encode per-item rendering flags into [`ItemInfo::flags`].
-    pub const fn flags_for(unit: StrokeWidthUnit, fill_rule: FillRule, is_zero_area: bool) -> u32 {
+    pub fn flags_for(
+        unit: StrokeWidthUnit,
+        fill_rule: FillRule,
+        is_zero_area: bool,
+        stroke_dash: Option<StrokeDash>,
+    ) -> u32 {
         let mut flags = 0;
         if matches!(unit, StrokeWidthUnit::Pixels) {
             flags |= ITEM_FLAG_STROKE_WIDTH_PIXELS;
@@ -46,7 +63,24 @@ impl ItemInfo {
         if is_zero_area {
             flags |= ITEM_FLAG_ZERO_AREA;
         }
+        if let Some(dash) = stroke_dash
+            && dash.is_active()
+        {
+            flags |= ITEM_FLAG_STROKE_DASHED;
+            flags |= (dash.cap as u32) << ITEM_FLAG_DASH_CAP_SHIFT;
+        }
         flags
+    }
+
+    /// Encode dash floats `(dash_len, dash_gap, dash_offset)` for GPU upload.
+    pub fn dash_params(stroke_dash: Option<StrokeDash>) -> (f32, f32, f32) {
+        if let Some(dash) = stroke_dash
+            && dash.is_active()
+        {
+            (dash.dash.max(0.0), dash.gap, dash.offset)
+        } else {
+            (0.0, 0.0, 0.0)
+        }
     }
 }
 
@@ -107,6 +141,8 @@ pub struct VItemsBuffer {
     pub(crate) item_count: u32,
     /// Total number of points across all items
     pub(crate) total_points: u32,
+    /// Whether any item in the current frame uses an active dashed stroke
+    pub(crate) has_any_dashed: bool,
 
     /// Compute bind group (recreated when buffers resize)
     pub(crate) compute_bind_group: Option<wgpu::BindGroup>,
@@ -144,6 +180,7 @@ impl VItemsBuffer {
             ),
             item_count: 0,
             total_points: 0,
+            has_any_dashed: false,
             compute_bind_group: None,
             render_bind_group: None,
         }
@@ -172,6 +209,7 @@ impl VItemsBuffer {
         if item_count == 0 {
             self.item_count = 0;
             self.total_points = 0;
+            self.has_any_dashed = false;
             return;
         }
 
@@ -186,6 +224,7 @@ impl VItemsBuffer {
 
         let mut point_offset: u32 = 0;
         let mut attr_offset: u32 = 0;
+        let mut has_any_dashed = false;
 
         for (order, path, style, transform) in vitems {
             if path.points.is_empty() {
@@ -198,12 +237,24 @@ impl VItemsBuffer {
             let normal = style.normal.unwrap_or(inferred_normal);
             let origin = Vec3::new(path.points[0].x, path.points[0].y, path.points[0].z);
 
+            let flags = ItemInfo::flags_for(
+                style.stroke_width_unit,
+                style.fill_rule,
+                is_zero_area,
+                style.stroke_dash,
+            );
+            let (dash_len, dash_gap, dash_offset) = ItemInfo::dash_params(style.stroke_dash);
+            has_any_dashed |= (flags & ITEM_FLAG_STROKE_DASHED) != 0;
+
             item_infos.push(ItemInfo {
                 point_offset,
                 point_count: pc,
                 attr_offset,
                 attr_count: ac,
-                flags: ItemInfo::flags_for(style.stroke_width_unit, style.fill_rule, is_zero_area),
+                flags,
+                dash_len,
+                dash_gap,
+                dash_offset,
             });
 
             planes.push(PlaneData {
@@ -242,6 +293,7 @@ impl VItemsBuffer {
 
         self.item_count = item_count as u32;
         self.total_points = total_points as u32;
+        self.has_any_dashed = has_any_dashed;
 
         // Upload all data — track if any buffer was reallocated
         let mut any_realloc = false;
@@ -270,6 +322,10 @@ impl VItemsBuffer {
         self.total_points
     }
 
+    pub fn has_any_dashed(&self) -> bool {
+        self.has_any_dashed
+    }
+
     // MARK: Bind group layouts
 
     pub fn compute_bind_group_layout(ctx: &WgpuContext) -> wgpu::BindGroupLayout {
@@ -289,6 +345,8 @@ impl VItemsBuffer {
                     bgl_entry(4, wgpu::ShaderStages::COMPUTE, true),
                     // binding 5: clip_boxes (read-write)
                     bgl_entry(5, wgpu::ShaderStages::COMPUTE, true),
+                    // binding 6: transforms (read-only, for pixel-space arc lengths)
+                    bgl_entry(6, wgpu::ShaderStages::COMPUTE, false),
                 ],
             })
     }
@@ -315,7 +373,7 @@ impl VItemsBuffer {
                     // binding 6: stroke_widths
                     bgl_entry(6, vf, false),
                     // binding 7: per-item local-to-world transforms
-                    bgl_entry(7, v, false),
+                    bgl_entry(7, vf, false),
                 ],
             })
     }
@@ -331,6 +389,7 @@ impl VItemsBuffer {
                 bg_entry(3, this.stroke_widths_buffer.buffer()),
                 bg_entry(4, this.points2d_buffer.buffer()),
                 bg_entry(5, this.clip_boxes_buffer.buffer()),
+                bg_entry(6, this.transforms_buffer.buffer()),
             ],
         })
     }
@@ -382,29 +441,71 @@ fn bg_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vitem::DashCap;
 
     #[test]
     fn item_info_matches_wgsl_stride_and_encodes_flags() {
-        assert_eq!(std::mem::size_of::<ItemInfo>(), 20);
+        assert_eq!(std::mem::size_of::<ItemInfo>(), 32);
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero, false),
+            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero, false, None),
             0
         );
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::NonZero, false),
+            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::NonZero, false, None),
             ITEM_FLAG_STROKE_WIDTH_PIXELS
         );
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::EvenOdd, false),
+            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::EvenOdd, false, None),
             ITEM_FLAG_FILL_RULE_EVEN_ODD
         );
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero, true),
+            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero, true, None),
             ITEM_FLAG_ZERO_AREA
         );
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::EvenOdd, true),
+            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::EvenOdd, true, None),
             ITEM_FLAG_STROKE_WIDTH_PIXELS | ITEM_FLAG_FILL_RULE_EVEN_ODD | ITEM_FLAG_ZERO_AREA
+        );
+
+        // Inactive dash (gap <= 0 or non-finite) leaves dashed bit cleared.
+        assert_eq!(
+            ItemInfo::flags_for(
+                StrokeWidthUnit::World,
+                FillRule::NonZero,
+                false,
+                Some(StrokeDash::new(0.2, 0.0)),
+            ),
+            0
+        );
+        assert_eq!(
+            ItemInfo::flags_for(
+                StrokeWidthUnit::World,
+                FillRule::NonZero,
+                false,
+                Some(StrokeDash::new(0.2, -0.1)),
+            ),
+            0
+        );
+
+        // Active dashes encode dashed bit + 2-bit cap enum.
+        for cap in [DashCap::Butt, DashCap::Round, DashCap::Square] {
+            let dash = StrokeDash::new(0.2, 0.1).with_cap(cap);
+            let flags =
+                ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero, false, Some(dash));
+            assert_eq!(
+                flags,
+                ITEM_FLAG_STROKE_DASHED | ((cap as u32) << ITEM_FLAG_DASH_CAP_SHIFT)
+            );
+        }
+
+        // Negative dash length clamps to 0.0 for GPU upload (dotted / zero-length).
+        assert_eq!(
+            ItemInfo::dash_params(Some(StrokeDash::new(-0.5, 0.2).with_offset(0.3))),
+            (0.0, 0.2, 0.3)
+        );
+        assert_eq!(
+            ItemInfo::dash_params(Some(StrokeDash::new(0.2, 0.0))),
+            (0.0, 0.0, 0.0)
         );
     }
 }

@@ -1031,6 +1031,7 @@ mod tests {
                 stroke_rgbas: PointVec::uniform(Vec4::new(0.0, 0.0, 0.0, 1.0).into()),
                 stroke_widths: PointVec::uniform(0.0.into()),
                 stroke_width_unit: ranim_core::components::width::StrokeWidthUnit::World,
+                stroke_dash: None,
                 normal: None,
                 fill_rule: vitem::FillRule::NonZero,
             },

@@ -277,6 +277,11 @@ path = "examples/composable_choreography/main.rs"
 required-features = ["anims", "render"]
 
 [[example]]
+name = "dashed_stroke"
+path = "examples/dashed_stroke/main.rs"
+required-features = ["anims", "render"]
+
+[[example]]
 name = "palettes"
 path = "examples/palettes/main.rs"
 required-features = ["anims", "render"]
@@ -424,6 +429,11 @@ description = "圆弧原语构造与角度/半径动画"
 category = "2d"
 title = "Arc Between Points"
 description = "两点间圆弧连接与曲率控制"
+
+[package.metadata.example.dashed_stroke]
+category = "2d"
+title = "Dashed Stroke"
+description = "VStyle 虚线描边：端帽形状、曲线弧长、像素单位与动画组合"
 
 [package.metadata.example.ellipse]
 category = "2d"

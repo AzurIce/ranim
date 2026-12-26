@@ -68,6 +68,7 @@ mod shader_tests {
 
         for (entry, expected_fn) in [
             ("ranim_items::vitem::compute", "fn cs_main"),
+            ("ranim_items::vitem::compute", "fn cs_arc_lengths"),
             ("ranim_items::vitem::render", "fn fs_main"),
             ("ranim_items::mesh::depth", "fn fs_depth"),
             ("ranim_items::mesh::color", "fn fs_color"),

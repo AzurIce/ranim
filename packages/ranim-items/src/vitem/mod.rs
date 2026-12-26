@@ -35,7 +35,9 @@ pub use text::{TextFont, TextItem};
 #[cfg_attr(docsrs, doc(cfg(feature = "typst")))]
 pub use typst::TypstItem;
 pub use vpath::VPath;
-pub use vstyle::{DEFAULT_STROKE_WIDTH, FillRule, VItem, VStyle, VStyled, VStyledExt};
+pub use vstyle::{
+    DEFAULT_STROKE_WIDTH, DashCap, FillRule, StrokeDash, VItem, VStyle, VStyled, VStyledExt,
+};
 
 /// Installs vector-item extraction, GPU preparation, and rendering.
 ///
@@ -68,7 +70,8 @@ mod tests {
     };
 
     use super::{
-        DEFAULT_STROKE_WIDTH, FillRule, StrokeWidthUnit, VItem, VPath, VStyle, VStyled, VStyledExt,
+        DEFAULT_STROKE_WIDTH, DashCap, FillRule, StrokeDash, StrokeWidthUnit, VItem, VPath, VStyle,
+        VStyled, VStyledExt,
         geometry::{Circle, Square},
     };
 
@@ -326,5 +329,88 @@ mod tests {
         assert!(grad.is_aligned(&uniform));
         let blended = grad.lerp(&uniform, 0.5);
         assert_eq!(blended.style.stroke_rgbas.expand_to_len(3).len(), 3);
+    }
+
+    #[test]
+    fn stroke_dash_defaults_boundaries_interpolation_and_partial_contracts() {
+        // Default and empty styles are solid.
+        assert_eq!(VStyle::default().stroke_dash(), None);
+        assert_eq!(VStyle::empty().stroke_dash(), None);
+        assert_eq!(DashCap::default(), DashCap::Butt);
+
+        // Activity & boundary checks (gap <= 0, dash <= 0, NaN/inf).
+        assert!(StrokeDash::new(0.2, 0.1).is_active());
+        assert!(StrokeDash::dotted(0.15).is_active());
+        assert_eq!(StrokeDash::dotted(0.15).cap, DashCap::Round);
+        assert_eq!(StrokeDash::dotted(0.15).dash, 0.0);
+        assert!(StrokeDash::new(-0.1, 0.2).is_active());
+        assert!(!StrokeDash::new(0.2, 0.0).is_active());
+        assert!(!StrokeDash::new(0.2, -0.1).is_active());
+        assert!(!StrokeDash::new(f32::NAN, 0.1).is_active());
+        assert!(!StrokeDash::new(0.2, f32::INFINITY).is_active());
+        assert!(!StrokeDash::new(0.2, 0.1).with_offset(f32::NAN).is_active());
+
+        // Solid <-> dashed lerp keeps period and dash center constant without swimming.
+        let solid = VStyle::new();
+        let target_dash = StrokeDash::new(0.2, 0.1)
+            .with_offset(0.05)
+            .with_cap(DashCap::Round);
+        let dashed = VStyle::new().with_stroke_dash(target_dash);
+
+        assert_eq!(solid.lerp(&dashed, 0.0).stroke_dash, None);
+        assert_eq!(solid.lerp(&dashed, -0.2).stroke_dash, None);
+        assert_eq!(solid.lerp(&dashed, 1.0).stroke_dash, Some(target_dash));
+        assert_eq!(dashed.lerp(&solid, 0.0).stroke_dash, Some(target_dash));
+        assert_eq!(dashed.lerp(&solid, 1.0).stroke_dash, None);
+
+        let mid_in = solid.lerp(&dashed, 0.4).stroke_dash.unwrap();
+        let mid_out = dashed.lerp(&solid, 0.6).stroke_dash.unwrap();
+        assert!((mid_in.period() - target_dash.period()).abs() < 1e-6);
+        assert!(
+            ((0.5 * mid_in.dash - mid_in.offset) - (0.5 * target_dash.dash - target_dash.offset))
+                .abs()
+                < 1e-6
+        );
+        assert!((mid_in.dash - mid_out.dash).abs() < 1e-6);
+        assert!((mid_in.gap - mid_out.gap).abs() < 1e-6);
+        assert!((mid_in.offset - mid_out.offset).abs() < 1e-6);
+        assert_eq!(mid_in.cap, DashCap::Round);
+
+        // Dashed <-> dashed lerp interpolates all scalar fields and steps cap at 0.5.
+        let d0 = StrokeDash::new(0.1, 0.2)
+            .with_offset(-0.5)
+            .with_cap(DashCap::Butt);
+        let d1 = StrokeDash::new(0.3, 0.4)
+            .with_offset(1.5)
+            .with_cap(DashCap::Square);
+        let mid_a = d0.lerp(&d1, 0.49);
+        let mid_b = d0.lerp(&d1, 0.5);
+        assert_eq!(mid_a.cap, DashCap::Butt);
+        assert_eq!(mid_b.cap, DashCap::Square);
+        assert!((mid_b.dash - 0.2).abs() < 1e-6);
+        assert!((mid_b.gap - 0.3).abs() < 1e-6);
+        assert!((mid_b.offset - 0.5).abs() < 1e-6);
+
+        // Setters on VStyled/VItem mutate when dashed, no-op when solid, and survive Partial.
+        let mut sq = VItem::from(Square::new(2.0));
+        sq.set_stroke_dash_offset(1.0)
+            .set_stroke_dash_cap(DashCap::Square);
+        assert_eq!(sq.stroke_dash(), None);
+        sq.set_stroke_dash(d0)
+            .set_stroke_dash_offset(0.75)
+            .set_stroke_dash_cap(DashCap::Round);
+        let expected = d0.with_offset(0.75).with_cap(DashCap::Round);
+        assert_eq!(sq.stroke_dash(), Some(expected));
+        assert_eq!(sq.get_partial(0.1..0.8).stroke_dash(), Some(expected));
+
+        #[cfg(feature = "render")]
+        {
+            let render_style = super::render::RenderVStyle::from(&sq.style);
+            assert_eq!(render_style.stroke_dash, Some(expected));
+        }
+
+        // Clearing back to solid via `None`.
+        sq.set_stroke_dash(None);
+        assert_eq!(sq.stroke_dash(), None);
     }
 }

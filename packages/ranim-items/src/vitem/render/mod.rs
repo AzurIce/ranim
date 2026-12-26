@@ -3,14 +3,14 @@
 mod buffer;
 mod pipeline;
 
-use super::{DEFAULT_STROKE_WIDTH, FillRule};
+use super::{DEFAULT_STROKE_WIDTH, FillRule, StrokeDash};
 use ranim_core::{
     components::{
         PointVec,
         rgba::Rgba,
         width::{StrokeWidthUnit, Width},
     },
-    glam::{Vec3, Vec4},
+    glam::{Vec2, Vec3, Vec4},
 };
 
 pub(crate) fn register_shaders(shaders: &mut ranim_render::ShaderRegistry) {
@@ -141,6 +141,50 @@ pub fn vitem_normal_from_points(points: &[Vec4]) -> Vec3 {
     vitem_plane_from_points(points).0
 }
 
+/// Exact arc length of a 2D quadratic Bezier curve `(a, b, c)` over `[0, t]`.
+///
+/// Mirrors the hybrid Gauss-Legendre + closed-form integral used by the GPU
+/// `vitem` compute and render shaders (`quad_bezier_arc_len_2d` in `base.wesl`).
+pub fn quad_bezier_arc_len_2d(a: Vec2, b: Vec2, c: Vec2, t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return 0.0;
+    }
+    let v0 = b - a;
+    let v1 = a - 2.0 * b + c;
+    let aa = v1.length_squared();
+    let cc = v0.length_squared();
+    if aa <= 1e-12 && cc <= 1e-12 {
+        return 0.0;
+    }
+    if aa * t * t <= 0.01 * cc {
+        let u0 = 0.046_910_077 * t;
+        let u1 = 0.230_765_35 * t;
+        let u2 = 0.5 * t;
+        let u3 = 0.769_234_65 * t;
+        let u4 = 0.953_089_9 * t;
+        let sum = 0.118_463_44 * ((v0 + v1 * u0).length() + (v0 + v1 * u4).length())
+            + 0.239_314_33 * ((v0 + v1 * u1).length() + (v0 + v1 * u3).length())
+            + 0.284_444_45 * (v0 + v1 * u2).length();
+        return 2.0 * t * sum;
+    }
+    let sqrt_a = aa.sqrt();
+    let bb = v0.dot(v1);
+    let w0 = bb / sqrt_a;
+    let wt = (aa * t + bb) / sqrt_a;
+    let s0 = cc.sqrt();
+    let st = (v0 + v1 * t).length();
+    let cr = (v0.x * v1.y - v0.y * v1.x).abs();
+    let sqrt_k = cr / sqrt_a;
+    let k = sqrt_k * sqrt_k;
+    let log_term = if sqrt_k > 1e-6 * sqrt_a {
+        k * ((wt / sqrt_k).asinh() - (w0 / sqrt_k).asinh())
+    } else {
+        0.0
+    };
+    ((wt * st - w0 * s0 + log_term) / sqrt_a).max(0.0)
+}
+
 /// Render-world vector path geometry in local space.
 #[derive(bevy_ecs::component::Component, Debug, Clone, PartialEq)]
 pub struct RenderVPath {
@@ -165,8 +209,10 @@ pub struct RenderVStyle {
     pub normal: Option<Vec3>,
     /// Fill rule used to determine the interior of closed subpaths.
     pub fill_rule: FillRule,
-    /// Unit used to interpret [`Self::stroke_widths`].
+    /// Unit used to interpret [`Self::stroke_widths`] and [`Self::stroke_dash`].
     pub stroke_width_unit: StrokeWidthUnit,
+    /// Optional repeating dash pattern applied to strokes.
+    pub stroke_dash: Option<StrokeDash>,
     /// Stroke widths, see [`Width`].
     pub stroke_widths: PointVec<Width>,
     /// Stroke rgbas, see [`Rgba`].
@@ -181,6 +227,7 @@ impl Default for RenderVStyle {
             normal: None,
             fill_rule: FillRule::NonZero,
             stroke_width_unit: StrokeWidthUnit::World,
+            stroke_dash: None,
             stroke_widths: PointVec::uniform(Width(DEFAULT_STROKE_WIDTH)),
             stroke_rgbas: PointVec::uniform(Rgba(Vec4::ONE)),
             fill_rgbas: PointVec::uniform(Rgba(Vec4::ZERO)),
@@ -190,9 +237,12 @@ impl Default for RenderVStyle {
 
 #[cfg(test)]
 mod tests {
-    use ranim_core::glam::{Vec3, Vec4};
+    use ranim_core::glam::{Vec2, Vec3, Vec4};
 
-    use super::{RenderVPath, RenderVStyle, vitem_normal_from_points, vitem_plane_from_points};
+    use super::{
+        RenderVPath, RenderVStyle, quad_bezier_arc_len_2d, vitem_normal_from_points,
+        vitem_plane_from_points,
+    };
     use crate::vitem::{
         VPath, VStyle,
         geometry::{Circle, Rectangle, Square},
@@ -492,5 +542,61 @@ mod tests {
                 attr_count
             );
         }
+    }
+
+    #[test]
+    fn quad_bezier_arc_len_matches_analytic_and_handles_degenerates() {
+        // 1. Straight line (midpoint handle and skewed collinear handle).
+        let a = Vec2::new(1.0, 2.0);
+        let c = Vec2::new(4.0, 6.0); // length 5.0
+        let mid = (a + c) * 0.5;
+        assert_eq!(quad_bezier_arc_len_2d(a, mid, c, 0.0), 0.0);
+        assert!((quad_bezier_arc_len_2d(a, mid, c, 0.25) - 1.25).abs() < 1e-5);
+        assert!((quad_bezier_arc_len_2d(a, mid, c, 1.0) - 5.0).abs() < 1e-5);
+        let skewed = a.lerp(c, 0.25);
+        assert!((quad_bezier_arc_len_2d(a, skewed, c, 1.0) - 5.0).abs() < 1e-4);
+
+        // 2. High-curvature parabola B(t) = (t, 4t(1-t)): exact length = sqrt(17)/2 + asinh(4)/8.
+        let pa = Vec2::new(0.0, 0.0);
+        let pb = Vec2::new(0.5, 2.0);
+        let pc = Vec2::new(1.0, 0.0);
+        let exact_full = 17.0_f32.sqrt() * 0.5 + 4.0_f32.asinh() * 0.125;
+        assert!((quad_bezier_arc_len_2d(pa, pb, pc, 1.0) - exact_full).abs() < 1e-5);
+        assert!((quad_bezier_arc_len_2d(pa, pb, pc, 0.5) - exact_full * 0.5).abs() < 1e-5);
+
+        // Compare partial t against high-resolution numerical integration (covers both
+        // Gauss-Legendre small-t branch and analytical general branch).
+        let ref_integrate = |t_end: f32| -> f32 {
+            let steps = 4096;
+            let dt = t_end / steps as f32;
+            let v0 = pb - pa;
+            let v1 = pa - 2.0 * pb + pc;
+            (0..steps)
+                .map(|i| {
+                    let u = (i as f32 + 0.5) * dt;
+                    2.0 * (v0 + v1 * u).length() * dt
+                })
+                .sum()
+        };
+        for t in [1e-4_f32, 0.05, 0.3, 0.75] {
+            let got = quad_bezier_arc_len_2d(pa, pb, pc, t);
+            let expected = ref_integrate(t);
+            assert!(
+                (got - expected).abs() < 1e-4 * expected.max(1e-3),
+                "t={t}: got {got}, expected {expected}"
+            );
+        }
+
+        // 3. 180-degree hairpin cusp A=(0,0), B=(1,0), C=(0,0) -> total length 1.0, half 0.5.
+        let h0 = Vec2::ZERO;
+        let h1 = Vec2::X;
+        assert!((quad_bezier_arc_len_2d(h0, h1, h0, 0.5) - 0.5).abs() < 1e-5);
+        assert!((quad_bezier_arc_len_2d(h0, h1, h0, 1.0) - 1.0).abs() < 1e-5);
+
+        // 4. Degenerate zero-length and half-degenerate segments produce finite exact lengths.
+        assert_eq!(quad_bezier_arc_len_2d(a, a, a, 1.0), 0.0);
+        let half_deg = quad_bezier_arc_len_2d(a, a, c, 0.5);
+        assert!((half_deg - 0.25 * 5.0).abs() < 1e-5);
+        assert!((quad_bezier_arc_len_2d(a, a, c, 1.0) - 5.0).abs() < 1e-5);
     }
 }
