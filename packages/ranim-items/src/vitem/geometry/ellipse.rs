@@ -62,7 +62,7 @@ impl From<Ellipse> for VItem {
 }
 
 impl Aabb for Ellipse {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         let r = self.radius.extend(0.0);
         [-r, r].aabb()
     }

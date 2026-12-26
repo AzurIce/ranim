@@ -54,7 +54,7 @@ impl Parallelogram {
     }
 }
 impl Aabb for Parallelogram {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.vertices().aabb()
     }
 }

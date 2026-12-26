@@ -5683,7 +5683,6 @@ dependencies = [
  "ranim-macros",
  "rubato",
  "symphonia",
- "tracing",
  "variadics_please",
 ]
 

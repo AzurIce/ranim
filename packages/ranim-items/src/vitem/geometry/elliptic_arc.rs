@@ -134,7 +134,7 @@ impl From<Ellipse> for EllipticArc {
 }
 
 impl Aabb for EllipticArc {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         VPointVec(self.generate_vpoints()).aabb()
     }
 }

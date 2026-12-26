@@ -141,12 +141,9 @@ where
     crate::anchor::Centroid: Locate<T>,
     G: Clone + Into<DAffine3>,
 {
-    fn locate(&self, target: &Transformed<T, G>) -> DVec3 {
-        target
-            .transform
-            .clone()
-            .into()
-            .transform_point3(self.locate(&target.inner))
+    fn locate(&self, target: &Transformed<T, G>) -> Option<DVec3> {
+        let local = self.locate(&target.inner)?;
+        Some(target.transform.clone().into().transform_point3(local))
     }
 }
 
@@ -155,8 +152,8 @@ where
     T: Aabb,
     G: Clone + Into<DAffine3>,
 {
-    fn aabb(&self) -> [DVec3; 2] {
-        let [min, max] = self.inner.aabb();
+    fn aabb(&self) -> Option<[DVec3; 2]> {
+        let [min, max] = self.inner.aabb()?;
         let transform = self.transform.clone().into();
         let mut lo = DVec3::splat(f64::INFINITY);
         let mut hi = DVec3::splat(f64::NEG_INFINITY);
@@ -170,7 +167,7 @@ where
             lo = lo.min(point);
             hi = hi.max(point);
         }
-        [lo, hi]
+        Some([lo, hi])
     }
 }
 
@@ -399,13 +396,16 @@ mod tests {
     #[test]
     fn anchor_queries_apply_the_outer_pose() {
         let wrapped = dvec3(1.0, 1.0, 1.0).transformed(Translation(dvec3(10.0, 0.0, 0.0)));
-        assert_eq!(wrapped.aabb(), [dvec3(11.0, 1.0, 1.0); 2]);
+        assert_eq!(wrapped.aabb(), Some([dvec3(11.0, 1.0, 1.0); 2]));
 
         let wrapped = dvec3(1.0, 2.0, 3.0).transformed(Translation(dvec3(4.0, 5.0, 6.0)));
         assert_eq!(
             crate::anchor::Centroid.locate(&wrapped),
-            dvec3(5.0, 7.0, 9.0)
+            Some(dvec3(5.0, 7.0, 9.0))
         );
+
+        let empty = Vec::<DVec3>::new().transformed(Translation(dvec3(10.0, 20.0, 30.0)));
+        assert_eq!(empty.aabb(), None);
     }
 
     #[test]

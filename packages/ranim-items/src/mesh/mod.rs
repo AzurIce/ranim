@@ -206,21 +206,19 @@ impl Opacity for MeshItem {
 }
 
 impl Aabb for MeshItem {
-    fn aabb(&self) -> [DVec3; 2] {
-        if self.points.is_empty() {
-            return [DVec3::ZERO, DVec3::ZERO];
-        }
+    fn aabb(&self) -> Option<[DVec3; 2]> {
+        let (&first, rest) = self.points.split_first()?;
 
         // TODO: do some optimize and caching
-        let mut min = self.points[0];
-        let mut max = self.points[0];
+        let mut min = first;
+        let mut max = first;
 
-        for &p in &self.points[1..] {
+        for &p in rest {
             min = min.min(p);
             max = max.max(p);
         }
 
-        [min, max]
+        Some([min, max])
     }
 }
 
@@ -400,6 +398,7 @@ mod tests {
         assert_eq!(mesh.triangle_indices.len(), 0);
         assert_eq!(mesh.vertex_colors.len(), 0);
         assert_eq!(mesh.vertex_normals.len(), 0);
+        assert_eq!(mesh.aabb(), None);
 
         let mesh = MeshItem::from_indexed_vertices(
             vec![
@@ -410,7 +409,7 @@ mod tests {
             ],
             vec![0, 1, 2],
         );
-        let [min, max] = mesh.aabb();
+        let [min, max] = mesh.aabb().unwrap();
         assert_eq!(min, DVec3::splat(-1.0));
         assert_eq!(max, DVec3::splat(1.0));
     }

@@ -41,14 +41,14 @@ pub trait ScaleTransform {
 ///
 /// This trait is implemented automatically for types that implement [`ScaleTransform`], you should not implement it yourself.
 pub trait ScaleTransformExt: ScaleTransform {
-    /// Calculate the scale ratio for a given hint.
+    /// Calculate the scale ratio for a given hint, or `None` when `self` has no AABB.
     ///
     /// See [`ScaleHint`] for more details.
-    fn calc_scale_ratio(&self, hint: ScaleHint) -> DVec3
+    fn calc_scale_ratio(&self, hint: ScaleHint) -> Option<DVec3>
     where
         Self: Aabb,
     {
-        let aabb_size = self.aabb_size();
+        let aabb_size = self.aabb_size()?;
         let safe_ratio = |target: f64, size: f64| {
             if size <= f64::EPSILON {
                 1.0
@@ -56,53 +56,60 @@ pub trait ScaleTransformExt: ScaleTransform {
                 target / size
             }
         };
-        match hint {
+        Some(match hint {
             ScaleHint::X(v) => dvec3(safe_ratio(v, aabb_size.x), 1.0, 1.0),
             ScaleHint::Y(v) => dvec3(1.0, safe_ratio(v, aabb_size.y), 1.0),
             ScaleHint::Z(v) => dvec3(1.0, 1.0, safe_ratio(v, aabb_size.z)),
             ScaleHint::PorportionalX(v) => DVec3::splat(safe_ratio(v, aabb_size.x)),
             ScaleHint::PorportionalY(v) => DVec3::splat(safe_ratio(v, aabb_size.y)),
             ScaleHint::PorportionalZ(v) => DVec3::splat(safe_ratio(v, aabb_size.z)),
-        }
+        })
     }
     /// Scale the item to a given hint (at origin).
     ///
+    /// No-ops if `self` has no AABB.
     /// See [`ScaleHint`] for more details.
     fn scale_to(&mut self, hint: ScaleHint) -> &mut Self
     where
         Self: Aabb,
     {
-        self.scale(self.calc_scale_ratio(hint));
+        if let Some(scale) = self.calc_scale_ratio(hint) {
+            self.scale(scale);
+        }
         self
     }
     /// Scale the item to the minimum scale ratio of each axis from the given hints.
     ///
+    /// No-ops if `self` has no AABB or `hints` is empty.
     /// See [`ScaleHint`] for more details.
     fn scale_to_min(&mut self, hints: &[ScaleHint]) -> &mut Self
     where
         Self: Aabb,
     {
-        let scale = hints
+        if let Some(scale) = hints
             .iter()
-            .map(|hint| self.calc_scale_ratio(*hint))
+            .filter_map(|hint| self.calc_scale_ratio(*hint))
             .reduce(|a, b| a.min(b))
-            .unwrap_or(DVec3::ONE);
-        self.scale(scale);
+        {
+            self.scale(scale);
+        }
         self
     }
     /// Scale the item to the maximum scale ratio of each axis from the given hints.
     ///
+    /// No-ops if `self` has no AABB or `hints` is empty.
     /// See [`ScaleHint`] for more details.
     fn scale_to_max(&mut self, hints: &[ScaleHint]) -> &mut Self
     where
         Self: Aabb,
     {
-        let scale = hints
+        if let Some(scale) = hints
             .iter()
-            .map(|hint| self.calc_scale_ratio(*hint))
+            .filter_map(|hint| self.calc_scale_ratio(*hint))
             .reduce(|a, b| a.max(b))
-            .unwrap_or(DVec3::ONE);
-        self.scale(scale);
+        {
+            self.scale(scale);
+        }
         self
     }
 }
@@ -138,13 +145,16 @@ pub trait ScaleTransformStrokeExt: ScaleTransform + StrokeWidth {
     }
     /// Scale the item to a given hint with stroke width.
     ///
+    /// No-ops if `self` has no AABB.
     /// See [`ScaleHint`] for more details.
     fn scale_to_with_stroke(&mut self, hint: ScaleHint) -> &mut Self
     where
         Self: Aabb,
     {
-        let scale = self.calc_scale_ratio(hint);
-        self.scale_with_stroke(scale)
+        if let Some(scale) = self.calc_scale_ratio(hint) {
+            self.scale_with_stroke(scale);
+        }
+        self
     }
 }
 
@@ -179,8 +189,8 @@ mod tests {
     }
 
     impl Aabb for DummyItem {
-        fn aabb(&self) -> [DVec3; 2] {
-            [-self.half_extents, self.half_extents]
+        fn aabb(&self) -> Option<[DVec3; 2]> {
+            Some([-self.half_extents, self.half_extents])
         }
     }
 
@@ -213,24 +223,33 @@ mod tests {
             half_extents: dvec3(0.0, 1.0, 0.0),
             stroke: [Width(0.04)],
         };
-        assert_eq!(zero_width.calc_scale_ratio(ScaleHint::X(4.0)), DVec3::ONE);
-        assert_eq!(zero_width.calc_scale_ratio(ScaleHint::X(0.0)), DVec3::ONE);
+        assert_eq!(
+            zero_width.calc_scale_ratio(ScaleHint::X(4.0)),
+            Some(DVec3::ONE)
+        );
+        assert_eq!(
+            zero_width.calc_scale_ratio(ScaleHint::X(0.0)),
+            Some(DVec3::ONE)
+        );
         assert_eq!(
             zero_width.calc_scale_ratio(ScaleHint::Y(4.0)),
-            dvec3(1.0, 2.0, 1.0)
+            Some(dvec3(1.0, 2.0, 1.0))
         );
-        assert_eq!(zero_width.calc_scale_ratio(ScaleHint::Z(4.0)), DVec3::ONE);
+        assert_eq!(
+            zero_width.calc_scale_ratio(ScaleHint::Z(4.0)),
+            Some(DVec3::ONE)
+        );
         assert_eq!(
             zero_width.calc_scale_ratio(ScaleHint::PorportionalX(4.0)),
-            DVec3::ONE
+            Some(DVec3::ONE)
         );
         assert_eq!(
             zero_width.calc_scale_ratio(ScaleHint::PorportionalY(4.0)),
-            DVec3::splat(2.0)
+            Some(DVec3::splat(2.0))
         );
         assert_eq!(
             zero_width.calc_scale_ratio(ScaleHint::PorportionalZ(4.0)),
-            DVec3::ONE
+            Some(DVec3::ONE)
         );
     }
 

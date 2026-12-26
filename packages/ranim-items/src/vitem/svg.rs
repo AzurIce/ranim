@@ -57,12 +57,13 @@ impl SvgItem {
         let tree =
             usvg::Tree::from_str(svg.as_ref(), &usvg::Options::default()).expect("invalid svg");
         let mut item = Self::from_tree(&tree);
-        let [min, max] = item.0.aabb();
-        let center = (min + max) * 0.5;
-        item.0.compose_outer(
-            Rigid::from_axis_angle(DVec3::X, std::f64::consts::PI)
-                .compose(&Rigid::from_translation(-center)),
-        );
+        if let Some([min, max]) = item.0.aabb() {
+            let center = (min + max) * 0.5;
+            item.0.compose_outer(
+                Rigid::from_axis_angle(DVec3::X, std::f64::consts::PI)
+                    .compose(&Rigid::from_translation(-center)),
+            );
+        }
         item
     }
 
@@ -116,7 +117,7 @@ impl SvgItem {
 
 // MARK: Trait impls
 impl Aabb for SvgItem {
-    fn aabb(&self) -> [glam::DVec3; 2] {
+    fn aabb(&self) -> Option<[glam::DVec3; 2]> {
         self.0.aabb()
     }
 }
@@ -218,7 +219,14 @@ fn build_group_node(
         .children()
         .iter()
         .filter_map(|node| match node {
-            usvg::Node::Group(group) => Some(build_group_node(group, abs)),
+            usvg::Node::Group(child_group) => {
+                let built = build_group_node(child_group, abs);
+                if built.inner.children.is_empty() && built.inner.id.is_none() {
+                    None
+                } else {
+                    Some(built)
+                }
+            }
             usvg::Node::Path(path) => build_path_leaf(path, abs),
             // Image and Text nodes are not supported and are skipped.
             usvg::Node::Image(_) | usvg::Node::Text(_) => None,
@@ -436,7 +444,7 @@ mod tests {
     fn new_centers_the_aabb_and_flips_after_centering() {
         // The unnormalized world, to derive the old pipeline's center.
         let raw_items = Vec::<VItem>::from(SvgItem::from_tree(&parse(NESTED_SVG)));
-        let [min, max] = raw_items.aabb();
+        let [min, max] = raw_items.aabb().unwrap();
         let center = (min + max) * 0.5;
 
         let new_items = Vec::<VItem>::from(SvgItem::new(NESTED_SVG));
@@ -454,8 +462,45 @@ mod tests {
         }
 
         // The extracted aabb is centered at the origin.
-        let [min, max] = new_items.aabb();
+        let [min, max] = new_items.aabb().unwrap();
         assert!(((min + max) * 0.5).abs_diff_eq(DVec3::ZERO, 1e-9));
+    }
+
+    #[test]
+    fn from_tree_preserves_id_empty_groups_without_polluting_aabb() {
+        let svg_src = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+            <g id="anchor" transform="translate(100, 200)"/>
+            <g transform="translate(500, 500)"/>
+            <path id="seg" d="M 10 20 L 30 40" fill="#ff0000"/>
+        </svg>"##;
+        let svg = SvgItem::from_tree(&parse(svg_src));
+
+        // Named empty group is preserved with its relative transform.
+        let anchor = svg
+            .tree()
+            .inner
+            .by_id("anchor")
+            .expect("id'd empty <g> must be kept");
+        assert_affine3_eq(
+            anchor.transform,
+            widen_to_daffine3(DAffine2::from_translation(dvec2(100.0, 200.0))),
+        );
+        // Unnamed empty group is pruned; only #anchor and #seg remain under root.
+        assert_eq!(svg.tree().inner.children().len(), 2);
+
+        // Parent AABB matches only the path geometry, unaffected by #anchor's translation or origin.
+        let [min, max] = svg.aabb().unwrap();
+        assert!(min.abs_diff_eq(dvec3(10.0, 20.0, 0.0), 1e-6));
+        assert!(max.abs_diff_eq(dvec3(30.0, 40.0, 0.0), 1e-6));
+
+        // An SVG with no geometry returns `None` from `aabb()` and `SvgItem::new` no-ops cleanly.
+        let empty_svg = SvgItem::new(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+                <g id="only-anchor" transform="translate(10, 20)"/>
+            </svg>"##,
+        );
+        assert_eq!(empty_svg.aabb(), None);
+        assert!(empty_svg.tree().inner.by_id("only-anchor").is_some());
     }
 
     #[test]

@@ -39,7 +39,9 @@ fn load_model(name: &str, bytes: &[u8], size: f64) -> Transformed<Node<MeshItem>
         gltf::buffer::Source::Uri(_) => None,
     })
     .tree;
-    let [min, max] = tree.aabb();
+    let [min, max] = tree
+        .aabb()
+        .unwrap_or_else(|| panic!("embedded {name} has no mesh geometry"));
     let extents = max - min;
     // Place the tree by wrapping it — the pose stays external.
     let mut placed = tree.transformed(DAffine3::IDENTITY);

@@ -24,12 +24,9 @@ where
     Origin: Locate<T>,
     G: Clone + Into<DAffine3>,
 {
-    fn locate(&self, target: &Transformed<T, G>) -> DVec3 {
-        target
-            .transform
-            .clone()
-            .into()
-            .transform_point3(self.locate(&target.inner))
+    fn locate(&self, target: &Transformed<T, G>) -> Option<DVec3> {
+        let local = self.locate(&target.inner)?;
+        Some(target.transform.clone().into().transform_point3(local))
     }
 }
 
@@ -38,48 +35,45 @@ where
     Focus: Locate<T>,
     G: Clone + Into<DAffine3>,
 {
-    fn locate(&self, target: &Transformed<T, G>) -> DVec3 {
-        target
-            .transform
-            .clone()
-            .into()
-            .transform_point3(self.locate(&target.inner))
+    fn locate(&self, target: &Transformed<T, G>) -> Option<DVec3> {
+        let local = self.locate(&target.inner)?;
+        Some(target.transform.clone().into().transform_point3(local))
     }
 }
 
 impl Locate<Arc> for Origin {
-    fn locate(&self, _target: &Arc) -> DVec3 {
-        DVec3::ZERO
+    fn locate(&self, _target: &Arc) -> Option<DVec3> {
+        Some(DVec3::ZERO)
     }
 }
 
 impl Locate<Arc> for Focus {
-    fn locate(&self, _target: &Arc) -> DVec3 {
-        DVec3::ZERO
+    fn locate(&self, _target: &Arc) -> Option<DVec3> {
+        Some(DVec3::ZERO)
     }
 }
 
 impl Locate<ArcBetweenPoints> for Origin {
-    fn locate(&self, target: &ArcBetweenPoints) -> DVec3 {
-        target.center()
+    fn locate(&self, target: &ArcBetweenPoints) -> Option<DVec3> {
+        Some(target.center())
     }
 }
 
 impl Locate<ArcBetweenPoints> for Focus {
-    fn locate(&self, target: &ArcBetweenPoints) -> DVec3 {
-        target.center()
+    fn locate(&self, target: &ArcBetweenPoints) -> Option<DVec3> {
+        Some(target.center())
     }
 }
 
 impl Locate<Circle> for Origin {
-    fn locate(&self, _target: &Circle) -> DVec3 {
-        DVec3::ZERO
+    fn locate(&self, _target: &Circle) -> Option<DVec3> {
+        Some(DVec3::ZERO)
     }
 }
 
 impl Locate<Circle> for Focus {
-    fn locate(&self, _target: &Circle) -> DVec3 {
-        DVec3::ZERO
+    fn locate(&self, _target: &Circle) -> Option<DVec3> {
+        Some(DVec3::ZERO)
     }
 }
 
@@ -90,36 +84,36 @@ fn ellipse_focus(radius: DVec2) -> DVec3 {
 }
 
 impl Locate<EllipticArc> for Origin {
-    fn locate(&self, _target: &EllipticArc) -> DVec3 {
-        DVec3::ZERO
+    fn locate(&self, _target: &EllipticArc) -> Option<DVec3> {
+        Some(DVec3::ZERO)
     }
 }
 
 impl Locate<EllipticArc> for Focus {
-    fn locate(&self, target: &EllipticArc) -> DVec3 {
+    fn locate(&self, target: &EllipticArc) -> Option<DVec3> {
         let focus = ellipse_focus(target.radius);
-        if matches!(self, Focus::Pos) {
+        Some(if matches!(self, Focus::Pos) {
             focus
         } else {
             -focus
-        }
+        })
     }
 }
 
 impl Locate<Ellipse> for Origin {
-    fn locate(&self, _target: &Ellipse) -> DVec3 {
-        DVec3::ZERO
+    fn locate(&self, _target: &Ellipse) -> Option<DVec3> {
+        Some(DVec3::ZERO)
     }
 }
 
 impl Locate<Ellipse> for Focus {
-    fn locate(&self, target: &Ellipse) -> DVec3 {
+    fn locate(&self, target: &Ellipse) -> Option<DVec3> {
         let focus = ellipse_focus(target.radius);
-        if matches!(self, Focus::Pos) {
+        Some(if matches!(self, Focus::Pos) {
             focus
         } else {
             -focus
-        }
+        })
     }
 }
 
@@ -135,6 +129,6 @@ mod tests {
     fn transformed_focus_is_located_in_local_space_then_moved() {
         let ellipse = Ellipse::new(dvec2(5.0, 3.0));
         let placed = ellipse.transformed(DAffine3::from_translation(dvec3(2.0, 0.0, 0.0)));
-        assert_eq!(Focus::Pos.locate(&placed), dvec3(6.0, 0.0, 0.0));
+        assert_eq!(Focus::Pos.locate(&placed), Some(dvec3(6.0, 0.0, 0.0)));
     }
 }

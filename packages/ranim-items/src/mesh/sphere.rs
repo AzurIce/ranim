@@ -109,9 +109,9 @@ impl Opacity for Sphere {
     }
 }
 impl Aabb for Sphere {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         let r = DVec3::splat(self.radius);
-        [-r, r]
+        [-r, r].aabb()
     }
 }
 #[cfg(feature = "render")]
@@ -134,12 +134,12 @@ mod tests {
     }
     #[test]
     fn sphere_aabb_tracks_placement() {
-        let [min, max] = Sphere::new(1.0).aabb();
+        let [min, max] = Sphere::new(1.0).aabb().unwrap();
         assert_eq!(min, dvec3(-1.0, -1.0, -1.0));
         assert_eq!(max, dvec3(1.0, 1.0, 1.0));
 
         let sphere = Sphere::new(1.0).transformed(Translation(dvec3(1.0, 2.0, 3.0)));
-        let [min, max] = sphere.aabb();
+        let [min, max] = sphere.aabb().unwrap();
         assert_eq!(min, dvec3(0.0, 1.0, 2.0));
         assert_eq!(max, dvec3(2.0, 3.0, 4.0));
     }

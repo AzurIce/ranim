@@ -47,7 +47,7 @@ pub struct RotateEval<T> {
     src: T,
     angle: f64,
     axis: DVec3,
-    point: DVec3,
+    point: Option<DVec3>,
 }
 
 impl<A> Rotate<A> {
@@ -80,9 +80,11 @@ impl<T: RotatingRequirement> Eval for RotateEval<T> {
     type Output = T;
     fn eval_alpha(&self, alpha: f64) -> T {
         let mut result = self.src.clone();
-        result.with_origin(self.point, |x| {
-            x.rotate_on_axis(self.axis, self.angle * alpha);
-        });
+        if let Some(point) = self.point {
+            result.with_origin(point, |x| {
+                x.rotate_on_axis(self.axis, self.angle * alpha);
+            });
+        }
         result
     }
 }

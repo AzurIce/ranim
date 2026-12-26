@@ -89,8 +89,8 @@ pub struct TextItem {
 }
 
 impl Locate<TextItem> for Origin {
-    fn locate(&self, _target: &TextItem) -> DVec3 {
-        DVec3::ZERO
+    fn locate(&self, _target: &TextItem) -> Option<DVec3> {
+        Some(DVec3::ZERO)
     }
 }
 
@@ -280,7 +280,7 @@ impl TextItem {
 }
 
 impl Aabb for TextItem {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.vitems().aabb()
     }
 }
@@ -348,7 +348,11 @@ mod tests {
     fn test_text_item() {
         let item = TextItem::new("Hello, world!", 0.25);
         assert_float_absolute_eq!(item.basis().0.length(), 0.25, 1e-10);
-        assert_float_absolute_eq!(Origin.locate(&item).distance(DVec3::ZERO), 0.0, 1e-10);
+        assert_float_absolute_eq!(
+            Origin.locate(&item).unwrap().distance(DVec3::ZERO),
+            0.0,
+            1e-10
+        );
     }
 
     #[test]
@@ -357,7 +361,7 @@ mod tests {
         let em_size = 0.5;
         let item = TextItem::new(text, em_size);
         let new_vitems = item.vitems();
-        let [new_min, new_max] = item.aabb();
+        let [new_min, new_max] = item.aabb().unwrap();
 
         // Legacy typst_svg + background rect ruler pipeline for exact A/B verification.
         let legacy_svg = typst_svg(&format!(
@@ -380,7 +384,7 @@ mod tests {
 "#
         ));
         let mut legacy_items = Vec::<VItem>::from(SvgItem::new(legacy_svg));
-        let [box_min, box_max] = legacy_items[0].aabb();
+        let [box_min, box_max] = legacy_items[0].aabb().unwrap();
         let legacy_texts = legacy_items.split_off(1);
         let h = box_max.y - box_min.y;
         let legacy_inline_em = (box_max.x - box_min.x) / h;
@@ -394,7 +398,7 @@ mod tests {
                 v
             })
             .collect();
-        let [legacy_min, legacy_max] = legacy_texts.aabb();
+        let [legacy_min, legacy_max] = legacy_texts.aabb().unwrap();
 
         assert_eq!(new_vitems.len(), legacy_texts.len());
         assert_float_absolute_eq!(item.inline_length_em(), legacy_inline_em, 1e-4);

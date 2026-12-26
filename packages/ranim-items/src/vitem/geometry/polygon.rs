@@ -43,7 +43,7 @@ impl Square {
 }
 
 impl Aabb for Square {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         let h = self.size / 2.0;
         [DVec3::new(-h, -h, 0.0), DVec3::new(h, h, 0.0)].aabb()
     }
@@ -170,7 +170,7 @@ impl Rectangle {
 }
 
 impl Aabb for Rectangle {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         let h = self.size / 2.0;
         [h.extend(0.0), (-h).extend(0.0)].aabb()
     }
@@ -264,7 +264,7 @@ impl Polygon {
     }
 }
 impl Aabb for Polygon {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.points.aabb()
     }
 }
@@ -393,7 +393,7 @@ impl RegularPolygon {
     }
 }
 impl Aabb for RegularPolygon {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.points().aabb()
     }
 }

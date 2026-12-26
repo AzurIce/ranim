@@ -769,24 +769,31 @@ where
     I: Aabb,
     G: Clone + Into<DAffine3>,
 {
-    /// Union of the payload's and the placed children's AABBs — each
-    /// placement's wrapper already applies its own pose, so the result is
-    /// in the receiver's local frame. A node with no payload and no
-    /// children warns and reports a degenerate box, mirroring the slice
-    /// impl in ranim-core.
-    fn aabb(&self) -> [DVec3; 2] {
-        let mut inner_box: Option<[DVec3; 2]> = self.item.as_ref().map(Aabb::aabb);
-        for child in &self.children {
-            let [lo, hi] = child.aabb();
-            inner_box = Some(match inner_box {
-                Some([acc_lo, acc_hi]) => [acc_lo.min(lo), acc_hi.max(hi)],
-                None => [lo, hi],
-            });
+    /// Union of all non-empty leaf AABBs mapped through their accumulated
+    /// world affine into the receiver's local frame. Empty frames, empty
+    /// subgroups, and leaves with `aabb() == None` are skipped; returns
+    /// `None` when the tree contains no geometry.
+    fn aabb(&self) -> Option<[DVec3; 2]> {
+        let mut lo = DVec3::splat(f64::INFINITY);
+        let mut hi = DVec3::splat(f64::NEG_INFINITY);
+        let mut has_bounds = false;
+        for (affine, leaf) in self.leaves() {
+            let Some([min, max]) = leaf.aabb() else {
+                continue;
+            };
+            has_bounds = true;
+            for i in 0..8 {
+                let corner = DVec3::new(
+                    if i & 1 == 0 { min.x } else { max.x },
+                    if i & 2 == 0 { min.y } else { max.y },
+                    if i & 4 == 0 { min.z } else { max.z },
+                );
+                let point = affine.transform_point3(corner);
+                lo = lo.min(point);
+                hi = hi.max(point);
+            }
         }
-        inner_box.unwrap_or_else(|| {
-            warn!("Empty bounding box, is the tree empty?");
-            [DVec3::ZERO, DVec3::ZERO]
-        })
+        has_bounds.then_some([lo, hi])
     }
 }
 
@@ -794,25 +801,23 @@ where
 
 /// The centroid of a tree weights every flattened leaf equally: sum each
 /// leaf's centroid mapped through its accumulated world affine and divide by
-/// the leaf count — NOT per-child weighting. An empty tree warns and returns
-/// zero instead of producing NaNs.
+/// the leaf count — NOT per-child weighting. Returns `None` when no leaf can
+/// be located.
 impl<I, G> Locate<Node<I, G>> for Centroid
 where
     Centroid: Locate<I>,
     G: Clone + Into<DAffine3>,
 {
-    fn locate(&self, target: &Node<I, G>) -> DVec3 {
+    fn locate(&self, target: &Node<I, G>) -> Option<DVec3> {
         let mut sum = DVec3::ZERO;
         let mut count = 0usize;
         for (affine, leaf) in target.leaves() {
-            sum += affine.transform_point3(self.locate(leaf));
-            count += 1;
+            if let Some(local) = self.locate(leaf) {
+                sum += affine.transform_point3(local);
+                count += 1;
+            }
         }
-        if count == 0 {
-            warn!("Locating the centroid of an empty tree, returning zero");
-            return DVec3::ZERO;
-        }
-        sum / count as f64
+        (count > 0).then(|| sum / count as f64)
     }
 }
 
@@ -1080,7 +1085,7 @@ mod tests {
     }
 
     #[test]
-    fn aabb_follows_node_rotation_and_empty_groups_degenerate() {
+    fn aabb_follows_node_rotation_and_skips_empty_subgroups() {
         // Axis-aligned box x in [-1, 3], y in [-1, 1]: anchors along a
         // rectangular loop with colinear midpoint handles.
         let rect = HierarchyVItem::from_vpoints(vec![
@@ -1100,15 +1105,66 @@ mod tests {
                 DVec3::ZERO,
             ));
 
-        let [lo, hi] = rotated.aabb();
+        let [lo, hi] = rotated.aabb().unwrap();
         // Rotating (+90deg about Z, x' = -y, y' = x) maps the box onto
         // x in [-1, 1], y in [-1, 3].
         assert!(lo.abs_diff_eq(dvec3(-1.0, -1.0, 0.0), 1e-9), "lo is {lo:?}");
         assert!(hi.abs_diff_eq(dvec3(1.0, 3.0, 0.0), 1e-9), "hi is {hi:?}");
 
-        // An empty frame degenerates to the zero box.
+        // Empty frame and translated empty wrapper have no AABB, and
+        // AABB-based transforms on them silently no-op.
         let empty = Node::<HierarchyVItem>::frame();
-        assert_eq!(empty.aabb(), [DVec3::ZERO, DVec3::ZERO]);
+        assert_eq!(empty.aabb(), None);
+        let initial_pose = DAffine3::from_translation(dvec3(50.0, 60.0, 0.0));
+        let mut placed_empty = empty.transformed(initial_pose);
+        assert_eq!(placed_empty.aabb(), None);
+        use ranim_core::anchor::AabbPoint;
+        use ranim_core::traits::{ScaleHint, ScaleTransformExt, ShiftTransformExt};
+        placed_empty
+            .move_anchor_to(AabbPoint::CENTER, dvec3(1.0, 2.0, 3.0))
+            .scale_to(ScaleHint::X(10.0));
+        assert_eq!(placed_empty.transform, initial_pose);
+
+        // Zero-radius geometry is still real geometry (single point at origin).
+        assert_eq!(
+            crate::vitem::geometry::Circle::new(0.0).aabb(),
+            Some([DVec3::ZERO; 2])
+        );
+
+        // Real single-point leaf + translated empty subgroups (id'd & nested)
+        // must not be polluted by origin (0,0,0) or subgroup translations.
+        let pt = dvec3(5.0, 2.0, 0.0);
+        let tree_with_empty_subgroups = Node::<HierarchyVItem>::group(vec![
+            Node::leaf(HierarchyVItem::from_vpoints(vec![pt])).into(),
+            Node::frame()
+                .with_id("anchor")
+                .transformed(DAffine3::from_translation(dvec3(-100.0, 200.0, 0.0))),
+            Node::group(vec![
+                Node::frame().transformed(DAffine3::from_translation(dvec3(300.0, -400.0, 0.0))),
+                Node::leaf(HierarchyVItem::from_vpoints(vec![]))
+                    .transformed(DAffine3::from_translation(dvec3(999.0, 999.0, 0.0))),
+            ])
+            .transformed(DAffine3::from_translation(dvec3(50.0, 50.0, 0.0))),
+        ]);
+        assert_eq!(tree_with_empty_subgroups.aabb(), Some([pt, pt]));
+
+        // Nested rotations compose before transforming leaf corners, avoiding
+        // layer-by-layer AABB inflation (+45deg then -45deg cancels to identity).
+        let rot_pos = DAffine3::from_rotation_z(std::f64::consts::FRAC_PI_4);
+        let rot_neg = DAffine3::from_rotation_z(-std::f64::consts::FRAC_PI_4);
+        let cancelled_inside = Node::<DVec3>::group(vec![
+            Node::group(vec![
+                Node::group(vec![
+                    Node::leaf(dvec3(-1.0, -1.0, 0.0)),
+                    Node::leaf(dvec3(1.0, 1.0, 0.0)),
+                ])
+                .transformed(rot_neg),
+            ])
+            .transformed(rot_pos),
+        ]);
+        let [lo, hi] = cancelled_inside.aabb().unwrap();
+        assert!(lo.abs_diff_eq(dvec3(-1.0, -1.0, 0.0), 1e-9), "lo is {lo:?}");
+        assert!(hi.abs_diff_eq(dvec3(1.0, 1.0, 0.0), 1e-9), "hi is {hi:?}");
     }
 
     #[test]
@@ -1125,14 +1181,14 @@ mod tests {
             Node::leaf(dvec3(-36.0, 0.0, 0.0)),
         ]);
 
-        let centroid = Centroid.locate(&asymmetric);
+        let centroid = Centroid.locate(&asymmetric).unwrap();
         assert!(
             centroid.abs_diff_eq(dvec3(-6.0, 0.0, 0.0), 1e-9),
             "centroid is {centroid:?}"
         );
 
         let empty = Node::<DVec3>::frame();
-        assert_eq!(Centroid.locate(&empty), DVec3::ZERO);
+        assert_eq!(Centroid.locate(&empty), None);
     }
 
     #[test]

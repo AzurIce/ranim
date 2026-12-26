@@ -675,7 +675,7 @@ impl FrameItemDataDto {
             .normal
             .unwrap_or_else(|| vitem_normal_from_points(&item.points));
         let normal = (normal_matrix * normal_local).normalize_or_zero();
-        let bounds = dvec3_bounds(vpoints.aabb());
+        let bounds = dvec3_bounds(vpoints.aabb().unwrap_or([DVec3::ZERO; 2]));
 
         Self::VItem(VItemDataDto {
             point_count: item.points.len(),
