@@ -191,20 +191,5 @@ pub struct ScenesPlugin;
 impl ranim::Plugin for ScenesPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.add_scenes([aabb::scene()]);
-
-        #[cfg(feature = "render")]
-        {
-            use ranim::{
-                items::{RanimItemsPlugin, debug::VisualizeAabbItem, vitem::VItem},
-                render::{RenderSetup, extract::ExtractPlugin},
-            };
-
-            app.insert_resource(RenderSetup::new(|render_app| {
-                render_app.add_plugins((
-                    RanimItemsPlugin,
-                    ExtractPlugin::<VisualizeAabbItem<VItem>>::default(),
-                ));
-            }));
-        }
     }
 }

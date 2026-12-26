@@ -1,6 +1,3 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use std::f64::consts::PI;
 
 use color::{AlphaColor, Srgb};
@@ -8,6 +5,7 @@ use glam::DVec3;
 use ranim_core::{
     anchor::Aabb,
     color, glam,
+    lower::{Lower, LowerContext},
     traits::{FillColor, Opacity, StrokeColor, With},
 };
 
@@ -115,9 +113,8 @@ impl From<Circle> for VItem {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for Circle {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for Circle {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }

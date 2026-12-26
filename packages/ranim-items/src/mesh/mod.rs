@@ -1,13 +1,14 @@
 //! Mesh-based items (Surface, Sphere, etc.)
 
 #[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
+use ranim_render::extract::ExtractComponent;
 
 use ranim_core::{
     anchor::Aabb,
     color::{AlphaColor, Srgb},
     components::{PointVec, rgba::Rgba},
     glam::{DVec2, DVec3},
+    lower::{Lower, LowerContext},
     traits::{Alignable, ApplyTransform, Empty, FillColor, Interpolatable, Opacity},
 };
 
@@ -105,13 +106,18 @@ impl MeshItem {
     }
 }
 
+impl Lower for MeshItem {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        ctx.emit_leaf(self);
+    }
+}
+
 #[cfg(feature = "render")]
 impl From<MeshItem> for render::RenderMeshItem {
     fn from(value: MeshItem) -> Self {
         Self {
             points: value.points.iter().map(|p| p.as_vec3()).collect(),
             triangle_indices: value.triangle_indices,
-            transform: ranim_core::glam::Mat4::IDENTITY,
             vertex_colors: value.vertex_colors.iter().copied().collect(),
             vertex_normals: value.vertex_normals.iter().map(|n| n.as_vec3()).collect(),
             vertex_uvs: value.vertex_uvs.iter().map(|uv| uv.as_vec2()).collect(),
@@ -120,15 +126,11 @@ impl From<MeshItem> for render::RenderMeshItem {
 }
 
 #[cfg(feature = "render")]
-impl Extract for MeshItem {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        let mut value = render::RenderMeshItem::from(self.clone());
-        value.transform =
-            ranim_core::glam::DMat4::from(ctx.transform()).as_mat4() * value.transform;
-        let mut entity = ctx.entity::<render::RenderMeshItem>();
-        if entity.get::<render::RenderMeshItem>() != Some(&value) {
-            entity.insert(value);
-        }
+impl ExtractComponent for MeshItem {
+    type Target = render::RenderMeshItem;
+
+    fn extract(&self) -> Self::Target {
+        render::RenderMeshItem::from(self.clone())
     }
 }
 

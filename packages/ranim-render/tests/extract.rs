@@ -1,17 +1,24 @@
 use bevy_app::{App, Plugin, SubApp};
 use bevy_ecs::prelude::*;
-use ranim_core::frame::{EvaluatedFrame, FrameItemId};
-use ranim_render::extract::{Extract, ExtractContext, ExtractPlugin};
-use ranim_render::schedule::RenderSchedule;
-use ranim_render::world::SourceOrder;
+use ranim_core::{
+    frame::{EvaluatedFrame, FrameItemId},
+    glam::{DAffine3, DMat4, DVec3},
+    lower::{LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform},
+    transformed::TransformedExt,
+};
+use ranim_render::{
+    RenderTransform, SceneOrder,
+    extract::{ExtractComponent, ExtractPlugin, FrameEntities},
+    schedule::RenderSchedule,
+};
 
-// Input values need neither Component nor Clone.
+// Custom column read directly by a handwritten extraction system into a resource.
 struct Sample {
     values: Vec<u32>,
 }
 
 #[derive(Resource, Default)]
-struct ExtractedSamples(Vec<(FrameItemId, usize, u32)>);
+struct ExtractedSamples(Vec<(FrameItemId, u32)>);
 
 struct SamplePlugin;
 
@@ -24,33 +31,28 @@ impl Plugin for SamplePlugin {
 
 fn extract_samples(frame: Res<EvaluatedFrame>, mut samples: ResMut<ExtractedSamples>) {
     samples.0 = frame
-        .items::<Sample>()
+        .column::<Sample>()
         .iter()
-        .flat_map(|item| {
-            item.value
-                .values
-                .iter()
-                .map(move |value| (item.id, item.order, *value))
-        })
+        .flat_map(|(id, sample)| sample.values.iter().map(move |value| (*id, *value)))
         .collect();
 }
 
 #[test]
-fn external_plugin_extracts_typed_inputs_into_its_own_resource() {
+fn external_plugin_extracts_typed_column_into_its_own_resource() {
     let mut app = SubApp::new();
     app.init_resource::<EvaluatedFrame>()
         .add_plugins(SamplePlugin);
     {
         let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
-        frame.push((1, 0), 42_u64);
-        frame.push((2, 0), Sample { values: vec![3, 5] });
-        frame.push((3, 0), Sample { values: vec![8] });
+        frame.spawn((1, 0)).insert(42_u64);
+        frame.spawn((2, 0)).insert(Sample { values: vec![3, 5] });
+        frame.spawn((3, 0)).insert(Sample { values: vec![8] });
     }
 
     app.world_mut().run_schedule(RenderSchedule::Extract);
     assert_eq!(
         app.world().resource::<ExtractedSamples>().0,
-        [((2, 0), 1, 3), ((2, 0), 1, 5), ((3, 0), 2, 8)]
+        [((2, 0), 3), ((2, 0), 5), ((3, 0), 8)]
     );
     assert_eq!(app.world().resource::<EvaluatedFrame>().len(), 3);
 
@@ -59,90 +61,115 @@ fn external_plugin_extracts_typed_inputs_into_its_own_resource() {
     assert!(app.world().resource::<ExtractedSamples>().0.is_empty());
 }
 
-struct PackedValues(Vec<u32>);
+#[derive(Clone, Debug, PartialEq)]
+struct LeafMesh(u32);
+
+impl Lower for LeafMesh {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        ctx.emit_leaf(self);
+    }
+}
 
 #[derive(Component, Debug, PartialEq)]
-struct Value(u32);
+struct RenderLeafMesh(u32);
 
-#[derive(Component)]
-struct FromPacked;
+impl ExtractComponent for LeafMesh {
+    type Target = RenderLeafMesh;
 
-#[derive(Resource, Default)]
-struct ExtractCalls(usize);
+    fn extract(&self) -> Self::Target {
+        RenderLeafMesh(self.0)
+    }
+}
 
-impl Extract for PackedValues {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        ctx.world_mut().resource_mut::<ExtractCalls>().0 += 1;
-        for value in &self.0 {
-            ctx.entity::<(Value, FromPacked)>()
-                .insert((Value(*value), FromPacked));
-        }
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TagScope(u32);
+
+impl LowerScope for TagScope {
+    fn emit_to(&self, leaf: &mut LeafEmitter<'_>) {
+        leaf.insert(*self);
+    }
+}
+
+#[derive(Component, Debug, PartialEq)]
+struct RenderTag(u32);
+
+impl ExtractComponent for TagScope {
+    type Target = RenderTag;
+
+    fn extract(&self) -> Self::Target {
+        RenderTag(self.0)
     }
 }
 
 #[test]
-fn generic_plugin_extracts_raw_compositions_into_bundles_and_resources() {
-    type Input = Vec<Option<PackedValues>>;
+fn parallel_extract_plugins_populate_shared_entity_and_clean_removed_modifiers() {
     let mut app = SubApp::new();
-    app.init_resource::<EvaluatedFrame>()
-        .init_resource::<ExtractCalls>()
-        .add_plugins(ExtractPlugin::<Input>::default());
-    app.world_mut().resource_mut::<EvaluatedFrame>().push(
-        (5, 0),
-        vec![
-            Some(PackedValues(vec![3, 5])),
-            None,
-            Some(PackedValues(vec![8])),
-        ],
-    );
+    app.init_resource::<EvaluatedFrame>().add_plugins((
+        ExtractPlugin::<LeafMesh>::default(),
+        ExtractPlugin::<WorldTransform>::default(),
+        ExtractPlugin::<TagScope>::default(),
+    ));
+
+    let shift = DAffine3::from_translation(DVec3::new(1.0, 2.0, 3.0));
+    // Frame 1: composite Vec<Option<LeafMesh>> wrapped in WorldTransform + TagScope.
+    {
+        let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+        let mut ctx = LowerContext::new(&mut frame, 5, 0);
+        ctx.with_scope(TagScope(77), |ctx| {
+            vec![Some(LeafMesh(10)), None, Some(LeafMesh(20))]
+                .transformed(shift)
+                .lower(ctx);
+        });
+    }
     app.world_mut().run_schedule(RenderSchedule::Extract);
 
     let world = app.world_mut();
-    let mut outputs = world
-        .query_filtered::<(Entity, &Value, &SourceOrder), With<FromPacked>>()
+    let mut rows = world
+        .query::<(
+            Entity,
+            &SceneOrder,
+            &RenderLeafMesh,
+            Option<&RenderTransform>,
+            Option<&RenderTag>,
+        )>()
         .iter(world)
-        .map(|(entity, value, order)| (order.part, value.0, entity))
+        .map(|(e, order, mesh, tf, tag)| (order.0, e, mesh.0, tf.copied(), tag.map(|t| t.0)))
         .collect::<Vec<_>>();
-    outputs.sort_by_key(|(part, _, _)| *part);
+    rows.sort_by_key(|(order, ..)| *order);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, 0);
+    assert_eq!(rows[0].2, 10);
     assert_eq!(
-        outputs
-            .iter()
-            .map(|(part, value, _)| (*part, *value))
-            .collect::<Vec<_>>(),
-        [(0, 3), (1, 5), (2, 8)]
+        rows[0].3,
+        Some(RenderTransform(DMat4::from(shift).as_mat4()))
     );
-    assert_eq!(world.resource::<ExtractCalls>().0, 2);
+    assert_eq!(rows[0].4, Some(77));
+    assert_eq!(rows[1].0, 1);
+    assert_eq!(rows[1].2, 20);
     assert_eq!(
-        world.resource::<EvaluatedFrame>().items::<Input>()[0]
-            .value
-            .len(),
-        3
+        rows[1].3,
+        Some(RenderTransform(DMat4::from(shift).as_mat4()))
     );
+    assert_eq!(rows[1].4, Some(77));
+    let entity0 = rows[0].1;
+    let entity1 = rows[1].1;
 
-    world
-        .resource_mut::<EvaluatedFrame>()
-        .update([((5, 0), Input::new())]);
-    world.run_schedule(RenderSchedule::Extract);
-    for (_, _, entity) in outputs {
-        assert!(!world.entities().contains(entity));
+    // Frame 2: same IDs, but TagScope & WorldTransform removed from index 0, index 2 removed entirely.
+    {
+        let mut frame = world.resource_mut::<EvaluatedFrame>();
+        frame.clear();
+        let mut ctx = LowerContext::new(&mut frame, 5, 0);
+        vec![Some(LeafMesh(10)), None, None].lower(&mut ctx);
     }
-}
+    world.run_schedule(RenderSchedule::Extract);
 
-#[test]
-fn a_leaf_plugin_does_not_implicitly_extract_a_container_batch() {
-    let mut app = SubApp::new();
-    app.init_resource::<EvaluatedFrame>()
-        .init_resource::<ExtractCalls>()
-        .add_plugins(ExtractPlugin::<PackedValues>::default());
-    app.world_mut()
-        .resource_mut::<EvaluatedFrame>()
-        .push((1, 0), vec![PackedValues(vec![7])]);
-    app.world_mut().run_schedule(RenderSchedule::Extract);
-    assert_eq!(app.world().resource::<ExtractCalls>().0, 0);
-
-    app.add_plugins(ExtractPlugin::<Vec<PackedValues>>::default());
-    app.world_mut().run_schedule(RenderSchedule::Extract);
-    assert_eq!(app.world().resource::<ExtractCalls>().0, 1);
-    let world = app.world_mut();
-    assert_eq!(world.query::<&Value>().single(world).unwrap(), &Value(7));
+    assert!(world.entities().contains(entity0));
+    assert!(!world.entities().contains(entity1));
+    assert_eq!(
+        world.get::<RenderLeafMesh>(entity0),
+        Some(&RenderLeafMesh(10))
+    );
+    assert_eq!(world.get::<RenderTransform>(entity0), None);
+    assert_eq!(world.get::<RenderTag>(entity0), None);
+    assert_eq!(world.resource::<FrameEntities>().len(), 1);
 }

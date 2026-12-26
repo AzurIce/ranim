@@ -152,7 +152,7 @@ impl VItemsBuffer {
     /// Pack all VItems into the merged buffers. Called once per frame.
     pub fn update<'a, I>(&mut self, ctx: &WgpuContext, vitems: I)
     where
-        I: IntoIterator<Item = (f32, &'a RenderVItem)>,
+        I: IntoIterator<Item = (f32, &'a RenderVItem, glam::Mat4)>,
         I::IntoIter: ExactSizeIterator + Clone,
     {
         let vitems = vitems.into_iter();
@@ -165,10 +165,10 @@ impl VItemsBuffer {
         let item_count = vitems.len();
 
         // Pre-calculate total sizes
-        let total_points: usize = vitems.clone().map(|(_, v)| v.points.len()).sum();
+        let total_points: usize = vitems.clone().map(|(_, v, _)| v.points.len()).sum();
         let total_attrs: usize = vitems
             .clone()
-            .map(|(_, v)| v.points.len().div_ceil(2))
+            .map(|(_, v, _)| v.points.len().div_ceil(2))
             .sum();
 
         // Build index table and collect data
@@ -183,7 +183,7 @@ impl VItemsBuffer {
         let mut point_offset: u32 = 0;
         let mut attr_offset: u32 = 0;
 
-        for (order, vitem) in vitems {
+        for (order, vitem, transform) in vitems {
             let pc = vitem.points.len() as u32;
             let ac = pc.div_ceil(2);
 
@@ -208,7 +208,7 @@ impl VItemsBuffer {
 
             all_points3d.extend_from_slice(&vitem.points);
             transforms.push(VitemTransform {
-                transform: vitem.transform.to_cols_array_2d(),
+                transform: transform.to_cols_array_2d(),
             });
             all_fill_rgbas.extend_from_slice(&vitem.fill_rgbas);
             all_stroke_rgbas.extend_from_slice(&vitem.stroke_rgbas);

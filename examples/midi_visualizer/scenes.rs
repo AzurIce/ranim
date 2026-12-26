@@ -184,7 +184,7 @@ fn audio_sample_rounding_keeps_the_final_camera() {
     let mut frame = ranim_core::frame::EvaluatedFrame::new();
     for sec in [0.0, 1.0, sealed.total_secs()] {
         sealed.eval_at_sec(sec, &mut frame);
-        let cameras = frame.items::<CameraFrame>().len();
+        let cameras = frame.column::<CameraFrame>().len();
         assert_eq!(cameras, 1, "at {sec}s");
     }
 }

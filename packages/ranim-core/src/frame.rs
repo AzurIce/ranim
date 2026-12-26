@@ -1,4 +1,13 @@
 //! Typed CPU frame data transported from evaluation to extraction.
+//!
+//! [`EvaluatedFrame`] uses a Structure-of-Arrays (SoA) layout:
+//!
+//! - [`EvaluatedFrame::entities`] is the single source of truth for which
+//!   logical entities exist in the frame and their painter's order (`order`).
+//! - Typed columns ([`EvaluatedFrame::column`]) hold per-component entries
+//!   keyed by [`FrameItemId`], allowing multiple parallel components (for
+//!   example a geometry payload and a [`WorldTransform`](crate::lower::WorldTransform))
+//!   to attach to the same logical entity.
 
 use std::{
     any::{Any, TypeId},
@@ -7,67 +16,99 @@ use std::{
 
 use bevy_ecs::prelude::Resource;
 
-/// Item identity: a top-level animation source and its evaluated output part.
-pub type FrameItemId = (usize, usize);
+/// Deterministic logical entity identity: `(source_id, part_or_nested_hash)`.
+///
+/// Top-level leaves use sequential `part` values (`< 1 << 63`); nested items
+/// produced via [`LowerContext::with_id`](crate::lower::LowerContext::with_id)
+/// set [`NESTED_ID_MASK`](crate::lower::NESTED_ID_MASK) in the high bit.
+pub type FrameItemId = (usize, u64);
 
-/// One evaluated item and its order among all items in the frame.
-pub struct FrameItem<T> {
-    /// Source-local identity of the item.
+/// A logical entity present in an [`EvaluatedFrame`] together with its
+/// painter's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameEntity {
+    /// Deterministic identity of this entity within the frame.
     pub id: FrameItemId,
-    /// Insertion order across every item type in the frame.
+    /// Zero-based global painter's order assigned when spawned.
     pub order: usize,
-    /// Evaluated CPU data consumed by extraction systems.
-    pub value: T,
 }
 
-/// Type-independent identity of one evaluated frame item.
-#[derive(Debug, Clone, Copy)]
-pub struct FrameItemMetadata<'a> {
-    /// Identity within the scene.
+/// Type-erased metadata for one component entry in an [`EvaluatedFrame`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColumnEntryMetadata {
+    /// Logical entity owning this component.
     pub id: FrameItemId,
-    /// Insertion order across all item types.
-    pub order: usize,
-    /// Concrete type of the evaluated CPU value.
+    /// Concrete `TypeId` of the stored component.
     pub type_id: TypeId,
-    /// Concrete type name for diagnostics and inspection.
-    pub type_name: &'a str,
+    /// Concrete `std::any::type_name` for diagnostics and inspection.
+    pub type_name: &'static str,
 }
 
-trait ErasedItems: Any + Send + Sync {
+trait ErasedColumn: Any + Send + Sync {
     fn clear(&mut self);
     fn len(&self) -> usize;
-    fn metadata_at(&self, index: usize) -> FrameItemMetadata<'_>;
+    fn entry_metadata(&self, index: usize) -> ColumnEntryMetadata;
 }
 
-impl<T: Send + Sync + 'static> ErasedItems for Vec<FrameItem<T>> {
-    fn clear(&mut self) {
-        Vec::clear(self);
-    }
+struct TypedColumn<C> {
+    entries: Vec<(FrameItemId, C)>,
+}
 
-    fn len(&self) -> usize {
-        Vec::len(self)
-    }
-
-    fn metadata_at(&self, index: usize) -> FrameItemMetadata<'_> {
-        let item = &self[index];
-        FrameItemMetadata {
-            id: item.id,
-            order: item.order,
-            type_id: TypeId::of::<T>(),
-            type_name: std::any::type_name::<T>(),
+impl<C> Default for TypedColumn<C> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
         }
     }
 }
 
-/// An evaluated frame stored in reusable batches by item type.
+impl<C: Send + Sync + 'static> ErasedColumn for TypedColumn<C> {
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn entry_metadata(&self, index: usize) -> ColumnEntryMetadata {
+        ColumnEntryMetadata {
+            id: self.entries[index].0,
+            type_id: TypeId::of::<C>(),
+            type_name: std::any::type_name::<C>(),
+        }
+    }
+}
+
+/// Handle for attaching one or more typed components to a single spawned
+/// logical entity in an [`EvaluatedFrame`].
+pub struct LeafEmitter<'a> {
+    frame: &'a mut EvaluatedFrame,
+    id: FrameItemId,
+}
+
+impl LeafEmitter<'_> {
+    /// The [`FrameItemId`] of the logical entity being populated.
+    pub fn id(&self) -> FrameItemId {
+        self.id
+    }
+
+    /// Insert a component into the typed column for `C` on this logical entity.
+    pub fn insert<C: Send + Sync + 'static>(&mut self, component: C) {
+        self.frame.insert_component(self.id, component);
+    }
+}
+
+/// A Structure-of-Arrays (SoA) evaluated frame reused across scene samples.
 ///
-/// Extraction systems read their input with [`Self::items`]. Items retain a
-/// global insertion order even when different types share a frame. Evaluator
-/// outputs retain their complete types and nested structure.
+/// Lowering writes logical entities via [`Self::spawn`] and attaches typed
+/// components through [`LeafEmitter::insert`]. Extraction reads the entity
+/// roster with [`Self::entities`] and each component column with
+/// [`Self::column`].
 #[derive(Resource, Default)]
 pub struct EvaluatedFrame {
-    batches: HashMap<TypeId, Box<dyn ErasedItems>>,
-    len: usize,
+    entities: Vec<FrameEntity>,
+    columns: HashMap<TypeId, Box<dyn ErasedColumn>>,
 }
 
 impl EvaluatedFrame {
@@ -76,78 +117,80 @@ impl EvaluatedFrame {
         Self::default()
     }
 
-    /// Return the total number of items across all batches.
+    /// Return the total number of logical entities in this frame.
     pub fn len(&self) -> usize {
-        self.len
+        self.entities.len()
     }
 
-    /// Return whether the frame contains no items.
+    /// Return whether the frame contains no logical entities.
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.entities.is_empty()
     }
 
-    /// Remove all items while retaining each batch and its allocated capacity.
+    /// Clear all entities and every existing component column while retaining
+    /// all `Vec` capacities for zero-reallocation frame reuse.
     pub fn clear(&mut self) {
-        for batch in self.batches.values_mut() {
-            batch.clear();
+        self.entities.clear();
+        for column in self.columns.values_mut() {
+            column.clear();
         }
-        self.len = 0;
     }
 
-    /// Append an item, assigning the next global insertion order.
-    pub fn push<T: Send + Sync + 'static>(&mut self, id: FrameItemId, value: T) {
-        let order = self.len;
-        self.batch_mut().push(FrameItem { id, order, value });
-        self.len += 1;
+    /// Register a new logical entity in painter's order and return a
+    /// [`LeafEmitter`] for inserting its components.
+    pub fn spawn(&mut self, id: FrameItemId) -> LeafEmitter<'_> {
+        let order = self.entities.len();
+        self.entities.push(FrameEntity { id, order });
+        LeafEmitter { frame: self, id }
     }
 
-    /// Replace the whole frame with items of one type, reusing batch storage.
-    pub fn update<T: Send + Sync + 'static>(
-        &mut self,
-        items: impl IntoIterator<Item = (FrameItemId, T)>,
-    ) {
-        self.clear();
-        let batch = self.batch_mut::<T>();
-        batch.extend(
-            items
-                .into_iter()
-                .enumerate()
-                .map(|(order, (id, value))| FrameItem { id, order, value }),
-        );
-        self.len = batch.len();
+    /// All logical entities present in this frame, in painter's order.
+    pub fn entities(&self) -> &[FrameEntity] {
+        &self.entities
     }
 
-    /// Read all items of one type, or an empty slice if the type is absent.
-    pub fn items<T: 'static>(&self) -> &[FrameItem<T>] {
-        let Some(batch) = self.batches.get(&TypeId::of::<T>()) else {
+    /// Read all `(FrameItemId, C)` entries in column `C`, or an empty slice if
+    /// no `C` components exist in this frame.
+    pub fn column<C: 'static>(&self) -> &[(FrameItemId, C)] {
+        let Some(column) = self.columns.get(&TypeId::of::<C>()) else {
             return &[];
         };
-        let batch: &dyn Any = batch.as_ref();
-        batch
-            .downcast_ref::<Vec<FrameItem<T>>>()
-            .expect("frame batch type must match its TypeId")
+        let column: &dyn Any = column.as_ref();
+        column
+            .downcast_ref::<TypedColumn<C>>()
+            .expect("frame column type must match its TypeId")
+            .entries
             .as_slice()
     }
 
-    /// Visit every item's metadata without reading its payload.
+    /// Visit type-erased metadata for every component entry across all columns.
     ///
-    /// Batch iteration is unordered; use [`FrameItemMetadata::order`] when
-    /// scene insertion order is needed.
-    pub fn item_metadata(&self) -> impl Iterator<Item = FrameItemMetadata<'_>> + '_ {
-        self.batches
+    /// Column iteration order is unspecified; correlate entries with
+    /// [`Self::entities`] when painter's order is needed.
+    pub fn column_metadata(&self) -> impl Iterator<Item = ColumnEntryMetadata> + '_ {
+        self.columns
             .values()
-            .flat_map(|batch| (0..batch.len()).map(move |index| batch.metadata_at(index)))
+            .flat_map(|col| (0..col.len()).map(move |idx| col.entry_metadata(idx)))
     }
 
-    fn batch_mut<T: Send + Sync + 'static>(&mut self) -> &mut Vec<FrameItem<T>> {
-        let batch = self
-            .batches
-            .entry(TypeId::of::<T>())
-            .or_insert_with(|| Box::new(Vec::<FrameItem<T>>::new()));
-        let batch: &mut dyn Any = batch.as_mut();
-        batch
-            .downcast_mut::<Vec<FrameItem<T>>>()
-            .expect("frame batch type must match its TypeId")
+    pub(crate) fn insert_component<C: Send + Sync + 'static>(
+        &mut self,
+        id: FrameItemId,
+        component: C,
+    ) {
+        self.column_mut::<C>().push((id, component));
+    }
+
+    fn column_mut<C: Send + Sync + 'static>(&mut self) -> &mut Vec<(FrameItemId, C)> {
+        let column = self
+            .columns
+            .entry(TypeId::of::<C>())
+            .or_insert_with(|| Box::new(TypedColumn::<C>::default()));
+        let column: &mut dyn Any = column.as_mut();
+        &mut column
+            .downcast_mut::<TypedColumn<C>>()
+            .expect("frame column type must match its TypeId")
+            .entries
     }
 }
 
@@ -156,123 +199,93 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typed_batches_preserve_global_insertion_order() {
+    fn soa_entities_and_columns_preserve_order_and_multi_components() {
         let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), 10_u32);
-        frame.push((1, 0), String::from("middle"));
-        frame.push((2, 0), 20_u32);
+        {
+            let mut e0 = frame.spawn((0, 0));
+            e0.insert(10_u32);
+            e0.insert(String::from("tag"));
+        }
+        {
+            let mut e1 = frame.spawn((1, 0));
+            e1.insert(String::from("middle"));
+        }
+        {
+            let mut e2 = frame.spawn((2, 0));
+            e2.insert(20_u32);
+        }
 
         assert_eq!(frame.len(), 3);
         assert!(!frame.is_empty());
-        let numbers = frame.items::<u32>();
-        assert_eq!(numbers.len(), 2);
         assert_eq!(
-            (numbers[0].id, numbers[0].order, numbers[0].value),
-            ((0, 0), 0, 10)
+            frame.entities(),
+            &[
+                FrameEntity {
+                    id: (0, 0),
+                    order: 0
+                },
+                FrameEntity {
+                    id: (1, 0),
+                    order: 1
+                },
+                FrameEntity {
+                    id: (2, 0),
+                    order: 2
+                },
+            ]
         );
+        assert_eq!(frame.column::<u32>(), &[((0, 0), 10), ((2, 0), 20)]);
         assert_eq!(
-            (numbers[1].id, numbers[1].order, numbers[1].value),
-            ((2, 0), 2, 20)
+            frame.column::<String>(),
+            &[
+                ((0, 0), String::from("tag")),
+                ((1, 0), String::from("middle"))
+            ]
         );
-        let strings = frame.items::<String>();
-        assert_eq!(strings.len(), 1);
-        assert_eq!(strings[0].id, (1, 0));
-        assert_eq!(strings[0].order, 1);
-        assert_eq!(strings[0].value, "middle");
     }
 
     #[test]
-    fn metadata_reports_all_payload_types_without_retained_empty_batches() {
-        let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), 10_u32);
-        frame.push((0, 1), String::from("text"));
-        let mut metadata = frame.item_metadata().collect::<Vec<_>>();
-        metadata.sort_by_key(|item| item.order);
-        assert_eq!(metadata.len(), 2);
-        assert_eq!(metadata[0].id, (0, 0));
-        assert_eq!(metadata[0].type_id, TypeId::of::<u32>());
-        assert_eq!(metadata[1].id, (0, 1));
-        assert_eq!(metadata[1].type_name, std::any::type_name::<String>());
-        frame.clear();
-        assert_eq!(frame.item_metadata().count(), 0);
-        frame.push((1, 0), 20_u32);
-        let metadata = frame.item_metadata().collect::<Vec<_>>();
-        assert_eq!(metadata.len(), 1);
-        assert_eq!(metadata[0].type_id, TypeId::of::<u32>());
-        assert_eq!(metadata[0].type_name, "u32");
-    }
-
-    #[test]
-    fn update_replaces_every_type_and_restarts_order() {
-        let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), 10_u32);
-        frame.push((1, 0), String::from("old"));
-
-        frame.update([
-            ((2, 0), String::from("new")),
-            ((3, 0), String::from("next")),
-        ]);
-
-        assert_eq!(frame.len(), 2);
-        assert!(frame.items::<u32>().is_empty());
-        let strings = frame.items::<String>();
-        assert_eq!(strings.len(), 2);
-        assert_eq!(strings[0].id, (2, 0));
-        assert_eq!(strings[0].order, 0);
-        assert_eq!(strings[0].value, "new");
-        assert_eq!(strings[1].id, (3, 0));
-        assert_eq!(strings[1].order, 1);
-        assert_eq!(strings[1].value, "next");
-
-        frame.update(std::iter::empty::<(FrameItemId, String)>());
-        assert!(frame.is_empty());
-        assert!(frame.items::<String>().is_empty());
-    }
-
-    #[test]
-    fn clear_retains_batches_and_their_capacity() {
-        fn capacity<T: 'static>(frame: &EvaluatedFrame) -> usize {
-            let batch: &dyn Any = frame.batches[&TypeId::of::<T>()].as_ref();
-            batch
-                .downcast_ref::<Vec<FrameItem<T>>>()
+    fn clear_retains_entity_and_column_capacities() {
+        fn col_capacity<C: 'static>(frame: &EvaluatedFrame) -> usize {
+            let col: &dyn Any = frame.columns[&TypeId::of::<C>()].as_ref();
+            col.downcast_ref::<TypedColumn<C>>()
                 .unwrap()
+                .entries
                 .capacity()
         }
 
         let mut frame = EvaluatedFrame::new();
-        for index in 0..32 {
-            frame.push((index, 0), index);
-            frame.push((index, 1), index.to_string());
+        for index in 0..32u64 {
+            let mut leaf = frame.spawn((index as usize, 0));
+            leaf.insert(index);
+            leaf.insert(index.to_string());
         }
-        let number_capacity = capacity::<usize>(&frame);
-        let string_capacity = capacity::<String>(&frame);
+        let entities_cap = frame.entities.capacity();
+        let num_cap = col_capacity::<u64>(&frame);
+        let str_cap = col_capacity::<String>(&frame);
 
         frame.clear();
 
         assert!(frame.is_empty());
         assert_eq!(frame.len(), 0);
-        assert_eq!(frame.batches.len(), 2);
-        assert!(frame.items::<usize>().is_empty());
-        assert!(frame.items::<String>().is_empty());
-        assert_eq!(capacity::<usize>(&frame), number_capacity);
-        assert_eq!(capacity::<String>(&frame), string_capacity);
+        assert_eq!(frame.entities.capacity(), entities_cap);
+        assert_eq!(col_capacity::<u64>(&frame), num_cap);
+        assert_eq!(col_capacity::<String>(&frame), str_cap);
 
-        frame.push((0, 0), 99_usize);
-        assert_eq!(frame.items::<usize>()[0].order, 0);
-        assert_eq!(capacity::<usize>(&frame), number_capacity);
+        frame.spawn((0, 0)).insert(99_u64);
+        assert_eq!(frame.entities()[0].order, 0);
+        assert_eq!(frame.column::<u64>(), &[((0, 0), 99)]);
+        assert_eq!(col_capacity::<u64>(&frame), num_cap);
     }
 
     #[test]
-    fn missing_type_has_no_items() {
-        let mut frame = EvaluatedFrame::new();
-        assert!(frame.items::<String>().is_empty());
-        frame.push((0, 0), 10_u32);
-        assert!(frame.items::<String>().is_empty());
-    }
-
-    #[test]
-    fn frame_is_send_and_sync() {
+    fn missing_column_is_empty_and_frame_is_send_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<EvaluatedFrame>();
+
+        let mut frame = EvaluatedFrame::new();
+        assert!(frame.column::<String>().is_empty());
+        frame.spawn((0, 0)).insert(10_u32);
+        assert!(frame.column::<String>().is_empty());
     }
 }

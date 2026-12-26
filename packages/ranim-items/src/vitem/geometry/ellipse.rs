@@ -1,9 +1,7 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use ranim_core::{
     color::{AlphaColor, Srgb},
     glam::{DVec2, DVec3},
+    lower::{Lower, LowerContext},
     traits::{Aabb, Discard, FillColor, Opacity, StrokeColor, With},
 };
 
@@ -107,9 +105,8 @@ impl Opacity for Ellipse {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for Ellipse {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for Ellipse {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }

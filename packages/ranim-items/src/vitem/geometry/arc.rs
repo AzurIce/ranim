@@ -1,8 +1,6 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use ranim_core::{
     anchor::{Aabb, AabbPoint, Locate},
+    lower::{Lower, LowerContext},
     traits::{ApplyTransform, Opacity, ScaleTransform, ShiftTransform, StrokeColor},
 };
 use ranim_core::{
@@ -87,10 +85,9 @@ impl From<Arc> for VItem {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for Arc {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for Arc {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }
 
@@ -208,10 +205,9 @@ impl From<ArcBetweenPoints> for VItem {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for ArcBetweenPoints {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for ArcBetweenPoints {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }
 

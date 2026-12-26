@@ -4,18 +4,21 @@ use std::{f64::consts::PI, hint::black_box};
 
 use criterion::{BatchSize, Bencher, BenchmarkId, Criterion, criterion_group, criterion_main};
 use ranim::{
-    core::frame::EvaluatedFrame,
+    core::{
+        frame::EvaluatedFrame,
+        lower::{Lower, LowerContext},
+    },
     glam::{DVec3, dvec3},
     items::vitem::geometry::{Arc, Circle, Polygon, Rectangle, Square},
 };
 
-fn bench_frame<T: Clone + Send + Sync + 'static>(b: &mut Bencher<'_>, value: T) {
+fn bench_frame<T: Lower + Clone + Send + Sync + 'static>(b: &mut Bencher<'_>, value: T) {
     let mut frame = EvaluatedFrame::new();
     b.iter_batched(
         || value.clone(),
         |value| {
             frame.clear();
-            frame.push((0, 0), value);
+            value.lower(&mut LowerContext::new(&mut frame, 0, 0));
             black_box(&frame);
         },
         BatchSize::SmallInput,

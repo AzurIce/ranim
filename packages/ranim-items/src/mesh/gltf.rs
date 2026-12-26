@@ -79,6 +79,7 @@ use crate::hierarchy::Node;
 use crate::mesh::MeshItem;
 use ranim_core::components::rgba::Rgba;
 use ranim_core::glam::{DAffine3, DMat4, DQuat, DVec3, Vec4, dvec3};
+use ranim_core::lower::{Lower, LowerContext};
 
 /// A glTF scene imported as a [`Node`] tree, plus the mapping from glTF node
 /// indices to index paths in the tree.
@@ -117,6 +118,12 @@ impl std::ops::Deref for GltfTree {
 
     fn deref(&self) -> &Self::Target {
         &self.tree
+    }
+}
+
+impl Lower for GltfTree {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        self.tree.lower(ctx);
     }
 }
 
@@ -580,13 +587,15 @@ mod tests {
                 .abs_diff_eq(dvec3(1.0, -3.0, 4.0), 1e-6)
         );
         let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), tree.tree);
-        let stored = &frame.items::<Node<MeshItem>>()[0].value;
-        let (placement, mesh) = stored.leaves().next().unwrap();
+        tree.tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
+        let (mesh_id, mesh) = &frame.column::<MeshItem>()[0];
+        let (tf_id, placement) = &frame.column::<ranim_core::lower::WorldTransform>()[0];
+        assert_eq!(mesh_id, tf_id);
         assert_eq!(mesh.points.as_slice(), &[DVec3::ZERO, DVec3::X, DVec3::Y]);
-        assert!(placement.abs_diff_eq(world, 1e-9));
+        assert!(placement.0.abs_diff_eq(world, 1e-9));
         assert!(
             placement
+                .0
                 .transform_point3(DVec3::X)
                 .abs_diff_eq(dvec3(1.0, -3.0, 4.0), 1e-6)
         );

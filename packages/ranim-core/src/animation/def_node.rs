@@ -96,7 +96,7 @@ pub trait ItemAnimExt: Sized {
     /// let mut input = 1.0;
     /// let _ = input.anim_mut(Recipe);
     /// ```
-    fn anim_mut<R: AnimWriteBack<Self>>(&mut self, recipe: R) -> AnimDef<Self, R>
+    fn anim_mut<R: AnimRecipe<Self> + AnimWriteBack<Self>>(&mut self, recipe: R) -> AnimDef<Self, R>
     where
         Self: Clone,
     {
@@ -448,9 +448,9 @@ mod tests {
         let mut frame = EvaluatedFrame::new();
         node.eval_at(sec, &mut OutputContext::new(&mut frame, 0));
         frame
-            .items::<f64>()
+            .column::<f64>()
             .iter()
-            .map(|value| value.value)
+            .map(|(_, value)| *value)
             .collect()
     }
 
@@ -511,7 +511,7 @@ mod tests {
         assert_eq!((retained.initial, retained.recipe.delta), (2.0, 4.0));
         let mut frame = EvaluatedFrame::new();
         scene.eval_at_sec(1.0, &mut frame);
-        assert_eq!(frame.items::<f64>()[0].value, 4.0);
+        assert_eq!(frame.column::<f64>()[0].1, 4.0);
         assert_eq!(builds.load(Ordering::Relaxed), 1);
     }
 

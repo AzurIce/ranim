@@ -153,26 +153,11 @@ pub fn outer_vs_inner(r: &mut RanimScene) {
     let _ = DVec3::ZERO;
 }
 
-/// Register the scenes and exact `Transformed` extractors provided by this doc example.
+/// Register the scenes provided by this doc example.
 pub struct ScenesPlugin;
 
 impl ranim::Plugin for ScenesPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.add_scenes([pose_vs_morph::scene(), outer_vs_inner::scene()]);
-
-        #[cfg(feature = "render")]
-        {
-            use ranim::{
-                items::RanimItemsPlugin,
-                render::{RenderSetup, extract::ExtractPlugin},
-            };
-
-            app.insert_resource(RenderSetup::new(|render_app| {
-                render_app.add_plugins((
-                    RanimItemsPlugin,
-                    ExtractPlugin::<Transformed<Square, Rigid>>::default(),
-                ));
-            }));
-        }
     }
 }

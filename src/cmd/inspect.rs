@@ -4,7 +4,8 @@ use ranim::{
     App, AppExt, SceneConstructor,
     core::{
         animation::def_node::AnimDefNode,
-        frame::{EvaluatedFrame, FrameItemMetadata},
+        frame::{EvaluatedFrame, FrameEntity, FrameItemId},
+        lower::WorldTransform,
         utils::rate_functions,
     },
 };
@@ -14,12 +15,12 @@ use ranim::{
     core::{
         anchor::Aabb,
         components::{rgba::Rgba, vpoint::VPointVec},
+        traits::ApplyTransform,
         utils::bezier::get_subpath_closed_flag,
     },
-    glam::{DAffine3, DMat4, DVec3, Mat3},
+    glam::{DAffine3, DMat4, DVec3, Mat3, Mat4},
     items::{
         camera::CameraFrame,
-        hierarchy::PlacedLeaves,
         mesh::{self, render::RenderMeshItem},
         vitem::{
             self,
@@ -388,9 +389,9 @@ struct FrameOutput {
 struct FrameItemDto {
     order: usize,
     input_type: String,
-    id: [usize; 2],
+    id: [u64; 2],
     animation_id: usize,
-    part: usize,
+    part: u64,
     kind: String,
     source: SourceDto,
     data: FrameItemDataDto,
@@ -413,10 +414,6 @@ enum FrameItemDataDto {
     Mesh(MeshDataDto),
     #[cfg(feature = "items")]
     Camera(CameraDataDto),
-    #[cfg(feature = "items")]
-    Group {
-        items: Vec<FrameItemDataDto>,
-    },
     Opaque {},
 }
 
@@ -517,110 +514,112 @@ fn inspect_frame(
     infos: &[AnimDefNode],
     _verbose: bool,
 ) -> Vec<FrameItemDto> {
-    let mut data = std::collections::HashMap::<usize, FrameItemDataDto>::new();
+    use std::any::TypeId;
+    use std::collections::HashMap;
+
+    let mut primary_types: HashMap<FrameItemId, &'static str> = HashMap::new();
+    let world_tf_id = TypeId::of::<WorldTransform>();
+    for meta in frame.column_metadata() {
+        if meta.type_id != world_tf_id {
+            primary_types.entry(meta.id).or_insert(meta.type_name);
+        }
+    }
+    for meta in frame.column_metadata() {
+        primary_types.entry(meta.id).or_insert(meta.type_name);
+    }
+
     #[cfg(feature = "items")]
-    {
-        let verbose = _verbose;
-        for item in frame.items::<CameraFrame>() {
-            data.insert(item.order, FrameItemDataDto::from_camera(&item.value));
-        }
-        macro_rules! vector_inputs {
-        ($($input:ty),* $(,)?) => {$({
-            for item in frame.items::<$input>() {
-                let value = RenderVItem::from(vitem::VItem::from(item.value.clone()));
-                data.insert(item.order, inspect_vitem(value, DAffine3::IDENTITY, verbose));
-            }
-        })*};
-    }
-        vector_inputs!(
-            vitem::VItem,
-            vitem::geometry::Arc,
-            vitem::geometry::ArcBetweenPoints,
-            vitem::geometry::Circle,
-            vitem::geometry::Ellipse,
-            vitem::geometry::EllipticArc,
-            vitem::geometry::Line,
-            vitem::geometry::Parallelogram,
-            vitem::geometry::Polygon,
-            vitem::geometry::Rectangle,
-            vitem::geometry::Square,
-        );
-        for item in frame.items::<vitem::geometry::RegularPolygon>() {
-            let value = RenderVItem::from(vitem::VItem::from(vitem::geometry::Polygon::from(
-                item.value.clone(),
-            )));
-            data.insert(
-                item.order,
-                inspect_vitem(value, DAffine3::IDENTITY, verbose),
-            );
-        }
-        for item in frame.items::<vitem::svg::SvgItem>() {
-            let items = item
-                .value
-                .tree()
-                .leaves()
-                .map(|(placement, value)| {
-                    inspect_vitem(RenderVItem::from(value.clone()), placement, verbose)
-                })
-                .collect();
-            data.insert(item.order, FrameItemDataDto::Group { items });
-        }
-        macro_rules! mesh_inputs {
-        ($($input:ty),* $(,)?) => {$({
-            for item in frame.items::<$input>() {
-                let value = RenderMeshItem::from(mesh::MeshItem::from(item.value.clone()));
-                data.insert(item.order, inspect_mesh(value, DAffine3::IDENTITY, verbose));
-            }
-        })*};
-    }
-        mesh_inputs!(mesh::MeshItem, mesh::Sphere, mesh::Surface);
-        #[cfg(feature = "typst")]
-        {
-            macro_rules! text_inputs {
-            ($($input:ty),* $(,)?) => {$({
-                for item in frame.items::<$input>() {
-                    let items = item.value.vitems().iter().cloned()
-                        .map(|value| inspect_vitem(value.into(), DAffine3::IDENTITY, verbose))
-                        .collect();
-                    data.insert(item.order, FrameItemDataDto::Group { items });
+    let (transforms, cameras, vitems, meshes) = {
+        let transforms: HashMap<FrameItemId, DAffine3> = frame
+            .column::<WorldTransform>()
+            .iter()
+            .map(|(id, tf)| (*id, tf.0))
+            .collect();
+        let cameras: HashMap<FrameItemId, &CameraFrame> = frame
+            .column::<CameraFrame>()
+            .iter()
+            .map(|(id, cam)| (*id, cam))
+            .collect();
+        let vitems: HashMap<FrameItemId, &vitem::VItem> = frame
+            .column::<vitem::VItem>()
+            .iter()
+            .map(|(id, item)| (*id, item))
+            .collect();
+        let meshes: HashMap<FrameItemId, &mesh::MeshItem> = frame
+            .column::<mesh::MeshItem>()
+            .iter()
+            .map(|(id, item)| (*id, item))
+            .collect();
+        (transforms, cameras, vitems, meshes)
+    };
+
+    frame
+        .entities()
+        .iter()
+        .map(|&entity| {
+            #[cfg(feature = "items")]
+            let (input_type, data) = {
+                let placement = transforms
+                    .get(&entity.id)
+                    .copied()
+                    .unwrap_or(DAffine3::IDENTITY);
+                if let Some(&camera) = cameras.get(&entity.id) {
+                    let mut effective = camera.clone();
+                    if transforms.contains_key(&entity.id) {
+                        effective.apply(placement);
+                    }
+                    (
+                        std::any::type_name::<CameraFrame>(),
+                        FrameItemDataDto::from_camera(&effective),
+                    )
+                } else if let Some(&item) = vitems.get(&entity.id) {
+                    (
+                        std::any::type_name::<vitem::VItem>(),
+                        inspect_vitem(RenderVItem::from(item.clone()), placement, _verbose),
+                    )
+                } else if let Some(&item) = meshes.get(&entity.id) {
+                    (
+                        std::any::type_name::<mesh::MeshItem>(),
+                        inspect_mesh(RenderMeshItem::from(item.clone()), placement, _verbose),
+                    )
+                } else {
+                    (
+                        primary_types.get(&entity.id).copied().unwrap_or("<empty>"),
+                        FrameItemDataDto::Opaque {},
+                    )
                 }
-            })*};
-        }
-            text_inputs!(vitem::text::TextItem, vitem::typst::TypstText);
-        }
-    }
-    let mut items = frame
-        .item_metadata()
-        .map(|metadata| {
-            let item_data = data
-                .remove(&metadata.order)
-                .unwrap_or(FrameItemDataDto::Opaque {});
-            FrameItemDto::from_metadata(metadata, item_data, infos)
+            };
+            #[cfg(not(feature = "items"))]
+            let (input_type, data) = (
+                primary_types.get(&entity.id).copied().unwrap_or("<empty>"),
+                FrameItemDataDto::Opaque {},
+            );
+
+            FrameItemDto::from_entity(entity, input_type, data, infos)
         })
-        .collect::<Vec<_>>();
-    items.sort_by_key(|item| item.order);
-    items
+        .collect()
 }
 
 #[cfg(feature = "items")]
-fn inspect_vitem(mut value: RenderVItem, placement: DAffine3, verbose: bool) -> FrameItemDataDto {
-    value.transform = DMat4::from(placement).as_mat4() * value.transform;
-    FrameItemDataDto::from_vitem(&value, verbose)
+fn inspect_vitem(value: RenderVItem, placement: DAffine3, verbose: bool) -> FrameItemDataDto {
+    let transform = DMat4::from(placement).as_mat4();
+    FrameItemDataDto::from_vitem(&value, transform, verbose)
 }
 
 #[cfg(feature = "items")]
-fn inspect_mesh(mut value: RenderMeshItem, placement: DAffine3, verbose: bool) -> FrameItemDataDto {
-    value.transform = DMat4::from(placement).as_mat4() * value.transform;
-    FrameItemDataDto::from_mesh(&value, verbose)
+fn inspect_mesh(value: RenderMeshItem, placement: DAffine3, verbose: bool) -> FrameItemDataDto {
+    let transform = DMat4::from(placement).as_mat4();
+    FrameItemDataDto::from_mesh(&value, transform, verbose)
 }
 
 impl FrameItemDto {
-    fn from_metadata(
-        metadata: FrameItemMetadata<'_>,
+    fn from_entity(
+        entity: FrameEntity,
+        input_type: &'static str,
         data: FrameItemDataDto,
         infos: &[AnimDefNode],
     ) -> Self {
-        let (animation_id, part) = metadata.id;
+        let (animation_id, part) = entity.id;
         let kind = match &data {
             #[cfg(feature = "items")]
             FrameItemDataDto::VItem(_) => "vitem",
@@ -628,14 +627,12 @@ impl FrameItemDto {
             FrameItemDataDto::Mesh(_) => "mesh",
             #[cfg(feature = "items")]
             FrameItemDataDto::Camera(_) => "camera",
-            #[cfg(feature = "items")]
-            FrameItemDataDto::Group { .. } => "group",
             FrameItemDataDto::Opaque {} => "opaque",
         };
         Self {
-            order: metadata.order,
-            input_type: metadata.type_name.to_owned(),
-            id: [animation_id, part],
+            order: entity.order,
+            input_type: input_type.to_owned(),
+            id: [animation_id as u64, part],
             animation_id,
             part,
             kind: kind.to_string(),
@@ -647,15 +644,15 @@ impl FrameItemDto {
 
 #[cfg(feature = "items")]
 impl FrameItemDataDto {
-    fn from_vitem(item: &RenderVItem, verbose: bool) -> Self {
+    fn from_vitem(item: &RenderVItem, transform: Mat4, verbose: bool) -> Self {
         // RenderVItem data lives in the item's local space; the inspect dump
-        // reports world-space values, so apply the stored transform here
+        // reports world-space values, so apply the entity transform here
         // (in the same f32 precision used by the renderer).
-        let normal_matrix = Mat3::from_mat4(item.transform).inverse().transpose();
+        let normal_matrix = Mat3::from_mat4(transform).inverse().transpose();
         let vpoints = VPointVec(
             item.points
                 .iter()
-                .map(|point| item.transform.transform_point3(point.truncate()).as_dvec3())
+                .map(|point| transform.transform_point3(point.truncate()).as_dvec3())
                 .collect(),
         );
         let subpaths = if vpoints.is_empty() {
@@ -690,7 +687,7 @@ impl FrameItemDataDto {
                 item.points
                     .iter()
                     .map(|point| {
-                        let world = item.transform.transform_point3(point.truncate());
+                        let world = transform.transform_point3(point.truncate());
                         [world.x, world.y, world.z, point.w]
                     })
                     .collect()
@@ -698,18 +695,18 @@ impl FrameItemDataDto {
         })
     }
 
-    fn from_mesh(item: &RenderMeshItem, verbose: bool) -> Self {
+    fn from_mesh(item: &RenderMeshItem, transform: Mat4, verbose: bool) -> Self {
         let transformed_points = item
             .points
             .iter()
-            .map(|point| item.transform.transform_point3(*point))
+            .map(|point| transform.transform_point3(*point))
             .collect::<Vec<_>>();
         let bounds = vec3_bounds(&transformed_points);
 
         Self::Mesh(MeshDataDto {
             point_count: item.points.len(),
             triangle_count: item.triangle_indices.len() / 3,
-            transform: item.transform.to_cols_array(),
+            transform: transform.to_cols_array(),
             bounds,
             points: verbose.then(|| {
                 transformed_points
@@ -876,13 +873,6 @@ fn print_frame_item_data(data: &FrameItemDataDto) {
                 data.fovy
             );
         }
-        #[cfg(feature = "items")]
-        FrameItemDataDto::Group { items } => {
-            println!("  rendered_parts={}", items.len());
-            for item in items {
-                print_frame_item_data(item);
-            }
-        }
         FrameItemDataDto::Opaque {} => println!("  no built-in inspector for this input type"),
     }
 }
@@ -939,7 +929,7 @@ mod tests {
     fn custom_inputs_keep_metadata_without_builtin_inspectors() {
         struct CustomInput;
         let mut frame = EvaluatedFrame::new();
-        frame.push((0, 3), CustomInput);
+        frame.spawn((0, 3)).insert(CustomInput);
         let items = inspect_frame(&frame, &[sample_definition()], true);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id, [0, 3]);
@@ -970,7 +960,7 @@ mod tests {
         };
 
         let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), vitem);
+        frame.spawn((0, 0)).insert(vitem);
         let dto = inspect_frame(&frame, &[sample_definition()], false).remove(0);
 
         assert_eq!(dto.id, [0, 0]);
@@ -995,13 +985,15 @@ mod tests {
 
     #[cfg(feature = "items")]
     #[test]
-    fn typed_inputs_keep_order_and_unknown_payloads() {
+    fn lowered_inputs_keep_order_and_unknown_payloads() {
+        use ranim::core::lower::{Lower, LowerContext};
+
         struct CustomInput;
 
         let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), CustomInput);
-        frame.push((0, 1), vitem::geometry::Square::new(2.0));
-        frame.push((0, 2), CameraFrame::default());
+        frame.spawn((0, 0)).insert(CustomInput);
+        vitem::geometry::Square::new(2.0).lower(&mut LowerContext::new(&mut frame, 0, 1));
+        CameraFrame::default().lower(&mut LowerContext::new(&mut frame, 0, 2));
 
         let items = inspect_frame(&frame, &[sample_definition()], true);
         assert_eq!(
@@ -1014,12 +1006,9 @@ mod tests {
         );
         assert_eq!(items[0].input_type, std::any::type_name::<CustomInput>());
         assert!(matches!(items[0].data, FrameItemDataDto::Opaque {}));
-        assert_eq!(
-            items[1].input_type,
-            std::any::type_name::<vitem::geometry::Square>()
-        );
+        assert_eq!(items[1].input_type, std::any::type_name::<vitem::VItem>());
         let FrameItemDataDto::VItem(data) = &items[1].data else {
-            panic!("expected projected square geometry");
+            panic!("expected lowered square geometry");
         };
         assert_eq!(data.bounds.min, [-1.0, -1.0, 0.0]);
         assert_eq!(data.bounds.max, [1.0, 1.0, 0.0]);
@@ -1034,29 +1023,32 @@ mod tests {
 
     #[cfg(feature = "items")]
     #[test]
-    fn whole_transformed_vectors_keep_their_type_and_identity_as_opaque_inputs() {
-        use ranim::core::transformed::Transformed;
+    fn lowered_transformed_vectors_inspect_with_world_bounds() {
+        use ranim::core::{
+            lower::{Lower, LowerContext},
+            transformed::Transformed,
+        };
 
-        type Input = Transformed<Vec<vitem::VItem>, DAffine3>;
         let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), CameraFrame::default());
-        frame.push(
-            (4, 9),
-            Input::new(
-                vec![vitem::VItem::from_vpoints(Vec::new()); 2],
-                DAffine3::from_translation(DVec3::new(3.0, 4.0, 0.0)),
-            ),
-        );
+        CameraFrame::default().lower(&mut LowerContext::new(&mut frame, 0, 0));
+        Transformed::new(
+            vec![vitem::geometry::Square::new(2.0); 2],
+            DAffine3::from_translation(DVec3::new(3.0, 4.0, 0.0)),
+        )
+        .lower(&mut LowerContext::new(&mut frame, 4, 9));
 
         let items = inspect_frame(&frame, &[sample_definition()], true);
-        assert_eq!(items.len(), 2);
-        let item = &items[1];
-        assert_eq!(item.order, 1);
-        assert_eq!(item.id, [4, 9]);
-        assert_eq!(item.input_type, std::any::type_name::<Input>());
-        assert_eq!(item.kind, "opaque");
-        assert!(matches!(item.data, FrameItemDataDto::Opaque {}));
-        assert_eq!(frame.items::<Input>()[0].value.inner.len(), 2);
-        assert!(frame.items::<vitem::VItem>().is_empty());
+        assert_eq!(items.len(), 3);
+        assert!(matches!(items[0].data, FrameItemDataDto::Camera(_)));
+        for (idx, item) in items[1..].iter().enumerate() {
+            assert_eq!(item.order, idx + 1);
+            assert_eq!(item.animation_id, 4);
+            assert_eq!(item.kind, "vitem");
+            let FrameItemDataDto::VItem(data) = &item.data else {
+                panic!("expected lowered transformed vitem");
+            };
+            assert_eq!(data.bounds.min, [2.0, 3.0, 0.0]);
+            assert_eq!(data.bounds.max, [4.0, 5.0, 0.0]);
+        }
     }
 }

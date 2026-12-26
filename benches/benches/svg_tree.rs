@@ -8,6 +8,7 @@ use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_mai
 use ranim::{
     core::anchor::Aabb,
     core::frame::EvaluatedFrame,
+    core::lower::{Lower, LowerContext},
     core::traits::{Interpolatable, RotateTransform, ShiftTransform},
     glam::DVec3,
     items::vitem::{VItem, svg::SvgItem},
@@ -34,8 +35,8 @@ fn svg_benches(c: &mut Criterion) {
         b.iter(|| black_box(tiger()));
     });
 
-    // One animation frame that moves and stores the complete SVG item.
-    group.bench_function("anim frame: clone + rotate + shift + frame push", |b| {
+    // One animation frame that moves and lowers the complete SVG item.
+    group.bench_function("anim frame: clone + rotate + shift + lower", |b| {
         let svg = tiger();
         let mut output = EvaluatedFrame::new();
         b.iter(|| {
@@ -43,7 +44,7 @@ fn svg_benches(c: &mut Criterion) {
             frame.rotate_on_axis(DVec3::Z, 0.05);
             frame.shift(DVec3::X * 0.01);
             output.clear();
-            output.push((0, 0), frame);
+            frame.lower(&mut LowerContext::new(&mut output, 0, 0));
             black_box(&output);
         });
     });
@@ -63,15 +64,15 @@ fn svg_benches(c: &mut Criterion) {
         });
     });
 
-    // Replace the frame with one whole SVG, preparing its clone outside timing.
-    group.bench_function("replace frame with whole SVG (tiger)", |b| {
+    // Lower one whole SVG into a frame, preparing its clone outside timing.
+    group.bench_function("lower whole SVG into frame (tiger)", |b| {
         let svg = tiger();
         let mut frame = EvaluatedFrame::new();
         b.iter_batched(
             || svg.clone(),
             |svg| {
                 frame.clear();
-                frame.push((0, 0), svg);
+                svg.lower(&mut LowerContext::new(&mut frame, 0, 0));
                 black_box(&frame);
             },
             BatchSize::SmallInput,

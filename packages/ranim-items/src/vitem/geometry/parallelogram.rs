@@ -1,10 +1,8 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use ranim_core::{
     anchor::Aabb,
     color::{AlphaColor, Srgb},
     glam::{DAffine3, DVec3},
+    lower::{Lower, LowerContext},
     traits::{ApplyTransform, Discard, FillColor, Opacity, StrokeColor, StrokeWidth, With},
     utils::bezier::PathBuilder,
 };
@@ -153,9 +151,8 @@ impl From<Parallelogram> for VItem {
         })
     }
 }
-#[cfg(feature = "render")]
-impl Extract for Parallelogram {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for Parallelogram {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }

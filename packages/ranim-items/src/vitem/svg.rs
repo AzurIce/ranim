@@ -1,9 +1,7 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use color::{AlphaColor, Srgb, palette::css, rgb8, rgba};
 use glam::{DAffine2, DAffine3, DMat3, DVec3, dvec3};
 use ranim_core::anchor::Aabb;
+use ranim_core::lower::{Lower, LowerContext};
 use ranim_core::traits::{ApplyTransform, FillColor, Opacity, StrokeColor, StrokeWidth};
 use ranim_core::traits::{PointsFunc, Rigid, TransformGroup};
 use ranim_core::transformed::Transformed;
@@ -188,11 +186,10 @@ impl StrokeWidth for SvgItem {
     }
 }
 
-// MARK: Conversions
-#[cfg(feature = "render")]
-impl Extract for SvgItem {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        self.0.extract(ctx);
+// MARK: Lower
+impl Lower for SvgItem {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        self.0.lower(ctx);
     }
 }
 

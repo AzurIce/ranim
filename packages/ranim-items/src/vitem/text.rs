@@ -1,11 +1,9 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use std::{collections::HashMap, sync::OnceLock};
 
 use ranim_core::{
     color::{AlphaColor, Srgb},
     glam::{DMat3, DVec3},
+    lower::{Lower, LowerContext},
     traits::{Aabb, Discard, FillColor, Locate, PointsFunc, StrokeColor, StrokeWidth, With},
 };
 use ranim_typst::CompileOptions;
@@ -327,12 +325,9 @@ impl From<TextItem> for Vec<VItem> {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for TextItem {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        for item in self.vitems() {
-            item.extract(ctx);
-        }
+impl Lower for TextItem {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        Vec::<VItem>::from(self).lower(ctx);
     }
 }
 

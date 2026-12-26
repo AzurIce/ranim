@@ -297,7 +297,8 @@ mod tests {
     };
     use glam::DQuat;
 
-    #[derive(Debug, Clone, PartialEq)]
+    #[derive(Debug, Clone, PartialEq, ranim_macros::Lower)]
+    #[lower(leaf)]
     struct LocalGeometry {
         points: Vec<DVec3>,
         transform: DAffine3,
@@ -309,26 +310,34 @@ mod tests {
     }
 
     #[test]
-    fn evaluation_preserves_the_typed_wrapper_and_local_geometry() {
+    fn evaluation_lowers_transformed_wrapper_into_local_leaf_and_world_transform_column() {
+        use crate::lower::WorldTransform;
+
         let geometry = LocalGeometry {
             points: vec![DVec3::ZERO; 3],
             transform: DAffine3::from_translation(DVec3::X),
         };
-        let wrapped = geometry.transformed(Translation(dvec3(0.0, 2.0, 0.0)));
+        let wrapped = geometry
+            .clone()
+            .transformed(Translation(dvec3(0.0, 2.0, 0.0)));
         let mut scene = RanimScene::new();
-        scene.play(Static(wrapped.clone()).with_duration(1.0));
+        scene.play(Static(wrapped).with_duration(1.0));
         let mut frame = EvaluatedFrame::new();
         scene.seal().eval_at_sec(0.5, &mut frame);
 
-        let items = frame.items::<Transformed<LocalGeometry, Translation>>();
+        let items = frame.column::<LocalGeometry>();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0].value, wrapped);
-        assert_eq!(
-            items[0].value.inner.transform,
-            DAffine3::from_translation(DVec3::X)
+        assert_eq!(items[0].1, geometry);
+        assert_eq!(items[0].1.transform, DAffine3::from_translation(DVec3::X));
+        assert_eq!(items[0].1.points, vec![DVec3::ZERO; 3]);
+
+        let transforms = frame.column::<WorldTransform>();
+        assert_eq!(transforms.len(), 1);
+        assert_eq!(transforms[0].0, items[0].0);
+        assert_affine_eq(
+            transforms[0].1.0,
+            DAffine3::from_translation(dvec3(0.0, 2.0, 0.0)),
         );
-        assert_eq!(items[0].value.inner.points, vec![DVec3::ZERO; 3]);
-        assert!(frame.items::<LocalGeometry>().is_empty());
     }
 
     #[test]

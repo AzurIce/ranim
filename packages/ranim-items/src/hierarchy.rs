@@ -43,15 +43,16 @@
 //! tree.shift(dvec3(1.0, 0.0, 0.0));
 //!
 //! let mut frame = EvaluatedFrame::new();
-//! frame.push((0, 0), tree);
-//! let tree = &frame.items::<Transformed<Node<VItem>, DAffine3>>()[0].value;
-//! assert_eq!(tree.leaves().count(), 2);
+//! use ranim_core::lower::{Lower, LowerContext};
+//! tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
+//! assert_eq!(frame.column::<VItem>().len(), 2);
 //! ```
 
 use std::fmt;
 use std::ops::Range;
 
 use ranim_core::components::width::Width;
+use ranim_core::lower::{Lower, LowerContext};
 use ranim_core::transformed::Transformed;
 use ranim_core::{
     anchor::{Aabb, Centroid, Locate},
@@ -64,9 +65,6 @@ use ranim_core::{
     utils::resize_preserving_order_with_repeated_indices,
 };
 use tracing::warn;
-
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
 
 /// A node of a scene-graph tree: pure structure — an external id, an
 /// optional payload, and a list of *placed* children.
@@ -527,21 +525,20 @@ where
     }
 }
 
-// MARK: Extract
+// MARK: Lower
 
-#[cfg(feature = "render")]
-impl<I, G> Extract for Node<I, G>
+impl<I, G> Lower for Node<I, G>
 where
-    I: Extract,
-    G: Clone + Into<DAffine3>,
+    I: Lower,
+    G: Into<DAffine3>,
 {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        if let Some(item) = &self.item {
-            item.extract(ctx);
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        if let Some(item) = self.item {
+            ctx.with_id(0u8, |ctx| item.lower(ctx));
         }
         // A node's own payload precedes its placed descendants.
-        for child in &self.children {
-            child.extract(ctx);
+        for (idx, child) in self.children.into_iter().enumerate() {
+            ctx.with_id((1u8, idx), |ctx| child.lower(ctx));
         }
     }
 }
@@ -982,13 +979,15 @@ mod tests {
                 .abs_diff_eq(dvec3(0.0, 3.0, 0.0), 1e-9)
         );
         let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), tree);
-        let stored = &frame.items::<Transformed<VItemNode, DAffine3>>()[0].value;
-        let (placement, item) = stored.leaves().next().unwrap();
+        tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
+        let (vitem_id, item) = &frame.column::<HierarchyVItem>()[0];
+        let (tf_id, placement) = &frame.column::<ranim_core::lower::WorldTransform>()[0];
+        assert_eq!(vitem_id, tf_id);
         assert_eq!(item.vpoints[0], DVec3::X);
-        assert_affine_eq(placement, scale * rotate * translate);
+        assert_affine_eq(placement.0, scale * rotate * translate);
         assert!(
             placement
+                .0
                 .transform_point3(DVec3::X)
                 .abs_diff_eq(dvec3(0.0, 6.0, 0.0), 1e-9)
         );
@@ -1012,10 +1011,10 @@ mod tests {
         ]);
 
         let mut frame = EvaluatedFrame::new();
-        frame.push((0, 0), tree);
-        let markers: Vec<f64> = frame.items::<VItemNode>()[0]
-            .value
-            .leaves()
+        tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
+        let markers: Vec<f64> = frame
+            .column::<HierarchyVItem>()
+            .iter()
             .map(|(_, item)| item.vpoints[0].x)
             .collect();
         // Depth-first: the deeply nested branch paints entirely first.
@@ -1029,9 +1028,10 @@ mod tests {
         use bevy_app::SubApp;
         use bevy_ecs::{prelude::*, schedule::ScheduleLabel};
         use ranim_core::glam::DMat4;
-        use ranim_render::{extract::ExtractPlugin, schedule::RenderSchedule, world::SourceOrder};
-
-        type Input = Transformed<VItemNode, DAffine3>;
+        use ranim_core::lower::WorldTransform;
+        use ranim_render::{
+            RenderTransform, SceneOrder, extract::ExtractPlugin, schedule::RenderSchedule,
+        };
 
         let outer = DAffine3::from_scale(dvec3(2.0, 3.0, 1.0));
         let first_pose =
@@ -1044,41 +1044,39 @@ mod tests {
         ])
         .transformed(outer);
         let mut frame = EvaluatedFrame::new();
-        frame.push((7, 0), input);
+        input.lower(&mut LowerContext::new(&mut frame, 7, 0));
 
         let mut app = SubApp::new();
         app.update_schedule = Some(RenderSchedule::Extract.intern());
-        app.insert_resource(frame)
-            .add_plugins(ExtractPlugin::<Input>::default());
+        app.insert_resource(frame).add_plugins((
+            ExtractPlugin::<HierarchyVItem>::default(),
+            ExtractPlugin::<WorldTransform>::default(),
+        ));
         app.update();
 
         let world = app.world_mut();
         let mut outputs = world
-            .query::<(Entity, &SourceOrder, &RenderVItem)>()
+            .query::<(Entity, &SceneOrder, &RenderVItem, &RenderTransform)>()
             .iter(world)
-            .map(|(entity, order, item)| (entity, *order, item.clone()))
+            .map(|(entity, order, item, tf)| (entity, *order, item.clone(), *tf))
             .collect::<Vec<_>>();
-        outputs.sort_by_key(|(_, order, _)| *order);
+        outputs.sort_by_key(|(_, order, _, _)| *order);
         assert_eq!(outputs.len(), 2);
-        assert_eq!(outputs[0].1, SourceOrder { order: 0, part: 0 });
-        assert_eq!(outputs[1].1, SourceOrder { order: 0, part: 1 });
+        assert_eq!(outputs[0].1, SceneOrder(0));
+        assert_eq!(outputs[1].1, SceneOrder(1));
         assert_eq!(outputs[0].2.points, RenderVItem::from(first.clone()).points);
-        assert_eq!(
-            outputs[0].2.transform,
-            DMat4::from(outer * first_pose).as_mat4()
-        );
-        assert_eq!(
-            outputs[1].2.transform,
-            DMat4::from(outer * second_pose).as_mat4()
-        );
+        assert_eq!(outputs[0].3.0, DMat4::from(outer * first_pose).as_mat4());
+        assert_eq!(outputs[1].3.0, DMat4::from(outer * second_pose).as_mat4());
         let retained = outputs[0].0;
         let removed = outputs[1].0;
 
         let smaller = VItemNode::group(vec![VItemNode::leaf(first).transformed(first_pose)])
             .transformed(outer);
-        world
-            .resource_mut::<EvaluatedFrame>()
-            .update([((7, 0), smaller)]);
+        {
+            let mut frame = world.resource_mut::<EvaluatedFrame>();
+            frame.clear();
+            smaller.lower(&mut LowerContext::new(&mut frame, 7, 0));
+        }
         app.update();
         assert!(app.world().entities().contains(retained));
         assert!(!app.world().entities().contains(removed));

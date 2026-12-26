@@ -83,7 +83,7 @@ mod tests {
         fn values(node: &AnimNode, sec: f64) -> Vec<f64> {
             let mut frame = EvaluatedFrame::new();
             node.eval_at(sec, &mut OutputContext::new(&mut frame, 0));
-            frame.items::<f64>().iter().map(|item| item.value).collect()
+            frame.column::<f64>().iter().map(|(_, v)| *v).collect()
         }
 
         let mut sequence = AnimSequence::new();

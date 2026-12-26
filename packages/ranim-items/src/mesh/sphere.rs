@@ -1,14 +1,12 @@
 //! Sphere — a sphere mesh item.
 
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use std::f64::consts::{PI, TAU};
 
 use ranim_core::{
     anchor::Aabb,
     color::{self, AlphaColor, Srgb},
     glam::DVec3,
+    lower::{Lower, LowerContext},
     traits::{FillColor, Interpolatable, Opacity, With},
 };
 
@@ -114,10 +112,9 @@ impl Aabb for Sphere {
         [-r, r].aabb()
     }
 }
-#[cfg(feature = "render")]
-impl Extract for Sphere {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        MeshItem::from(self.clone()).extract(ctx);
+impl Lower for Sphere {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        MeshItem::from(self).lower(ctx);
     }
 }
 

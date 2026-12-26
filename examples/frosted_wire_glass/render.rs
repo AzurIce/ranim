@@ -14,6 +14,7 @@
 //!    via `FrameTarget::post_process_write`.
 
 use ranim::core::glam::{DAffine3, DVec2, DVec3, dvec2, dvec3};
+use ranim::core::lower::{Lower, LowerContext};
 
 // ============================================================================
 // CPU scene-world items (always available, even when `render` feature is off)
@@ -53,6 +54,12 @@ impl Default for BotanicalLights {
             bounce_color: [0.04, 0.12, 0.04],
             time: 0.0,
         }
+    }
+}
+
+impl Lower for BotanicalLights {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        ctx.emit_leaf(self);
     }
 }
 
@@ -115,12 +122,18 @@ impl Default for FrostedWireGlass {
     }
 }
 
+impl Lower for FrostedWireGlass {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        ctx.emit_leaf(self);
+    }
+}
+
 // ============================================================================
 // Render-world plugins (gated behind `#[cfg(feature = "render")]`)
 // ============================================================================
 
 /// Installs all custom render plugins for the `frosted_wire_glass` example:
-/// transformed mesh extraction, [`lighting::BotanicalLightingPlugin`],
+/// [`lighting::BotanicalLightingPlugin`],
 /// [`glass::FrostedWireGlassPlugin`], and [`vignette::VignettePlugin`].
 #[cfg(feature = "render")]
 pub struct FrostedWireGlassRenderPlugin;
@@ -128,12 +141,7 @@ pub struct FrostedWireGlassRenderPlugin;
 #[cfg(feature = "render")]
 impl ranim::render::bevy_app::Plugin for FrostedWireGlassRenderPlugin {
     fn build(&self, app: &mut ranim::render::bevy_app::App) {
-        use ranim::{
-            core::transformed::Transformed, items::mesh::MeshItem, render::extract::ExtractPlugin,
-        };
-
         app.add_plugins((
-            ExtractPlugin::<Transformed<MeshItem, DAffine3>>::default(),
             lighting::BotanicalLightingPlugin,
             glass::FrostedWireGlassPlugin,
             vignette::VignettePlugin,
@@ -154,7 +162,7 @@ pub mod lighting {
         LightingBindings, ShaderRegistry,
         bevy_app::{App, Plugin},
         bevy_ecs::prelude::*,
-        extract::{Extract, ExtractContext, ExtractPlugin},
+        extract::{ExtractComponent, ExtractPlugin},
         primitives::viewport::{ViewportGpuPacket, ViewportUniform},
         schedule::RenderSchedule,
         utils::{WgpuBuffer, WgpuContext},
@@ -163,8 +171,9 @@ pub mod lighting {
 
     type LightUniformData = [[f32; 4]; 4];
 
-    #[derive(Component, Clone, Debug)]
-    struct RenderBotanicalLights {
+    /// Render-world component holding packed botanical lighting uniforms.
+    #[derive(Component, Clone, Debug, PartialEq)]
+    pub struct RenderBotanicalLights {
         data: LightUniformData,
     }
 
@@ -195,10 +204,11 @@ pub mod lighting {
         }
     }
 
-    impl Extract for BotanicalLights {
-        fn extract(&self, ctx: &mut ExtractContext<'_>) {
-            ctx.entity::<RenderBotanicalLights>()
-                .insert(RenderBotanicalLights { data: self.pack() });
+    impl ExtractComponent for BotanicalLights {
+        type Target = RenderBotanicalLights;
+
+        fn extract(&self) -> Self::Target {
+            RenderBotanicalLights { data: self.pack() }
         }
     }
 
@@ -297,12 +307,12 @@ pub mod glass {
         bevy_app::{App, Plugin},
         bevy_ecs::prelude::*,
         bytemuck,
-        extract::{Extract, ExtractContext, ExtractPlugin},
+        extract::{ExtractComponent, ExtractPlugin},
         resource::{OUTPUT_TEXTURE_FORMAT, PipelinesPool},
         schedule::{FrameTarget, RenderContext, RenderDimensions, RenderSchedule, ViewPhase},
         utils::{WgpuBuffer, WgpuContext},
         wgpu,
-        world::SourceOrder,
+        world::SceneOrder,
     };
 
     type GlassUniformData = [[f32; 4]; 8];
@@ -311,13 +321,16 @@ pub mod glass {
     const PEBBLE_TEX_SIZE: u32 = 512;
     const PEBBLE_TEX_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-    #[derive(Component, Clone, Debug)]
-    struct RenderGlassPane {
+    /// Render-world component holding packed frosted wire glass uniforms.
+    #[derive(Component, Clone, Debug, PartialEq)]
+    pub struct RenderGlassPane {
         uniform: GlassUniformData,
     }
 
-    impl Extract for FrostedWireGlass {
-        fn extract(&self, ctx: &mut ExtractContext<'_>) {
+    impl ExtractComponent for FrostedWireGlass {
+        type Target = RenderGlassPane;
+
+        fn extract(&self) -> Self::Target {
             let center = self.transform.translation.as_vec3();
             let right = self
                 .transform
@@ -334,7 +347,7 @@ pub mod glass {
             let hh = self.half_size.y as f32;
             let aspect = (hw / hh.max(1e-4)).max(1e-4);
 
-            ctx.entity::<RenderGlassPane>().insert(RenderGlassPane {
+            RenderGlassPane {
                 uniform: [
                     [center.x, center.y, center.z, hw],
                     [right.x, right.y, right.z, hh],
@@ -355,7 +368,7 @@ pub mod glass {
                     [self.rain_amount, self.time, 0.72, 0.0],
                     [self.tint[0], self.tint[1], self.tint[2], self.opacity],
                 ],
-            });
+            }
         }
     }
 
@@ -834,13 +847,13 @@ pub mod glass {
         mut target: ResMut<FrameTarget>,
         lighting: Res<LightingBindings>,
         mut glass_res: ResMut<GlassGpuResources>,
-        panes: Query<(&SourceOrder, &RenderGlassPane)>,
+        panes: Query<(&SceneOrder, &RenderGlassPane)>,
     ) {
         let mut sorted: Vec<_> = panes.iter().collect();
         if sorted.is_empty() {
             return;
         }
-        sorted.sort_by_key(|(order, _)| (order.order, order.part));
+        sorted.sort_by_key(|(order, _)| order.0);
 
         let format = target.color_format();
         glass_res.ensure_pyramid(&ctx, *dims, format);

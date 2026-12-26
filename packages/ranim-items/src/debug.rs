@@ -2,22 +2,14 @@
 
 use std::ops::{Deref, DerefMut};
 
+use crate::vitem::{VItem, geometry::Rectangle};
 use ranim_core::{
     anchor::Aabb,
-    glam::DVec3,
-    traits::{RotateTransform, ScaleTransform, ShiftTransform},
-};
-
-#[cfg(feature = "render")]
-use crate::vitem::{VItem, geometry::Rectangle};
-#[cfg(feature = "render")]
-use ranim_core::{
     color::{self, AlphaColor},
-    traits::{FillColor, StrokeColor},
+    glam::DVec3,
+    lower::{Lower, LowerContext},
+    traits::{FillColor, RotateTransform, ScaleTransform, ShiftTransform, StrokeColor},
 };
-
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
 
 /// Wrapper that visualizes the AABB of the inner item as a wireframe rectangle.
 #[derive(Clone)]
@@ -63,11 +55,11 @@ impl<T: Aabb + ScaleTransform> ScaleTransform for VisualizeAabbItem<T> {
     }
 }
 
-#[cfg(feature = "render")]
-impl<T: Aabb + Extract> Extract for VisualizeAabbItem<T> {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        self.0.extract(ctx);
-        let Some([min, max]) = self.0.aabb() else {
+impl<T: Aabb + Lower> Lower for VisualizeAabbItem<T> {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        let bounds = self.0.aabb();
+        ctx.with_id(0u8, |ctx| self.0.lower(ctx));
+        let Some([min, max]) = bounds else {
             return;
         };
         let size = max - min;
@@ -75,6 +67,6 @@ impl<T: Aabb + Extract> Extract for VisualizeAabbItem<T> {
         rect.shift(min + size / 2.0);
         rect.set_stroke_color(color::palettes::manim::YELLOW_C);
         rect.set_fill_color(AlphaColor::TRANSPARENT);
-        rect.extract(ctx);
+        ctx.with_id(1u8, |ctx| rect.lower(ctx));
     }
 }

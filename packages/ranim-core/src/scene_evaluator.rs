@@ -110,8 +110,10 @@ impl SceneEvaluator {
     /// Replaces `out` with the new sample while reusing its batch storage.
     pub fn sample_at(&mut self, render_secs: f64, out: &mut EvaluatedFrame) {
         out.clear();
+        let mut output = OutputContext::new(out, 0);
         for (source_id, cell) in self.cells.iter().enumerate() {
-            cell.eval_at(render_secs, &mut OutputContext::new(out, source_id));
+            output.begin_source(source_id);
+            cell.eval_at(render_secs, &mut output);
         }
         self.clock = render_secs;
     }
@@ -129,7 +131,8 @@ mod tests {
         seq,
     };
 
-    #[derive(Clone, Default)]
+    #[derive(Clone, Default, ranim_macros::Lower)]
+    #[lower(leaf)]
     struct PositionX(f32);
 
     /// A stateless segment: x = alpha.
@@ -146,9 +149,9 @@ mod tests {
 
     fn xs_of(frame: &EvaluatedFrame) -> Vec<f32> {
         frame
-            .items::<PositionX>()
+            .column::<PositionX>()
             .iter()
-            .map(|item| item.value.0)
+            .map(|(_, value)| value.0)
             .collect()
     }
 
@@ -193,16 +196,16 @@ mod tests {
         scene.play(ProgressX.into_animation().with_duration(2.0));
         let mut ev = SceneEvaluator::new(scene.seal(), 120.0);
         let mut frame = EvaluatedFrame::new();
-        frame.push((99, 0), String::from("previous output"));
+        frame.spawn((99, 0)).insert(String::from("previous output"));
 
         for sec in [0.5, 1.5, 0.25, 1.5] {
             ev.sample_at(sec, &mut frame);
 
             assert_eq!(frame.len(), 1);
-            assert!(frame.items::<String>().is_empty());
-            let items = frame.items::<PositionX>();
-            assert_eq!(items[0].id, (0, 0));
-            assert_eq!(items[0].order, 0);
+            assert!(frame.column::<String>().is_empty());
+            let items = frame.column::<PositionX>();
+            assert_eq!(items[0].0, (0, 0));
+            assert_eq!(frame.entities()[0].order, 0);
             assert_x(&frame, (sec / 2.0) as f32);
         }
     }
@@ -215,6 +218,8 @@ mod tests {
             atomic::{AtomicUsize, Ordering},
         };
 
+        #[derive(ranim_macros::Lower)]
+        #[lower(leaf)]
         struct Raw {
             values: Vec<u32>,
             clones: Arc<AtomicUsize>,
@@ -249,18 +254,19 @@ mod tests {
         clones.store(0, Ordering::SeqCst);
         evaluator.sample_at(0.5, &mut frame);
         assert_eq!(clones.load(Ordering::SeqCst), 0);
-        assert_eq!(frame.items::<Raw>()[0].value.values, [42, 43]);
+        assert_eq!(frame.column::<Raw>()[0].1.values, [42, 43]);
         evaluator.sample_at(1.5, &mut frame);
         assert_eq!(clones.load(Ordering::SeqCst), 1);
-        assert_eq!(frame.items::<Raw>()[0].id, (0, 0));
-        assert_eq!(frame.items::<Raw>()[0].value.values, [42, 43]);
+        assert_eq!(frame.column::<Raw>()[0].0, (0, 0));
+        assert_eq!(frame.column::<Raw>()[0].1.values, [42, 43]);
     }
 
     #[test]
-    fn repeated_holds_preserve_heterogeneous_container_and_transform_outputs() {
+    fn repeated_holds_preserve_stable_frame_item_ids_across_containers_and_transforms() {
         use crate::{
             animation::{compose::sequence::AnimSequence, eval::Static},
-            glam::DVec3,
+            glam::{DAffine3, DVec3},
+            lower::WorldTransform,
             stack,
             traits::Translation,
             transformed::Transformed,
@@ -281,17 +287,31 @@ mod tests {
         let mut evaluator = scene.seal().into_evaluator(120.0);
         let mut frame = EvaluatedFrame::new();
 
+        let mut expected_entities = None;
         for sec in [0.5, 1.5, 2.5] {
             evaluator.sample_at(sec, &mut frame);
-            assert_eq!(frame.len(), 2);
-            let vector = &frame.items::<Vec<u32>>()[0];
-            assert_eq!(vector.value, [10, 20]);
-            assert_eq!((vector.id, vector.order), ((0, 0), 0));
-            let item = &frame.items::<Wrapped>()[0];
-            assert_eq!(item.value, wrapped);
-            assert_eq!((item.id, item.order), ((0, 1), 1));
-            assert!(frame.items::<u32>().is_empty());
-            assert!(frame.items::<(u32, String)>().is_empty());
+            // 2 u32s from first Vec + 1 u32 & 1 String from Wrapped = 4 entities.
+            assert_eq!(frame.len(), 4);
+            let entities = frame.entities().to_vec();
+            match &expected_entities {
+                Some(first) => assert_eq!(&entities, first, "ids must stay stable at sec={sec}"),
+                None => expected_entities = Some(entities),
+            }
+            let nums: Vec<u32> = frame.column::<u32>().iter().map(|(_, v)| *v).collect();
+            assert_eq!(nums, vec![10, 20, 7]);
+            let strings = frame.column::<String>();
+            assert_eq!(strings.len(), 1);
+            assert_eq!(strings[0].1, "nested");
+            let tfs = frame.column::<WorldTransform>();
+            assert_eq!(tfs.len(), 2);
+            assert_eq!(
+                tfs[0].1,
+                WorldTransform(DAffine3::from_translation(DVec3::X))
+            );
+            assert_eq!(
+                tfs[1].1,
+                WorldTransform(DAffine3::from_translation(DVec3::X))
+            );
         }
     }
 

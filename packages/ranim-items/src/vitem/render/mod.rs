@@ -9,7 +9,7 @@ use ranim_core::{
         rgba::Rgba,
         width::{StrokeWidthUnit, Width},
     },
-    glam::{Mat4, Vec3, Vec4},
+    glam::{Vec3, Vec4},
 };
 
 pub(crate) fn register_shaders(shaders: &mut ranim_render::ShaderRegistry) {
@@ -37,31 +37,12 @@ pub(super) fn install(app: &mut bevy_app::App) {
         utils::WgpuContext,
     };
 
-    use super::{VItem, geometry::*, svg::SvgItem};
+    use super::VItem;
 
     register_shaders(&mut app.world_mut().resource_mut::<ShaderRegistry>());
     let buffer = buffer::VItemsBuffer::new(app.world().resource::<WgpuContext>());
-    app.insert_resource(buffer).add_plugins((
-        ExtractPlugin::<VItem>::default(),
-        ExtractPlugin::<Vec<VItem>>::default(),
-        ExtractPlugin::<Arc>::default(),
-        ExtractPlugin::<ArcBetweenPoints>::default(),
-        ExtractPlugin::<Circle>::default(),
-        ExtractPlugin::<Ellipse>::default(),
-        ExtractPlugin::<EllipticArc>::default(),
-        ExtractPlugin::<Line>::default(),
-        ExtractPlugin::<Parallelogram>::default(),
-        ExtractPlugin::<Polygon>::default(),
-        ExtractPlugin::<Rectangle>::default(),
-        ExtractPlugin::<RegularPolygon>::default(),
-        ExtractPlugin::<Square>::default(),
-        ExtractPlugin::<SvgItem>::default(),
-    ));
-    #[cfg(feature = "typst")]
-    app.add_plugins((
-        ExtractPlugin::<super::text::TextItem>::default(),
-        ExtractPlugin::<super::typst::TypstText>::default(),
-    ));
+    app.insert_resource(buffer)
+        .add_plugins(ExtractPlugin::<VItem>::default());
 
     app.add_systems(RenderSchedule::Prepare, pipeline::prepare_vitems)
         .add_systems(
@@ -169,8 +150,6 @@ pub struct RenderVItem {
     /// The points of the item in local space.
     /// (x, y, z, is_closed)
     pub points: Vec<Vec4>,
-    /// The local-to-world transform applied when flattening onto the plane.
-    pub transform: Mat4,
     /// Fill rgbas, see [`Rgba`].
     pub fill_rgbas: Vec<Rgba>,
     /// Stroke rgbs, see [`Rgba`].
@@ -187,7 +166,6 @@ impl Default for RenderVItem {
             normal: None,
             fill_rule: FillRule::NonZero,
             points: vec![Vec4::ZERO; 3],
-            transform: Mat4::IDENTITY,
             stroke_widths: vec![Width::default(); 2],
             stroke_width_unit: StrokeWidthUnit::default(),
             stroke_rgbas: vec![Rgba::default(); 2],
@@ -269,5 +247,88 @@ mod tests {
 
         let curved = [point(Vec3::ZERO), point(Vec3::Y), point(Vec3::X)];
         assert!(!vitem_plane_from_points(&curved).1);
+    }
+
+    #[test]
+    fn vitem_shares_entity_with_render_transform_and_custom_tag_with_component_removal() {
+        use crate::vitem::{VItem, geometry::Square};
+        use bevy_app::SubApp;
+        use bevy_ecs::prelude::*;
+        use ranim_core::{
+            frame::EvaluatedFrame,
+            glam::{DAffine3, DMat4, DVec3},
+            lower::{LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform},
+            transformed::TransformedExt,
+        };
+        use ranim_render::{
+            RenderTransform,
+            extract::{ExtractComponent, ExtractPlugin, FrameEntities},
+            schedule::RenderSchedule,
+        };
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        struct CustomTag(u32);
+
+        impl LowerScope for CustomTag {
+            fn emit_to(&self, leaf: &mut LeafEmitter<'_>) {
+                leaf.insert(*self);
+            }
+        }
+
+        #[derive(Component, Clone, Copy, Debug, PartialEq)]
+        struct RenderTag(u32);
+
+        impl ExtractComponent for CustomTag {
+            type Target = RenderTag;
+
+            fn extract(&self) -> Self::Target {
+                RenderTag(self.0)
+            }
+        }
+
+        let mut app = SubApp::new();
+        app.init_resource::<EvaluatedFrame>().add_plugins((
+            ExtractPlugin::<VItem>::default(),
+            ExtractPlugin::<WorldTransform>::default(),
+            ExtractPlugin::<CustomTag>::default(),
+        ));
+
+        let tf = DAffine3::from_translation(DVec3::new(2.0, -1.0, 0.0));
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            let mut ctx = LowerContext::new(&mut frame, 0, 0);
+            ctx.with_scope(CustomTag(7), |ctx| {
+                Square::new(2.0).transformed(tf).lower(ctx);
+            });
+        }
+        app.world_mut().run_schedule(RenderSchedule::Extract);
+
+        let entity = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 0))
+            .unwrap();
+        assert!(app.world().get::<super::RenderVItem>(entity).is_some());
+        assert_eq!(
+            app.world().get::<RenderTransform>(entity),
+            Some(&RenderTransform(DMat4::from(tf).as_mat4()))
+        );
+        assert_eq!(app.world().get::<RenderTag>(entity), Some(&RenderTag(7)));
+
+        // Next frame: Square stays at the same FrameItemId (0, 0) without Transformed or CustomTag.
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            frame.clear();
+            Square::new(2.0).lower(&mut LowerContext::new(&mut frame, 0, 0));
+        }
+        app.world_mut().run_schedule(RenderSchedule::Extract);
+
+        assert_eq!(
+            app.world().resource::<FrameEntities>().get(&(0, 0)),
+            Some(entity)
+        );
+        assert!(app.world().get::<super::RenderVItem>(entity).is_some());
+        assert_eq!(app.world().get::<RenderTransform>(entity), None);
+        assert_eq!(app.world().get::<RenderTag>(entity), None);
     }
 }

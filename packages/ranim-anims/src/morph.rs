@@ -1,7 +1,7 @@
 //! Morph parameters and prepared geometry alignment.
 
 use ranim_core::{
-    animation::{AnimRecipe, AnimWriteBack, eval::Eval, node::AnimNode},
+    animation::{AnimWriteBack, EvalRecipe, eval::Eval},
     traits::{Alignable, Interpolatable},
 };
 
@@ -43,25 +43,24 @@ pub struct MorphEval<T> {
     aligned_dst: T,
 }
 
-impl<T: MorphRequirement + Send + Sync + 'static> AnimRecipe<T> for Morph<T> {
-    fn build(&self, input: &T) -> AnimNode {
+impl<T: MorphRequirement> EvalRecipe<T> for Morph<T> {
+    type Eval = MorphEval<T>;
+
+    fn prepare(&self, input: &T) -> MorphEval<T> {
         let mut aligned_src = input.clone();
         let mut aligned_dst = self.target.clone();
         if !aligned_src.is_aligned(&aligned_dst) {
             aligned_src.align_with(&mut aligned_dst);
         }
-        AnimNode::from_eval(
-            MorphEval {
-                src: input.clone(),
-                dst: self.target.clone(),
-                aligned_src,
-                aligned_dst,
-            },
-            1.0,
-        )
+        MorphEval {
+            src: input.clone(),
+            dst: self.target.clone(),
+            aligned_src,
+            aligned_dst,
+        }
     }
 }
-impl<T: MorphRequirement + Send + Sync + 'static> AnimWriteBack<T> for Morph<T> {
+impl<T: MorphRequirement> AnimWriteBack<T> for Morph<T> {
     fn end_value(&self, _input: &T) -> T {
         self.target.clone()
     }

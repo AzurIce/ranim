@@ -9,19 +9,11 @@ use std::{
 use benches::test_scenes::{static_squares, transform_squares};
 use ranim::{
     SceneConstructor,
-    items::{
-        camera::CameraFramePlugin,
-        vitem::{VItemPlugin, geometry::Square},
-    },
+    items::{camera::CameraFramePlugin, vitem::VItemPlugin},
     prelude::*,
 };
 use ranim_core::frame::EvaluatedFrame;
-use ranim_render::{
-    RenderAppExt, build_render_app, extract::ExtractPlugin, resource::RenderTextures,
-    utils::WgpuContext,
-};
-
-type PlacedSquare = Transformed<Square, Translation>;
+use ranim_render::{RenderAppExt, build_render_app, resource::RenderTextures, utils::WgpuContext};
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
@@ -90,11 +82,7 @@ fn main() {
 
     let ctx = pollster::block_on(WgpuContext::new());
     let mut renderer = build_render_app(&ctx, 1920, 1080, 8);
-    renderer.add_plugins((
-        CameraFramePlugin,
-        ExtractPlugin::<PlacedSquare>::default(),
-        VItemPlugin,
-    ));
+    renderer.add_plugins((CameraFramePlugin, VItemPlugin));
     renderer.finish();
     renderer.cleanup();
     let mut render_textures = RenderTextures::new(&ctx, 1920, 1080);

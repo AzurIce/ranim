@@ -181,10 +181,9 @@ impl ClothState {
     }
 }
 
-#[cfg(feature = "render")]
-impl ranim::render::extract::Extract for ClothState {
-    fn extract(&self, ctx: &mut ranim::render::extract::ExtractContext<'_>) {
-        let points = self.curr.clone();
+impl Lower for ClothState {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        let points = self.curr;
 
         // Smooth normals: accumulate face normals, then normalize.
         let mut normals = vec![DVec3::ZERO; points.len()];
@@ -203,7 +202,7 @@ impl ranim::render::extract::Extract for ClothState {
         let vertex_uvs = vec![ranim::glam::DVec2::ZERO; points.len()];
         let cloth = MeshItem {
             points: points.into(),
-            triangle_indices: self.cloth_indices.clone(),
+            triangle_indices: self.cloth_indices,
             vertex_colors: vertex_colors.into(),
             vertex_normals: normals.into(),
             vertex_uvs: vertex_uvs.into(),
@@ -211,11 +210,10 @@ impl ranim::render::extract::Extract for ClothState {
 
         let ball = self
             .ball_mesh
-            .clone()
             .transformed(Translation(dvec3(0.0, self.ball_y, 0.0)));
 
-        cloth.extract(ctx);
-        ball.extract(ctx);
+        ctx.with_id(0u8, |ctx| cloth.lower(ctx));
+        ctx.with_id(1u8, |ctx| ball.lower(ctx));
     }
 }
 
@@ -246,28 +244,11 @@ fn cloth_wrap(r: &mut RanimScene) {
     r.insert_time_mark(sim_secs, TimeMark::Capture("preview.png".to_string()));
 }
 
-#[cfg(feature = "render")]
-pub(crate) fn configure_render(app: &mut bevy_app::App) {
-    use ranim::render::extract::ExtractPlugin;
-
-    app.add_plugins(ExtractPlugin::<ClothState>::default());
-}
-
 /// Register the scenes provided by this example.
 pub struct ScenesPlugin;
 
 impl ranim::Plugin for ScenesPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.add_scenes([cloth_wrap::scene()]);
-
-        #[cfg(feature = "render")]
-        {
-            use ranim::{items::RanimItemsPlugin, render::RenderSetup};
-
-            app.insert_resource(RenderSetup::new(|render_app| {
-                render_app.add_plugins(RanimItemsPlugin);
-                configure_render(render_app);
-            }));
-        }
     }
 }

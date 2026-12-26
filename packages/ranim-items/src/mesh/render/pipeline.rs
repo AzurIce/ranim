@@ -3,8 +3,9 @@ use std::ops::Deref;
 use bevy_ecs::prelude::*;
 
 use super::{RenderMeshItem, buffer::MeshItemsBuffer};
+use ranim_core::glam::Mat4;
 use ranim_render::{
-    LightingBindings, ResolutionInfo, ShaderRegistry,
+    LightingBindings, RenderTransform, ResolutionInfo, ShaderRegistry,
     primitives::viewport::{ViewportBindGroup, ViewportGpuPacket},
     resource::PipelinesPool,
     schedule::{FrameTarget, RenderContext, RenderProfiler},
@@ -15,14 +16,16 @@ use ranim_render::{
 pub(crate) fn prepare_mesh_items(
     ctx: Res<WgpuContext>,
     mut buffer: ResMut<MeshItemsBuffer>,
-    items: Query<(&SceneOrder, &RenderMeshItem)>,
+    items: Query<(&SceneOrder, &RenderMeshItem, Option<&RenderTransform>)>,
 ) {
     let _span = ranim_render::cpu_probe::span("prepare_mesh_items");
     let mut items = items.iter().collect::<Vec<_>>();
-    items.sort_by_key(|(order, _)| order.0);
+    items.sort_by_key(|(order, _, _)| order.0);
     buffer.update(
         &ctx,
-        items.iter().map(|&(order, item)| (order.0 as f32, item)),
+        items
+            .iter()
+            .map(|&(order, item, tf)| (order.0 as f32, item, tf.map_or(Mat4::IDENTITY, |t| t.0))),
     );
 }
 

@@ -8,6 +8,8 @@
     html_favicon_url = "https://raw.githubusercontent.com/AzurIce/ranim/refs/heads/main/assets/ranim.svg"
 )]
 
+extern crate self as ranim_core;
+
 /// Anchors and semantic bounds.
 pub mod anchor;
 pub mod animation;
@@ -19,6 +21,8 @@ pub mod color;
 pub mod components;
 /// Reusable typed output of scene evaluation.
 pub mod frame;
+/// Pure-CPU lowering from scene values into SoA [`frame::EvaluatedFrame`] columns.
+pub mod lower;
 /// Scene evaluation driver (lightweight session, no ECS).
 pub mod scene_evaluator;
 /// Time vocabulary for animation evaluation.
@@ -63,10 +67,12 @@ pub mod prelude {
         pure::Pure,
     };
     pub use crate::animation::sound::Sound;
-    pub use crate::animation::{AnimRecipe, AnimWriteBack};
+    pub use crate::animation::{AnimRecipe, AnimWriteBack, EvalRecipe};
     pub use crate::audio::{AudioClip, AudioTrack};
+    pub use crate::lower::{LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform};
     pub use crate::transformed::{Transformed, TransformedExt};
     pub use crate::{RanimScene, TimeMark};
+    pub use ranim_macros::Lower;
 }
 
 /// A marker attached to a time in a scene definition.
@@ -203,8 +209,10 @@ impl SealedRanimScene {
     /// leaf contributes its complete output under its top-level animation source.
     pub fn eval_at_sec(&self, target_sec: f64, out: &mut EvaluatedFrame) {
         out.clear();
+        let mut output = OutputContext::new(out, 0);
         for (source_id, animation) in self.animations.iter().enumerate() {
-            animation.eval_at(target_sec, &mut OutputContext::new(out, source_id));
+            output.begin_source(source_id);
+            animation.eval_at(target_sec, &mut output);
         }
     }
 
@@ -245,7 +253,9 @@ mod tests {
     }
 
     #[test]
-    fn leaf_outputs_keep_containers_whole_while_children_share_source_parts() {
+    fn leaf_outputs_lower_containers_into_soa_columns_with_stable_order() {
+        use crate::lower::NESTED_ID_MASK;
+
         let mut scene = RanimScene::new();
         scene.play(crate::stack![
             Static(vec![1_u8, 2]).with_duration(1.0),
@@ -256,16 +266,28 @@ mod tests {
         let mut frame = EvaluatedFrame::new();
         sealed.eval_at_sec(0.5, &mut frame);
 
-        assert_eq!(frame.len(), 3);
-        let vector = &frame.items::<Vec<u8>>()[0];
-        assert_eq!(vector.value, [1, 2]);
-        assert_eq!((vector.id, vector.order), ((0, 0), 0));
-        let item = &frame.items::<u8>()[0];
-        assert_eq!(item.value, 3);
-        assert_eq!((item.id, item.order), ((0, 1), 1));
-        let tuple = &frame.items::<(u32, String)>()[0];
-        assert_eq!(tuple.value, (42, String::from("tuple")));
-        assert_eq!((tuple.id, tuple.order), ((0, 2), 2));
-        assert!(frame.items::<u32>().is_empty());
+        assert_eq!(frame.len(), 5);
+        let bytes = frame.column::<u8>();
+        assert_eq!(bytes.len(), 3);
+        assert_eq!(bytes[0].1, 1);
+        assert_eq!(bytes[1].1, 2);
+        assert_eq!(bytes[2].1, 3);
+        // Vec elements get nested IDs; standalone leaf gets root part (0, 1).
+        assert_ne!(bytes[0].0.1 & NESTED_ID_MASK, 0);
+        assert_ne!(bytes[1].0.1 & NESTED_ID_MASK, 0);
+        assert_ne!(bytes[0].0, bytes[1].0);
+        assert_eq!(bytes[2].0, (0, 1));
+
+        let nums = frame.column::<u32>();
+        assert_eq!(nums.len(), 1);
+        assert_eq!(nums[0].1, 42);
+        let strings = frame.column::<String>();
+        assert_eq!(strings.len(), 1);
+        assert_eq!(strings[0].1, "tuple");
+        assert_ne!(nums[0].0, strings[0].0);
+
+        // Entities preserve exact painter's order across all lowered leaves.
+        let orders: Vec<usize> = frame.entities().iter().map(|e| e.order).collect();
+        assert_eq!(orders, vec![0, 1, 2, 3, 4]);
     }
 }

@@ -1,12 +1,10 @@
 //! Surface — a parametric surface mesh item.
 
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use ranim_core::{
     color::{self, AlphaColor, Srgb},
     components::rgba::Rgba,
     glam::{DVec2, DVec3},
+    lower::{Lower, LowerContext},
     traits::{ApplyTransform, FillColor, Interpolatable, Opacity},
 };
 
@@ -219,10 +217,9 @@ impl From<Surface> for MeshItem {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for Surface {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        MeshItem::from(self.clone()).extract(ctx);
+impl Lower for Surface {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        MeshItem::from(self).lower(ctx);
     }
 }
 
