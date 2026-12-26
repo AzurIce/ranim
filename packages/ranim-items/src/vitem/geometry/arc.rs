@@ -55,7 +55,7 @@ impl Arc {
 }
 
 impl Aabb for Arc {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         VItem::from(self.clone()).aabb()
     }
 }
@@ -139,7 +139,9 @@ impl ArcBetweenPoints {
     where
         T: Locate<Self>,
     {
-        let point = anchor.locate(self);
+        let Some(point) = anchor.locate(self) else {
+            return self;
+        };
         self.start
             .shift(-point)
             .scale(DVec3::splat(scale))
@@ -153,7 +155,7 @@ impl ArcBetweenPoints {
 }
 
 impl Aabb for ArcBetweenPoints {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         VItem::from(self.clone()).aabb()
     }
 }

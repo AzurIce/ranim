@@ -13,17 +13,16 @@
 //!   the number in each axis means the fraction of the size of the [`crate::anchor::Aabb`].
 
 use glam::DVec3;
-use tracing::warn;
 
 /// Locate a point.
 pub trait Locate<T: ?Sized> {
-    /// Locate self on the target
-    fn locate(&self, target: &T) -> DVec3;
+    /// Locate self on the target, returning `None` if the target has no locatable geometry.
+    fn locate(&self, target: &T) -> Option<DVec3>;
 }
 
 impl<T: ?Sized> Locate<T> for DVec3 {
-    fn locate(&self, _target: &T) -> DVec3 {
-        *self
+    fn locate(&self, _target: &T) -> Option<DVec3> {
+        Some(*self)
     }
 }
 
@@ -33,8 +32,8 @@ impl<T: ?Sized> Locate<T> for DVec3 {
 pub struct Centroid;
 
 impl Locate<DVec3> for Centroid {
-    fn locate(&self, target: &DVec3) -> DVec3 {
-        *target
+    fn locate(&self, target: &DVec3) -> Option<DVec3> {
+        Some(*target)
     }
 }
 
@@ -42,8 +41,16 @@ impl<T> Locate<[T]> for Centroid
 where
     Centroid: Locate<T>,
 {
-    fn locate(&self, target: &[T]) -> DVec3 {
-        target.iter().map(|x| self.locate(x)).sum::<DVec3>() / target.len() as f64
+    fn locate(&self, target: &[T]) -> Option<DVec3> {
+        let mut sum = DVec3::ZERO;
+        let mut count = 0usize;
+        for item in target {
+            if let Some(p) = self.locate(item) {
+                sum += p;
+                count += 1;
+            }
+        }
+        (count > 0).then(|| sum / count as f64)
     }
 }
 
@@ -82,10 +89,11 @@ impl AabbPoint {
 }
 
 impl<T: Aabb + ?Sized> Locate<T> for AabbPoint {
-    fn locate(&self, target: &T) -> DVec3 {
-        let center = target.aabb_center();
-        let half_size = target.aabb_size() / 2.0;
-        center + self.0 * half_size
+    fn locate(&self, target: &T) -> Option<DVec3> {
+        let [min, max] = target.aabb()?;
+        let center = (min + max) / 2.0;
+        let half_size = (max - min) / 2.0;
+        Some(center + self.0 * half_size)
     }
 }
 
@@ -93,42 +101,37 @@ impl<T: Aabb + ?Sized> Locate<T> for AabbPoint {
 ///
 /// This is the basic trait for an item.
 pub trait Aabb {
-    /// Get the Axis-aligned bounding box represent in `[<min>, <max>]`.
-    fn aabb(&self) -> [DVec3; 2];
-    /// Get the size of the Aabb.
-    fn aabb_size(&self) -> DVec3 {
-        let [min, max] = self.aabb();
-        max - min
+    /// Get the Axis-aligned bounding box represented as `[<min>, <max>]`,
+    /// or `None` when the item contains no geometry.
+    fn aabb(&self) -> Option<[DVec3; 2]>;
+    /// Get the size of the Aabb, or `None` when the item contains no geometry.
+    fn aabb_size(&self) -> Option<DVec3> {
+        let [min, max] = self.aabb()?;
+        Some(max - min)
     }
-    /// Get the center of the Aabb.
-    fn aabb_center(&self) -> DVec3 {
-        let [min, max] = self.aabb();
-        (max + min) / 2.0
+    /// Get the center of the Aabb, or `None` when the item contains no geometry.
+    fn aabb_center(&self) -> Option<DVec3> {
+        let [min, max] = self.aabb()?;
+        Some((max + min) / 2.0)
     }
 }
 
 impl Aabb for DVec3 {
-    fn aabb(&self) -> [DVec3; 2] {
-        [*self; 2]
+    fn aabb(&self) -> Option<[DVec3; 2]> {
+        Some([*self; 2])
     }
 }
 
 impl<T: Aabb> Aabb for [T] {
-    fn aabb(&self) -> [DVec3; 2] {
-        let [min, max] = self
-            .iter()
-            .map(|x| x.aabb())
+    fn aabb(&self) -> Option<[DVec3; 2]> {
+        self.iter()
+            .filter_map(Aabb::aabb)
             .reduce(|[acc_min, acc_max], [min, max]| [acc_min.min(min), acc_max.max(max)])
-            .unwrap_or([DVec3::ZERO, DVec3::ZERO]);
-        if min == max {
-            warn!("Empty bounding box, is the slice empty?")
-        }
-        [min, max]
     }
 }
 
 impl<T: Aabb> Aabb for Vec<T> {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.as_slice().aabb()
     }
 }
@@ -137,46 +140,74 @@ impl<T: Aabb> Aabb for Vec<T> {
 mod tests {
     use glam::dvec3;
 
-    use super::{AabbPoint, Locate};
+    use super::*;
+    use crate::traits::{ScaleHint, ScaleTransformExt, ShiftTransformExt};
 
     #[test]
     fn aabb_point_direction_constants_locate_expected_corners_and_edges() {
         let bounds = [dvec3(-2.0, -4.0, 0.0), dvec3(6.0, 4.0, 0.0)];
         assert_eq!(
             AabbPoint::CENTER.locate(bounds.as_slice()),
-            dvec3(2.0, 0.0, 0.0)
+            Some(dvec3(2.0, 0.0, 0.0))
         );
         assert_eq!(
             AabbPoint::LEFT.locate(bounds.as_slice()),
-            dvec3(-2.0, 0.0, 0.0)
+            Some(dvec3(-2.0, 0.0, 0.0))
         );
         assert_eq!(
             AabbPoint::RIGHT.locate(bounds.as_slice()),
-            dvec3(6.0, 0.0, 0.0)
+            Some(dvec3(6.0, 0.0, 0.0))
         );
         assert_eq!(
             AabbPoint::TOP.locate(bounds.as_slice()),
-            dvec3(2.0, 4.0, 0.0)
+            Some(dvec3(2.0, 4.0, 0.0))
         );
         assert_eq!(
             AabbPoint::BOTTOM.locate(bounds.as_slice()),
-            dvec3(2.0, -4.0, 0.0)
+            Some(dvec3(2.0, -4.0, 0.0))
         );
         assert_eq!(
             AabbPoint::TOP_LEFT.locate(bounds.as_slice()),
-            dvec3(-2.0, 4.0, 0.0)
+            Some(dvec3(-2.0, 4.0, 0.0))
         );
         assert_eq!(
             AabbPoint::TOP_RIGHT.locate(bounds.as_slice()),
-            dvec3(6.0, 4.0, 0.0)
+            Some(dvec3(6.0, 4.0, 0.0))
         );
         assert_eq!(
             AabbPoint::BOTTOM_LEFT.locate(bounds.as_slice()),
-            dvec3(-2.0, -4.0, 0.0)
+            Some(dvec3(-2.0, -4.0, 0.0))
         );
         assert_eq!(
             AabbPoint::BOTTOM_RIGHT.locate(bounds.as_slice()),
-            dvec3(6.0, -4.0, 0.0)
+            Some(dvec3(6.0, -4.0, 0.0))
         );
+    }
+
+    #[test]
+    fn empty_vs_degenerate_single_point_aabb_and_noop_transforms() {
+        let empty: Vec<DVec3> = Vec::new();
+        assert_eq!(empty.aabb(), None);
+        assert_eq!(empty.aabb_size(), None);
+        assert_eq!(empty.aabb_center(), None);
+        assert_eq!(AabbPoint::CENTER.locate(&empty), None);
+        assert_eq!(Centroid.locate(empty.as_slice()), None);
+
+        let point = dvec3(5.0, 0.0, 0.0);
+        assert_eq!(point.aabb(), Some([point, point]));
+        assert_eq!([point].aabb(), Some([point, point]));
+        assert_eq!(AabbPoint::CENTER.locate(&point), Some(point));
+
+        // Merging empty containers with a single real point keeps the point's exact bounds.
+        let mixed: Vec<Vec<DVec3>> = vec![vec![], vec![point], vec![]];
+        assert_eq!(mixed.aabb(), Some([point, point]));
+
+        // High-level transforms on empty geometry silently no-op.
+        let mut empty_pts = Vec::<DVec3>::new();
+        empty_pts
+            .move_anchor_to(AabbPoint::CENTER, dvec3(10.0, 20.0, 30.0))
+            .scale_to(ScaleHint::X(5.0));
+        assert!(empty_pts.is_empty());
+        assert_eq!(empty_pts.calc_scale_ratio(ScaleHint::X(5.0)), None);
     }
 }

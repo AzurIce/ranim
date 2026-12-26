@@ -488,7 +488,7 @@ impl Extract for TypstText {
 }
 
 impl Aabb for TypstText {
-    fn aabb(&self) -> [glam::DVec3; 2] {
+    fn aabb(&self) -> Option<[glam::DVec3; 2]> {
         self.vitems.aabb()
     }
 }
@@ -658,6 +658,7 @@ mod tests {
 
         let empty = TypstText::new("");
         assert!(empty.vitems().is_empty());
+        assert_eq!(empty.aabb(), None);
         assert_eq!(empty.fill_color(), css::WHITE);
         assert_eq!(empty.stroke_color(), css::WHITE);
         assert_eq!(empty.stroke_width(), 0.0);
@@ -670,8 +671,8 @@ mod tests {
         let legacy = Vec::<VItem>::from(SvgItem::new(typst_svg(src)));
 
         assert_eq!(direct.vitems().len(), legacy.len());
-        let [dmin, dmax] = direct.aabb();
-        let [lmin, lmax] = legacy.aabb();
+        let [dmin, dmax] = direct.aabb().unwrap();
+        let [lmin, lmax] = legacy.aabb().unwrap();
         assert!(
             (dmax - dmin).abs_diff_eq(lmax - lmin, 1e-2),
             "size mismatch: direct {:?} vs legacy {:?}",

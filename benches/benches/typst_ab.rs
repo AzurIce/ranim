@@ -147,8 +147,8 @@ fn print_consistency_and_cache_report() {
             .flat_map(page_to_vitems)
             .collect();
 
-        let [lmin, lmax] = legacy.aabb();
-        let [dmin, dmax] = direct.aabb();
+        let [lmin, lmax] = legacy.aabb().expect("non-empty legacy benchmark case");
+        let [dmin, dmax] = direct.aabb().expect("non-empty direct benchmark case");
         let lsize = lmax - lmin;
         let dsize = dmax - dmin;
         let max_err = (lsize.x - dsize.x).abs().max((lsize.y - dsize.y).abs());

@@ -74,7 +74,7 @@ fn glyph_vitems(character: &str, scale: f64) -> Vec<VItem> {
 
 fn timer_glyph_scale() -> f64 {
     let reference = TypstText::new("0");
-    let [min, max] = reference.aabb();
+    let [min, max] = reference.aabb().expect("digit '0' has bounds");
     GLYPH_HEIGHT / (max.y - min.y)
 }
 

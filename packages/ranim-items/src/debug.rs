@@ -37,7 +37,7 @@ impl<T: Aabb> DerefMut for VisualizeAabbItem<T> {
 }
 
 impl<T: Aabb> Aabb for VisualizeAabbItem<T> {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.0.aabb()
     }
 }
@@ -66,8 +66,10 @@ impl<T: Aabb + ScaleTransform> ScaleTransform for VisualizeAabbItem<T> {
 #[cfg(feature = "render")]
 impl<T: Aabb + Extract> Extract for VisualizeAabbItem<T> {
     fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        let [min, max] = self.0.aabb();
         self.0.extract(ctx);
+        let Some([min, max]) = self.0.aabb() else {
+            return;
+        };
         let size = max - min;
         let mut rect = VItem::from(Rectangle::new(size.x, size.y));
         rect.shift(min + size / 2.0);

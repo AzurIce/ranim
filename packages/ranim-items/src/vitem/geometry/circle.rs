@@ -47,7 +47,7 @@ impl Circle {
 }
 
 impl Aabb for Circle {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         let r = DVec3::new(self.radius, self.radius, 0.0);
         [-r, r].aabb()
     }

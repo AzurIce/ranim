@@ -141,26 +141,26 @@ mod test {
         ]);
         assert_eq!(
             points.aabb(),
-            [dvec3(-100.0, -200.0, 0.0), dvec3(100.0, 100.0, 0.0)]
+            Some([dvec3(-100.0, -200.0, 0.0), dvec3(100.0, 100.0, 0.0)])
         );
         assert_eq!(
-            dvec3(0.0, -50.0, 0.0),
+            Some(dvec3(0.0, -50.0, 0.0)),
             AabbPoint(dvec3(0.0, 0.0, 0.0)).locate(&points)
         );
         assert_eq!(
-            dvec3(-100.0, -200.0, 0.0),
+            Some(dvec3(-100.0, -200.0, 0.0)),
             AabbPoint(dvec3(-1.0, -1.0, 0.0)).locate(&points)
         );
         assert_eq!(
-            dvec3(-100.0, 100.0, 0.0),
+            Some(dvec3(-100.0, 100.0, 0.0)),
             AabbPoint(dvec3(-1.0, 1.0, 0.0)).locate(&points)
         );
         assert_eq!(
-            dvec3(100.0, -200.0, 0.0),
+            Some(dvec3(100.0, -200.0, 0.0)),
             AabbPoint(dvec3(1.0, -1.0, 0.0)).locate(&points)
         );
         assert_eq!(
-            dvec3(100.0, 100.0, 0.0),
+            Some(dvec3(100.0, 100.0, 0.0)),
             AabbPoint(dvec3(1.0, 1.0, 0.0)).locate(&points)
         );
     }
@@ -178,7 +178,7 @@ mod test {
         // Bezier-aware AABB center: ((-1+4)/2, (-1.25+4)/2, 0) = (1.5, 1.375, 0)
         assert_eq!(
             AabbPoint(DVec3::ZERO).locate(&scale_origin),
-            dvec3(1.5, 1.375, 0.0)
+            Some(dvec3(1.5, 1.375, 0.0))
         );
         scale_origin.with_origin(AabbPoint::CENTER, |x| {
             x.scale(DVec3::splat(3.0));

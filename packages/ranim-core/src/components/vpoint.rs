@@ -64,13 +64,17 @@ impl Aabb for VPointVec {
     /// produces B(t) = (1-t²)·c + t²·d, which is monotonic from c to d with no interior
     /// extrema. Since both c and d are real anchor points already included in the AABB,
     /// the break segment contributes nothing extra, making special-casing unnecessary.
-    fn aabb(&self) -> [DVec3; 2] {
+    ///
+    /// When fewer than 3 points are present (e.g. a single point), falls back to the
+    /// point slice's AABB so real degenerate geometry returns `Some([p, p])` while an
+    /// empty vector returns `None`.
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.0
             .windows(3)
             .step_by(2)
             .map(|w| bezier_aabb(w[0], w[1], w[2]))
             .reduce(|[acc_min, acc_max], [min, max]| [acc_min.min(min), acc_max.max(max)])
-            .unwrap_or([DVec3::ZERO; 2])
+            .or_else(|| self.0.as_slice().aabb())
     }
 }
 
@@ -601,7 +605,8 @@ mod test {
             dvec3(0.0, -1.0, 0.0),
             dvec3(2.0, 1.0, 0.0),
         ])
-        .aabb();
+        .aabb()
+        .unwrap();
         assert_dvec3_eq(min, dvec3(-2.0, 0.0, 0.0));
         assert_dvec3_eq(max, dvec3(2.0, 1.0, 0.0));
 
@@ -611,7 +616,8 @@ mod test {
             dvec3(1.0, 1.0, 0.0),
             dvec3(2.0, 2.0, 0.0),
         ])
-        .aabb();
+        .aabb()
+        .unwrap();
         assert_dvec3_eq(min, dvec3(0.0, 0.0, 0.0));
         assert_dvec3_eq(max, dvec3(2.0, 2.0, 0.0));
 
@@ -623,7 +629,8 @@ mod test {
             dvec3(3.0, -2.0, 0.0),
             dvec3(4.0, 0.0, 0.0),
         ])
-        .aabb();
+        .aabb()
+        .unwrap();
         assert_dvec3_eq(min, dvec3(0.0, -1.0, 0.0));
         assert_dvec3_eq(max, dvec3(4.0, 1.0, 0.0));
 
@@ -637,19 +644,20 @@ mod test {
             dvec3(3.0, -2.0, 0.0),
             dvec3(5.0, 0.0, 0.0),
         ])
-        .aabb();
+        .aabb()
+        .unwrap();
         assert_dvec3_eq(min, dvec3(0.0, -1.0, 0.0));
         assert_dvec3_eq(max, dvec3(5.0, 1.0, 0.0));
 
-        // Degenerate all-equal geometry.
-        let [min, max] = VPointVec(vec![DVec3::ONE; 3]).aabb();
+        // Degenerate single-point and all-equal geometry return `Some([p, p])`.
+        let p = dvec3(5.0, 0.0, 0.0);
+        assert_eq!(VPointVec(vec![p]).aabb(), Some([p, p]));
+        let [min, max] = VPointVec(vec![DVec3::ONE; 3]).aabb().unwrap();
         assert_dvec3_eq(min, DVec3::ONE);
         assert_dvec3_eq(max, DVec3::ONE);
 
-        // Empty geometry maps to the zero box.
-        let [min, max] = VPointVec(vec![]).aabb();
-        assert_dvec3_eq(min, DVec3::ZERO);
-        assert_dvec3_eq(max, DVec3::ZERO);
+        // Empty geometry has no bounds.
+        assert_eq!(VPointVec(vec![]).aabb(), None);
     }
 
     // Regression: a TextItem "i" (stem + tittle contours) must keep both

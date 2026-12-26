@@ -37,7 +37,7 @@ E::Output: Clone + Send + Sync + 'static
 | `Opacity` | `set_opacity(&mut self, opacity)` | 配合 `Interpolatable` 解锁 **`FadeIn` / `FadeOut`** | `#[derive(Opacity)]` |
 | `Partial` + `Empty` | `get_partial(range)` / `get_partial_closed(range)` / `empty()` | 截取 `[0, 1]` 范围内的部分几何与空占位；配合 `Interpolatable` 解锁 **`Create` / `UnCreate`** | `#[derive(Partial, Empty)]` |
 | `FillColor` / `StrokeColor` / `StrokeWidth` | 读写填充色、描边色与线宽（同时实现前两者自动获得 `Color::set_color`） | 样式编辑；配合 `CreationRequirement` 解锁先描边后填充的 **`Write` / `Unwrite`** | `#[derive(Fill, Stroke)]`（聚合派生） |
-| `Aabb` + `Locate<A>` | `aabb() -> [DVec3; 2]` / `locate(&self, &T) -> DVec3` | 计算轴对齐包围盒与语义锚点（`AabbPoint`、`Centroid`、`Origin`、`Focus`），供排版（`ArrangeSlice` / `AlignSlice`）与定点旋转使用 | 手动或委托内部几何 |
+| `Aabb` + `Locate<A>` | `aabb() -> Option<[DVec3; 2]>` / `locate(&self, &T) -> Option<DVec3>` | 计算轴对齐包围盒与语义锚点（`AabbPoint`、`Centroid`、`Origin`、`Focus`），供排版（`ArrangeSlice` / `AlignSlice`）与定点旋转使用 | 手动或委托内部几何 |
 | `ApplyTransform<G>` | `apply(&mut self, transform: G)` | 将变换群 `G` 原地烘入物件数据；自动派生 `ShiftTransform`、`RotateTransform`、`UniformScaleTransform`、`ScaleTransform`，并配合 `Locate` 解锁 **`Rotate`** | 派生细粒度 `ShiftTransform` 等 |
 | `PointsFunc` | `apply_points_func`（附带 `apply_point_map` / `apply_complex_map` 等扩展） | 直接对底层 `DVec3` 控制点做非线性映射或复平面变换 | `#[derive(PointsFunc)]` |
 

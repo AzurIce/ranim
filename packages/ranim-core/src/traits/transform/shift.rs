@@ -17,21 +17,28 @@ pub trait ShiftTransform {
 pub trait ShiftTransformExt: ShiftTransform {
     /// Do something with the origin of the item.
     ///
+    /// No-ops if `p` cannot be located on `self`.
     /// See [`crate::anchor`]'s [`Locate`] for more details.
     fn with_origin(&mut self, p: impl Locate<Self>, f: impl FnOnce(&mut Self)) -> &mut Self {
-        let p = p.locate(self);
+        let Some(p) = p.locate(self) else {
+            return self;
+        };
         self.shift(-p);
         f(self);
         self.shift(p)
     }
     /// Put anchor at a given point.
     ///
+    /// No-ops if `anchor` cannot be located on `self`.
     /// See [`crate::anchor`]'s [`Locate`] for more details.
     fn move_anchor_to<A>(&mut self, anchor: A, point: DVec3) -> &mut Self
     where
         A: Locate<Self>,
     {
-        self.shift(point - anchor.locate(self));
+        let Some(anchor_pos) = anchor.locate(self) else {
+            return self;
+        };
+        self.shift(point - anchor_pos);
         self
     }
     /// Put pivot at a given point.
@@ -48,7 +55,9 @@ pub trait ShiftTransformExt: ShiftTransform {
     {
         self.move_next_to_padded(target, anchor, 0.0)
     }
-    /// Put negative anchor of self on anchor of target, with a distance of `padding`
+    /// Put negative anchor of self on anchor of target, with a distance of `padding`.
+    ///
+    /// No-ops if either `target` or `self` has no AABB.
     fn move_next_to_padded<T: Aabb + ?Sized>(
         &mut self,
         target: &T,
@@ -58,11 +67,11 @@ pub trait ShiftTransformExt: ShiftTransform {
     where
         AabbPoint: Locate<Self>,
     {
+        let Some(target_pos) = Locate::<T>::locate(&anchor, target) else {
+            return self;
+        };
         let neg_anchor = AabbPoint(-anchor.0);
-        self.move_anchor_to(
-            neg_anchor,
-            Locate::<T>::locate(&anchor, target) + anchor.0.normalize() * padding,
-        )
+        self.move_anchor_to(neg_anchor, target_pos + anchor.0.normalize() * padding)
     }
 }
 

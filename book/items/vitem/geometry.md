@@ -44,5 +44,5 @@ let placed = Ellipse::new(dvec2(5.0, 3.0))
     .transformed(DAffine3::from_translation(dvec3(2.0, 0.0, 0.0)));
 
 // 局部正焦点 (4, 0, 0) 经平移后位于 (6, 0, 0)：
-assert_eq!(Focus::Pos.locate(&placed), dvec3(6.0, 0.0, 0.0));
+assert_eq!(Focus::Pos.locate(&placed), Some(dvec3(6.0, 0.0, 0.0)));
 ```

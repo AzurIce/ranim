@@ -506,12 +506,14 @@ pub trait AlignSlice<T: ShiftTransformExt>: AsMut<[T]> {
         let Some(dir) = axis.try_normalize() else {
             return self;
         };
-        let Some(point) = self.as_mut().first().map(|x| anchor.locate(x)) else {
+        let Some(point) = self.as_mut().iter().find_map(|x| anchor.locate(x)) else {
             return self;
         };
 
         self.as_mut().iter_mut().for_each(|x| {
-            let p = anchor.locate(x);
+            let Some(p) = anchor.locate(x) else {
+                return;
+            };
 
             let v = p - point;
             let proj = dir * v.dot(dir);
@@ -550,13 +552,15 @@ pub trait ArrangeSlice<T: ShiftTransformExt>: AsMut<[T]> {
         T: Aabb,
         AabbPoint: Locate<T>,
     {
-        let Some(mut bbox) = self.as_mut().first().map(|x| x.aabb()) else {
+        let Some(mut bbox) = self.as_mut().iter().find_map(Aabb::aabb) else {
             return;
         };
 
         self.as_mut().iter_mut().for_each(|x| {
             x.move_next_to_padded(bbox.as_slice(), AabbPoint(DVec3::Y), gap);
-            bbox = x.aabb();
+            if let Some(next_bbox) = x.aabb() {
+                bbox = next_bbox;
+            }
         });
     }
     /// Arrange the items in a grid.

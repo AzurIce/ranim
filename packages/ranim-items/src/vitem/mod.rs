@@ -136,7 +136,7 @@ impl PointsFunc for VItem {
 }
 
 impl Aabb for VItem {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.vpoints.aabb()
     }
 }
@@ -175,8 +175,9 @@ impl VItem {
     }
     /// Shrink to center
     pub fn shrink(&mut self) -> &mut Self {
-        let bb = self.aabb();
-        self.vpoints.0 = vec![bb[1]; self.vpoints.len()];
+        if let Some(center) = self.aabb_center() {
+            self.vpoints.0 = vec![center; self.vpoints.len()];
+        }
         self
     }
     /// Set the vpoints of the VItem

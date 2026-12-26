@@ -52,14 +52,14 @@ impl Line {
 }
 
 impl Locate<Line> for f64 {
-    fn locate(&self, target: &Line) -> DVec3 {
+    fn locate(&self, target: &Line) -> Option<DVec3> {
         let [p1, p2] = target.points;
-        p1.lerp(p2, *self)
+        Some(p1.lerp(p2, *self))
     }
 }
 
 impl Aabb for Line {
-    fn aabb(&self) -> [DVec3; 2] {
+    fn aabb(&self) -> Option<[DVec3; 2]> {
         self.points_with_extrude().aabb()
     }
 }
