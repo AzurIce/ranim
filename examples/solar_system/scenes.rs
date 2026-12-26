@@ -24,7 +24,7 @@ trait OrbitItem: Clone {
     fn set_orbit_position(&mut self, position: DVec3);
 }
 
-impl OrbitItem for Transformed<MStyled<Surface>, Translation> {
+impl OrbitItem for Transformed<MStyled<Sphere>, Translation> {
     fn set_orbit_position(&mut self, position: DVec3) {
         self.transform = Translation(position);
     }
@@ -143,12 +143,12 @@ fn orbit<T: OrbitItem>(item: &mut T, planet: &PlanetData, z: f64) -> OrbitMotion
 
 /// One body layer: stay visible through the intro, then enter the shared orbit.
 fn body_layer(
-    mut surface: Transformed<MStyled<Surface>, Translation>,
+    mut sphere: Transformed<MStyled<Sphere>, Translation>,
     planet: &PlanetData,
 ) -> AnimSequence {
     seq![
-        surface.show().with_duration(INTRO_SECS),
-        orbit(&mut surface, planet, 0.0)
+        sphere.show().with_duration(INTRO_SECS),
+        orbit(&mut sphere, planet, 0.0)
             .into_animation()
             .with_duration(ORBIT_SECS)
             .with_rate_func(linear),
@@ -196,21 +196,22 @@ fn planet_system(planet: &PlanetData) -> AnimStack {
     let mut body_layers = AnimStack::new();
 
     if planet.has_atmosphere {
-        let core = Surface::from(Sphere::new(planet.radius * 0.9).with_resolution((20, 10)))
+        let core = Sphere::new(planet.radius * 0.9)
+            .with_resolution((20, 10))
             .mstyled()
             .with_color(planet.color.with_alpha(1.0))
             .transformed(Translation(position));
         body_layers.push(body_layer(core, planet));
 
-        let atmosphere = Surface::from(Sphere::new(planet.radius).with_resolution((20, 10)))
-            .with_smooth_normals()
+        let atmosphere = Sphere::new(planet.radius)
+            .with_resolution((20, 10))
             .mstyled()
             .with_color(planet.color.with_alpha(0.3))
             .transformed(Translation(position));
         body_layers.push(body_layer(atmosphere, planet));
     } else {
-        let surface = Surface::from(Sphere::new(planet.radius).with_resolution((20, 10)))
-            .with_smooth_normals()
+        let surface = Sphere::new(planet.radius)
+            .with_resolution((20, 10))
             .mstyled()
             .with_color(planet.color.with_alpha(1.0))
             .transformed(Translation(position));

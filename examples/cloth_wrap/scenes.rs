@@ -13,7 +13,7 @@ use ranim::{
     color::palettes::manim,
     core::animation::eval::iterative::Iterative,
     glam::{DVec3, dvec3},
-    items::mesh::{Mesh, MeshItem, Sphere, Surface},
+    items::mesh::{Mesh, MeshItem, Sphere},
     prelude::*,
 };
 
@@ -94,8 +94,8 @@ impl ClothState {
         }
 
         let ball_mesh = MeshItem::from(
-            Surface::from(Sphere::new(BALL_RADIUS).with_resolution((20, 12)))
-                .with_smooth_normals()
+            Sphere::new(BALL_RADIUS)
+                .with_resolution((20, 12))
                 .mstyled()
                 .with_color(manim::RED_C),
         );

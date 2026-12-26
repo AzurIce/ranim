@@ -77,6 +77,20 @@ impl Mesh {
         self.vertex_normals = normals.into();
         self
     }
+
+    /// Compute and assign smooth per-vertex normals from the mesh geometry.
+    /// Returns `self` for chaining.
+    pub fn with_smooth_normals(mut self) -> Self {
+        self.update_smooth_normals();
+        self
+    }
+
+    /// Compute and assign smooth per-vertex normals from the mesh geometry.
+    pub fn update_smooth_normals(&mut self) -> &mut Self {
+        self.vertex_normals =
+            super::compute_smooth_normals(&self.points, &self.triangle_indices).into();
+        self
+    }
 }
 
 impl Lower for Mesh {

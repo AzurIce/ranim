@@ -376,7 +376,10 @@ where
             vertex_normals: vertex_normals.into(),
             vertex_uvs: vertex_uvs.into(),
         },
-        MStyle { colors },
+        MStyle {
+            colors,
+            ..MStyle::default()
+        },
     )
 }
 

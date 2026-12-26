@@ -20,12 +20,18 @@ use super::Mesh;
 pub struct MStyle {
     /// Mesh colors (uniform `len == 1` inline or per-vertex).
     pub colors: PointVec<Rgba>,
+    /// When `true`, ignore vertex normals and shade using per-triangle face normals.
+    ///
+    /// Defaults to `false` (respect geometry vertex normals, falling back to face normals
+    /// when vertex normals are absent or zero).
+    pub flat_shading: bool,
 }
 
 impl Default for MStyle {
     fn default() -> Self {
         Self {
             colors: PointVec::uniform(Rgba::default()),
+            flat_shading: false,
         }
     }
 }
@@ -68,6 +74,18 @@ impl MStyle {
         self.set_fill_opacity(opacity);
         self
     }
+
+    /// Set whether to use flat shading (per-triangle face normals) and return `Self`.
+    pub fn with_flat_shading(mut self, flat_shading: bool) -> Self {
+        self.set_flat_shading(flat_shading);
+        self
+    }
+
+    /// Set whether to use flat shading (per-triangle face normals).
+    pub fn set_flat_shading(&mut self, flat_shading: bool) -> &mut Self {
+        self.flat_shading = flat_shading;
+        self
+    }
 }
 
 impl LowerScope for MStyle {
@@ -81,6 +99,7 @@ impl From<&MStyle> for super::render::RenderMStyle {
     fn from(value: &MStyle) -> Self {
         Self {
             colors: value.colors.clone(),
+            flat_shading: value.flat_shading,
         }
     }
 }
@@ -90,6 +109,7 @@ impl From<MStyle> for super::render::RenderMStyle {
     fn from(value: MStyle) -> Self {
         Self {
             colors: value.colors,
+            flat_shading: value.flat_shading,
         }
     }
 }
@@ -130,6 +150,11 @@ impl Interpolatable for MStyle {
     fn lerp(&self, target: &Self, t: f64) -> Self {
         Self {
             colors: self.colors.lerp(&target.colors, t),
+            flat_shading: if t < 0.5 {
+                self.flat_shading
+            } else {
+                target.flat_shading
+            },
         }
     }
 }
@@ -221,6 +246,18 @@ impl<T> MStyled<T> {
     /// Set fill opacity and return `Self`.
     pub fn with_fill_opacity(mut self, opacity: f32) -> Self {
         self.style.set_fill_opacity(opacity);
+        self
+    }
+
+    /// Set whether to use flat shading (per-triangle face normals) and return `Self`.
+    pub fn with_flat_shading(mut self, flat_shading: bool) -> Self {
+        self.style.set_flat_shading(flat_shading);
+        self
+    }
+
+    /// Set whether to use flat shading (per-triangle face normals).
+    pub fn set_flat_shading(&mut self, flat_shading: bool) -> &mut Self {
+        self.style.set_flat_shading(flat_shading);
         self
     }
 }
@@ -338,6 +375,19 @@ impl MeshItem {
     /// Set per-vertex normals.
     pub fn with_normals(mut self, normals: Vec<DVec3>) -> Self {
         self.inner = self.inner.with_normals(normals);
+        self
+    }
+
+    /// Compute and assign smooth per-vertex normals on the wrapped mesh.
+    /// Returns `self` for chaining.
+    pub fn with_smooth_normals(mut self) -> Self {
+        self.inner.update_smooth_normals();
+        self
+    }
+
+    /// Compute and assign smooth per-vertex normals on the wrapped mesh.
+    pub fn update_smooth_normals(&mut self) -> &mut Self {
+        self.inner.update_smooth_normals();
         self
     }
 }

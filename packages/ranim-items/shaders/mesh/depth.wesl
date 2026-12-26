@@ -1,5 +1,5 @@
 import ranim_render::view::ordered_depth;
-import super::base::{MeshVertexOutput, mesh_vertex, orders};
+import super::base::{MeshVertexOutput, mesh_metas, mesh_vertex};
 
 @vertex
 fn vs_main(
@@ -26,5 +26,5 @@ fn fs_depth(
         discard;
     }
 
-    return ordered_depth(frag_pos.z, orders[mesh_id]);
+    return ordered_depth(frag_pos.z, mesh_metas[mesh_id].order);
 }

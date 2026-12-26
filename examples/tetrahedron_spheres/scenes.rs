@@ -1,10 +1,7 @@
 use std::f64::consts::{PI, TAU};
 
 use ranim::{
-    color::palettes::manim,
-    glam::DVec3,
-    items::mesh::{Sphere, Surface},
-    prelude::*,
+    color::palettes::manim, glam::DVec3, items::mesh::Sphere, prelude::*,
     utils::rate_functions::linear,
 };
 // Custom animation: rotate each sphere's rigid placement around the group
@@ -12,14 +9,14 @@ use ranim::{
 // `T(group_center) ∘ Rz(angle) ∘ T(vertex_offset)`.
 #[derive(Clone)]
 struct RotateAroundZ {
-    src: Transformed<MStyled<Surface>, Rigid>,
+    src: Transformed<MStyled<Sphere>, Rigid>,
     group_center: DVec3,
     vertex_offset: DVec3,
     total_angle: f64,
 }
 
 impl Eval for RotateAroundZ {
-    type Output = Transformed<MStyled<Surface>, Rigid>;
+    type Output = Transformed<MStyled<Sphere>, Rigid>;
 
     fn eval_alpha(&self, alpha: f64) -> Self::Output {
         let angle = self.total_angle * alpha;
@@ -63,46 +60,48 @@ fn tetrahedron_spheres(r: &mut RanimScene) {
 
     let mut left_group = AnimStack::new();
 
-    // Left group: smooth shading (analytical normals from Sphere)
+    // Left group: smooth shading (Sphere carries analytical normals by default)
     let left_center = DVec3::new(-x_offset, 0.0, 0.0);
     for (vertex, color) in vertices.iter().zip(colors.iter()) {
-        let mut surface = Surface::from(Sphere::new(radius).with_resolution(resolution))
-            .with_smooth_normals()
+        let mut sphere = Sphere::new(radius)
+            .with_resolution(resolution)
             .mstyled()
             .with_color(color.with_alpha(0.5))
             .transformed(Rigid::from_translation(left_center + *vertex));
 
         left_group.push(
             RotateAroundZ {
-                src: surface.clone(),
+                src: sphere.clone(),
                 group_center: left_center,
                 vertex_offset: *vertex,
                 total_angle: TAU,
             }
-            .apply_to(&mut surface)
+            .apply_to(&mut sphere)
             .into_animation()
             .with_duration(8.0)
             .with_rate_func(linear),
         );
     }
 
-    // Right group: flat shading (normals zeroed out)
+    // Right group: flat shading (forced via MStyle::flat_shading)
     let right_center = DVec3::new(x_offset, 0.0, 0.0);
     let mut right_group = AnimStack::new();
     for (vertex, color) in vertices.iter().zip(colors.iter()) {
-        let mut surface = Surface::from(Sphere::new(radius).with_resolution(resolution))
+        let mut sphere = Sphere::new(radius)
+            .with_resolution(resolution)
             .mstyled()
             .with_color(color.with_alpha(0.5))
+            .with_flat_shading(true)
             .transformed(Rigid::from_translation(right_center + *vertex));
 
         right_group.push(
             RotateAroundZ {
-                src: surface.clone(),
+                src: sphere.clone(),
                 group_center: right_center,
                 vertex_offset: *vertex,
                 total_angle: TAU,
             }
-            .apply_to(&mut surface)
+            .apply_to(&mut sphere)
             .into_animation()
             .with_duration(8.0)
             .with_rate_func(linear),

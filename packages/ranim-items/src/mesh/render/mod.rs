@@ -86,19 +86,25 @@ impl Default for RenderMesh {
 pub struct RenderMStyle {
     /// Uniform (`len == 1` inline) or per-vertex mesh colors.
     pub colors: PointVec<Rgba>,
+    /// When `true`, ignore vertex normals and shade using per-triangle face normals.
+    pub flat_shading: bool,
 }
 
 impl Default for RenderMStyle {
     fn default() -> Self {
         Self {
             colors: PointVec::uniform(Rgba::default()),
+            flat_shading: false,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RenderMStyle, RenderMesh};
+    use super::{
+        RenderMStyle, RenderMesh,
+        buffer::{MESH_FLAG_FLAT_SHADING, MeshMeta},
+    };
     use crate::mesh::{MStyle, MStyledExt, Mesh, Sphere};
     use bevy_app::SubApp;
     use ranim_core::{
@@ -147,8 +153,55 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert!(items[0].2.is_none());
         let default_style = RenderMStyle::default();
+        assert!(!default_style.flat_shading);
         let effective = items[0].2.as_ref().unwrap_or(&default_style);
         assert_eq!(effective.colors.expand_to_len(items[0].1).len(), items[0].1);
+    }
+
+    #[test]
+    fn extract_component_preserves_flat_shading_and_encodes_mesh_meta_flags() {
+        let mut app = SubApp::new();
+        app.init_resource::<EvaluatedFrame>().add_plugins((
+            ExtractPlugin::<Mesh>::default(),
+            ExtractPlugin::<MStyle>::default(),
+        ));
+
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            Sphere::unit()
+                .with_resolution((4, 4))
+                .mstyled()
+                .with_flat_shading(true)
+                .lower(&mut LowerContext::new(&mut frame, 0, 0));
+            Sphere::unit()
+                .with_resolution((4, 4))
+                .mstyled()
+                .with_flat_shading(false)
+                .lower(&mut LowerContext::new(&mut frame, 0, 1));
+        }
+        app.world_mut().run_schedule(RenderSchedule::Extract);
+
+        let e_flat = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 0))
+            .unwrap();
+        let e_smooth = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 1))
+            .unwrap();
+
+        let flat_style = app.world().get::<RenderMStyle>(e_flat).unwrap();
+        let smooth_style = app.world().get::<RenderMStyle>(e_smooth).unwrap();
+        assert!(flat_style.flat_shading);
+        assert!(!smooth_style.flat_shading);
+        assert_eq!(
+            MeshMeta::flags_for(flat_style.flat_shading),
+            MESH_FLAG_FLAT_SHADING
+        );
+        assert_eq!(MeshMeta::flags_for(smooth_style.flat_shading), 0);
+        assert_eq!(std::mem::size_of::<MeshMeta>(), 8);
     }
 
     #[test]

@@ -1,8 +1,15 @@
 import ranim_render::view::cam_uniforms;
 
+const MESH_FLAG_FLAT_SHADING: u32 = 1u;
+
+struct MeshMeta {
+    order: f32,
+    flags: u32,
+}
+
 @group(2) @binding(0) var<storage> transforms: array<mat4x4<f32>>;
-// Per-mesh global scene order, consumed by the depth-order bias.
-@group(2) @binding(1) var<storage> orders: array<f32>;
+// Per-mesh metadata (global scene order for depth bias, plus shading flags).
+@group(2) @binding(1) var<storage> mesh_metas: array<MeshMeta>;
 
 struct MeshVertexOutput {
     @builtin(position) frag_pos: vec4<f32>,
@@ -53,12 +60,18 @@ fn mesh_vertex(
     return out;
 }
 
-fn resolve_normal(world_pos: vec3<f32>, world_normal: vec3<f32>) -> vec3<f32> {
-    // Compute both normals unconditionally (derivatives require uniform control flow)
-    let flat_normal = normalize(cross(dpdx(world_pos), dpdy(world_pos)));
-    let smooth_normal = normalize(world_normal);
+fn resolve_normal(world_pos: vec3<f32>, world_normal: vec3<f32>, flags: u32) -> vec3<f32> {
+    // Compute derivatives unconditionally in uniform control flow.
+    let face_cross = cross(dpdx(world_pos), dpdy(world_pos));
+    let face_len_sq = dot(face_cross, face_cross);
+    let flat_normal = select(
+        vec3<f32>(0.0, 0.0, 1.0),
+        face_cross * inverseSqrt(max(face_len_sq, 1e-12)),
+        face_len_sq > 1e-12,
+    );
 
-    // Select which normal to use based on whether world_normal is near-zero
-    let use_flat = dot(world_normal, world_normal) < 0.0001;
+    let smooth_len_sq = dot(world_normal, world_normal);
+    let use_flat = (flags & MESH_FLAG_FLAT_SHADING) != 0u || smooth_len_sq < 0.0001;
+    let smooth_normal = world_normal * inverseSqrt(max(smooth_len_sq, 0.0001));
     return select(smooth_normal, flat_normal, use_flat);
 }

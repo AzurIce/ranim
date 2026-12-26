@@ -98,6 +98,7 @@ fn create_torus_shape(major_radius: f64, minor_radius: f64, resolution: (u32, u3
         (0.0, 1.0),
         resolution,
     )
+    .with_smooth_normals()
 }
 
 /// Create a flattened disc-like shape
@@ -117,6 +118,7 @@ fn create_disc_shape(radius: f64, resolution: (u32, u32)) -> Surface {
         (0.0, 1.0),
         resolution,
     )
+    .with_smooth_normals()
 }
 
 /// Register the scenes provided by this example.

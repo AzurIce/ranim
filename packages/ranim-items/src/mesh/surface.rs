@@ -120,7 +120,13 @@ impl Surface {
             .iter()
             .map(|p| Rgba::from(colorscale_lookup(colorscale, p.z)))
             .collect();
-        MStyled::with_style(self, MStyle { colors })
+        MStyled::with_style(
+            self,
+            MStyle {
+                colors,
+                ..MStyle::default()
+            },
+        )
     }
 
     /// Update per-vertex normals to smooth shading. Returns `self` for chaining.
