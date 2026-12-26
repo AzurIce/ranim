@@ -53,9 +53,13 @@ if let Some(wing) = svg.by_id_mut("left-wing") {
 svg.shift(ranim::glam::DVec3::X * 2.0).scale_uniform(0.8);
 ```
 
-- **`SvgItem::new(svg_str)` vs `SvgItem::from_tree(&usvg_tree)`**：
-  `SvgItem::new` 会自动计算包围盒中心，并在根 `Transformed` 上组合一次居中平移与绕 X 轴翻转 $pi$（将 SVG 标准的 Y 轴向下坐标系转为 Ranim 的 Y 轴向上坐标系）；`from_tree` 则保持原始 SVG 坐标不做归一化。
-- **访问底层树或烘平为 `Vec<VItem>`**：
+- **`SvgItem::new(svg_str)`、`SvgItem::from_svg_scaled(svg_str, units_per_px)` 与 `SvgItem::from_tree(&usvg_tree)`**：
+  - `SvgItem::new` 自动计算内容包围盒中心，并在根 `Transformed` 上组合居中平移与绕 X 轴翻转 $\pi$（将 SVG 的 Y 轴向下坐标系转为 Ranim 的 Y 轴向上坐标系）；
+  - `SvgItem::from_svg_scaled` 按 `viewBox` 中心居中、翻转 Y 轴并按 `units_per_px` 缩放几何与世界单位线宽，适合保留物理尺寸或对齐共享同一 `viewBox` 的多图层 SVG；
+  - `from_tree` 保持原始 SVG 坐标不做归一化；
+  - `size()` 返回 SVG 的 `viewBox` 尺寸。
+- **直接参与动画与底层树访问**：
+  - `SvgItem` 直接转发内部树的 `Interpolatable`、`Alignable`、`Partial` 与 `Empty`，可直接绑定 `FadeIn`、`FadeOut`、`Create`、`Write` 与 `Morph`；
   - `svg.tree()` / `svg.tree_mut()` / `svg.into_tree()` 直接返回 `&Transformed<Node<VItem>, DAffine3>`，可用于精细驱动某个 `<g>` 子组的关节旋转动画；
   - `Vec::<VItem>::from(svg)` 按深度优先画家算法顺序把累积仿射矩阵烘进每条路径，适合需要把整个 SVG 打散做逐路径交错 `Write`（配合 `.into_lagged(...)`）的场景。
-- **渲染配置**：裸 `SvgItem` 已由默认的 `VItemPlugin` 覆盖；若你取出 `into_tree()` 直接把 `Transformed<Node<VItem>, DAffine3>` 作为帧输出，在 `RenderSetup` 中注册 `ExtractPlugin::<Transformed<Node<VItem>, DAffine3>>::default()` 即可。
+- **渲染配置**：`SvgItem` 及 `Node<VItem>` 均通过默认的 `VItemPlugin` 统一降级渲染。

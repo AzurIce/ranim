@@ -119,7 +119,7 @@ where
 
 | 底层类型 `T` | 实现的 `ApplyTransform` 范围 | 可 `.bake()` 的包装群 `G` |
 |---|---|---|
-| `VItem`、`Polygon`、`Line`、`Parallelogram`<br/>`MeshItem`、`Surface`、`SvgItem`、`TypstText`、`DVec3` | `G: Into<DAffine3>`（仿射闭包） | 全部五个群（含 `Diag` 与 `DAffine3`；`MeshItem` 会同步按逆转置矩阵更新顶点法线） |
+| `VItem`、`Polygon`、`Line`、`Parallelogram`<br/>`MeshItem`、`Surface`、`SvgItem`、`TypstItem`、`DVec3` | `G: Into<DAffine3>`（仿射闭包） | 全部五个群（含 `Diag` 与 `DAffine3`；`MeshItem` 会同步按逆转置矩阵更新顶点法线） |
 | `ArcBetweenPoints` | `G: Into<Similarity>`（相似闭包） | `Translation`、`Rigid`、`Similarity`（非均匀缩放会把圆弧变成椭圆弧，故编译期禁止 bake `Diag` / `DAffine3`） |
 | `Circle`、`Arc`、`Ellipse`、`EllipticArc`<br/>`Square`、`Rectangle`、`RegularPolygon`<br/>`Sphere`、`TextItem` | 不实现 `ApplyTransform`（不含位置字段） | 保持外挂 `Transformed<T, G>` 即可渲染；若需烘入点数据，先调用 `.map_inner(VItem::from).bake()` 或 `MeshItem::from` |
 

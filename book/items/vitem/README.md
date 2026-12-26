@@ -9,4 +9,4 @@
 - **[`VItem`（`VPath` + `VStyled<T>`）](./vitem.md)** —— 纯几何路径 `VPath` 与可组合样式 `VStyle` / `VStyled<T>`，别名 `VItem = VStyled<VPath>` 支持逐段颜色/线宽、部分截取（`Create` / `Write`）与异构形状自动对齐（`Morph`）。当你需要把圆变成正方形，或使用手写描边动画时，通过 `VItem::from(...)` 转为 `VItem`。
 - **[几何原语与锚点](./geometry.md)** —— `Circle`、`Arc`、`ArcBetweenPoints`、`Ellipse`、`EllipticArc`、`Square`、`Rectangle`、`RegularPolygon`、`Parallelogram`、`Polygon`、`Line` 共 11 种纯几何原语。语义清晰、构造轻量；搭配 `.vstyled()` 附加样式、搭配 `.transformed(...)` 附加位姿即可直接渲染并支持同类型参数 `Morph`，无需提前展开为 `VItem`。
 - **[`SvgItem` 与场景树 `Node`](./svg.md)** —— 解析 SVG 字符串生成保留 `<g>` 层级与元素 ID 的矢量放置树，支持 $O(1)$ 整树移动旋转与按 ID 局部改色。
-- **[文字与公式物件](./text.md)**（需 `typst` feature）—— 单行字体排版 `TextItem` 与完整数学公式/代码高亮排版 `TypstText`（内置字符级 diff 对齐，可直接做公式推导 `Morph`）。
+- **[文字与公式物件](./text.md)**（需 `typst` feature）—— 纯文本单字体原语 `TextItem` 与通用富排版/数学公式/代码块物件 `TypstItem`（支持物理 `pt` 尺度、`<label>` 局部切片与标签优先 `Morph`）。

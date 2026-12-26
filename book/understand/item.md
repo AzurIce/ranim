@@ -33,7 +33,7 @@ E::Output: Clone + Send + Sync + 'static
 | Trait | 核心方法 | 解锁的内置配方 / 用途 | 可派生（`ranim_macros`） |
 |---|---|---|---|
 | `Interpolatable` | `lerp(&self, target, t) -> Self` | 所有过渡动画的基础（数值、向量、四元数、颜色、数组、元组、`Vec<T>` 已内置实现） | `#[derive(Interpolatable)]` |
-| `Alignable` | `is_aligned` / `align_with(&mut self, &mut other)` | 在插值前将两端结构对齐到相同拓扑长度（如不同点数的 `VItem`、不同字符的 `TypstText`）；配合 `Interpolatable` 解锁 **`Morph`** | `#[derive(Alignable)]` |
+| `Alignable` | `is_aligned` / `align_with(&mut self, &mut other)` | 在插值前将两端结构对齐到相同拓扑长度（如不同点数的 `VItem`、不同字符的 `TextItem` / `TypstItem`）；配合 `Interpolatable` 解锁 **`Morph`** | `#[derive(Alignable)]` |
 | `Opacity` | `set_opacity(&mut self, opacity)` | 配合 `Interpolatable` 解锁 **`FadeIn` / `FadeOut`** | `#[derive(Opacity)]` |
 | `Partial` + `Empty` | `get_partial(range)` / `get_partial_closed(range)` / `empty()` | 截取 `[0, 1]` 范围内的部分几何与空占位；配合 `Interpolatable` 解锁 **`Create` / `UnCreate`** | `#[derive(Partial, Empty)]` |
 | `FillColor` / `StrokeColor` / `StrokeWidth` | 读写填充色、描边色与线宽（同时实现前两者自动获得 `Color::set_color`） | 样式编辑；配合 `CreationRequirement` 解锁先描边后填充的 **`Write` / `Unwrite`** | `#[derive(Fill, Stroke)]`（聚合派生） |
@@ -99,7 +99,7 @@ flowchart LR
         C1["Circle / Ellipse / Arc / EllipticArc<br/>Square / Rectangle / RegularPolygon<br/>Sphere / TextItem"]
     end
     subgraph P["点集与网格数据（Point &amp; Mesh Data）"]
-        P1["VItem / Polygon / Line / Parallelogram<br/>MeshItem / Surface / TypstText"]
+        P1["VItem / Polygon / Line / Parallelogram<br/>MeshItem / Surface / TypstItem"]
     end
     C -->|"From / Into 采样展开"| P
     C -->|"外挂位姿 .transformed(G)"| W["Transformed&lt;T, G&gt;"]

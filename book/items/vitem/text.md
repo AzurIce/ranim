@@ -1,18 +1,19 @@
 # 文字与公式物件
 
-启用 `typst` feature 后，`ranim_items::vitem` 提供两类互补的文字排版物件：面向单行标签与字体精细控制的 **`TextItem`**，以及面向数学公式、多行富文本与代码块变形动画的 **`TypstText`**。
+启用 `typst` feature 后，`ranim_items::vitem` 提供两类定位清晰的文字排版物件：纯文本单字体原语 **`TextItem`**，以及面向数学公式、多行富排版与代码块变形的 **`TypstItem`**。
 
 ```toml
 [dependencies]
 ranim = { version = "0.3", features = ["typst"] }
 ```
 
-## 1. `TextItem`：单行规范局部文本
+## 1. `TextItem`：纯文本单字体原语
 
-定义于 `ranim_items::vitem::text`，以基线起点为局部原点 `(0, 0, 0)`、按给定的 `em_size` 懒生成字形矢量轮廓：
+定义于 `ranim_items::vitem::text`，以基线起点为局部原点 `(0, 0, 0)`、按给定的 `em_size` 惰性生成字形矢量轮廓。输入内容始终作为字面纯文本渲染，`_`、`$`、`#`、`%`、`<`、`>`、`*` 等符号不会触发任何标记语法：
 
 ```rust
 use ranim::{
+    anims::{creation::Write, fading::FadeIn, morph::Morph},
     color::palettes::manim,
     glam::dvec3,
     items::vitem::text::{FontStyle, FontWeight, TextFont, TextItem},
@@ -23,64 +24,75 @@ let font = TextFont::new(["Inter", "Noto Sans CJK SC"])
     .with_weight(FontWeight::BOLD)
     .with_style(FontStyle::Normal);
 
-let title = TextItem::new("Hello, Ranim!", 0.6)
+let mut title = TextItem::new("score_1 < 50% ($100)", 0.6)
     .with_font(font)
     .with(|t| {
         t.set_fill_color(manim::BLUE_C);
-    });
+    })
+    .transformed(Translation(dvec3(-2.5, 1.0, 0.0)));
 
-// TextItem 是规范局部原语，通过 Transformed 摆放位置：
-let placed = title.transformed(Translation(dvec3(-2.5, 1.0, 0.0)));
+// TextItem 直接实现 Write / Unwrite / Create / FadeIn / FadeOut / Morph：
+let intro = seq![
+    title.anim_mut(Write),
+    title.anim_mut(Morph::to(
+        TextItem::new("score_2 = 100%", 0.6).transformed(Translation(dvec3(-2.5, 1.0, 0.0)))
+    )),
+    title.anim_mut(FadeIn),
+];
 ```
 
-- **默认字体**：`TextFont::default()` 按序回退嵌入式字体 `["New Computer Modern", "Libertinus Serif"]`，无需依赖宿主系统字库即可跨平台一致排版；亦可通过 `with_features([("liga", 1)])` 开启 OpenType 特性。
-- **度量与转换**：
-  - `inline_length_em()` 返回文本在水平方向占用的 `em` 倍数；
+- **字体与修改**：`TextFont::default()` 按序回退嵌入式字体 `["New Computer Modern", "Libertinus Serif"]`，亦可通过 `with_features([("liga", 1)])` 开启 OpenType 特性。运行中可通过 `set_font`、`set_text`、`set_em_size` 更新文本内容或字号。
+- **度量与逐字编排**：
+  - `inline_length_em()` 返回水平方向占用的 `em` 倍数；
   - `text_box()` 返回贴合文本基线与高度的局部 `Parallelogram` 框；
-  - `vitems()` 借用内部缓存的 `&[VItem]` 字形切片，`Vec::<VItem>::from(text_item)` 转移所有权（例如要对标题做逐字交错 `Write` 时，可转为 `Vec<VItem>` 后用 `.into_iter().map(|g| g.anim(Write)).into_lagged(0.08)`）。
+  - `vitems()` / `vitems_mut()` 借用字形切片，需要逐字交错书写时可直接 `text.vitems_mut().iter_mut().map(|g| g.anim_mut(Write)).into_lagged(0.08)`。
 
-## 2. `TypstText`：数学公式、代码块与字符级 Diff 变形
+## 2. `TypstItem`：数学公式、富排版与标签变形
 
-定义于 `ranim_items::vitem::typst`，直接调用内置的 Typst 编译器（带 SHA-1 LRU 缓存）将 Typst 标记源码编译为字形 `VItem` 序列：
+定义于 `ranim_items::vitem::typst`，直接将 Typst 源码在内存中编译为矢量路径，保留原生多色填充、描边、绕数规则与 `<label>` 分组：
 
 ```rust
 use ranim::{
     anims::{creation::Write, morph::Morph},
-    items::vitem::typst::TypstText,
+    color::palettes::manim,
+    items::vitem::typst::TypstItem,
     prelude::*,
 };
 
-// 1. 任意 Typst 标记与数学公式（注意 Typst 公式语法以空格分隔符号）
-let mut eq1 = TypstText::new("$ (a + b)^2 $");
-let eq2 = TypstText::new("$ a^2 + 2 a b + b^2 $");
-
-// 2. 行内或带语法高亮的多行代码块便捷构造
-let inline = TypstText::new_inline_code("app.build()");
-let snippet = TypstText::new_multiline_code(
+// 1. 通用富排版、行内公式、展示公式与代码块
+let rich = TypstItem::new("#text(fill: red)[Red] and *bold*");
+let eq_inline = TypstItem::math("x^2 + y^2 = 1");
+let eq_display = TypstItem::math_display("integral_0^1 x^2 dif x = 1 / 3");
+let inline_code = TypstItem::inline_code("app.build()");
+let snippet = TypstItem::code(
     "fn main() {\n    println!(\"Ranim\");\n}",
     Some("rust"),
 );
 ```
 
-### 字符级 Diff 对齐（`Alignable`）
+### 物理 `pt` 尺度与真实基线
 
-`TypstText` 最大的特性在于其 `Alignable` 实现使用了 `diff-match-patch` 算法比对两端源码的可见字符序列（自动剔除空白符与背景框）：
-- **相同的公共子串字形**直接一一配对平移过渡；
-- **新增或删除的差异片段**在各自位置平滑对齐展开或收缩。
+`TypstItem` 采用固定的物理点换算比例（默认 `11pt` 对应 `0.5` 世界单位，可用 `with_pt_scale` 或 `with_em_size` 绕基线原点线性缩放），并将首行真实基线左端对齐到局部原点 `Origin`：
+- 两个同字号对象（如 `#text(50pt)[ranim v0.1.0]` 与 `#text(50pt)[alpha]`）的视觉大小一致且基线自然齐平；
+- `#text(24pt)[大]` 严格是 `#text(12pt)[小]` 的两倍高；
+- `page_size()`、`pt_scale()` 与 `text_runs()` 提供页面尺寸与逐行排版度量。
 
-因此，两个长度不同的公式可以直接传入 `Morph` 实现自然流畅的公式推导动画，且 `TypstText` 直接实现了 `ApplyTransform<G>`（支持 `.shift(...)`、`.scale_to(...)`、`.move_to(...)`）：
+### `<label>` 局部切片与标签优先 `Morph`
+
+在 Typst 源码中给任意子表达式加上 `<label>` 后，既可按标签局部改色或取出切片，也能在 `Morph` 时让同名标签优先配对（即使项的位置左右互换），其余字形再按字形簇 LCS 自动对齐：
 
 ```rust
-let mut formula = TypstText::new("$ integral_0^1 x^2 dif x $");
-formula.scale_uniform(1.5);
+let mut lhs_eq = TypstItem::new("$ a <x> + b <y> = c $");
+lhs_eq.with_label_mut("x", |v| {
+    v.set_fill_color(manim::YELLOW_C);
+});
+
+let rhs_eq = TypstItem::new("$ b <y> + a <x> = c $");
 
 let derivation = seq![
-    formula.vitems().to_vec().into_iter().map(|g| g.anim(Write)).into_lagged(0.05),
-    formula.anim_mut(Morph::to(
-        TypstText::new("$ [ frac(x^3, 3) ]_0^1 = frac(1, 3) $")
-            .with(|f| { f.scale_uniform(1.5); })
-    )),
+    lhs_eq.anim_mut(Write),
+    lhs_eq.anim_mut(Morph::to(rhs_eq)),
 ];
 ```
 
-裸 `TextItem` 与 `TypstText` 均已由默认渲染配置的 `VItemPlugin` 自动注册提取；若包裹了 `Transformed` 作为顶层帧输出，则在 `RenderSetup` 中补充对应完整类型的 `ExtractPlugin`。
+`TypstItem` 与 `TextItem`（包括包裹在 `Transformed` 或 `VStyled` 中）均通过 `VItemPlugin` 自动渲染，无需额外注册提取器。

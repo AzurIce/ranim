@@ -57,7 +57,7 @@ render_app.render_frame(&mut render_textures, clear_color, &mut frame);
 | 插件 | 注册的默认帧输入类型 | 安装的 GPU 管线与系统 |
 |---|---|---|
 | `CameraFramePlugin` | `CameraFrame` | `Prepare` 阶段计算视图/投影矩阵与深度偏置步长，更新 `ViewportGpuPacket` |
-| `VItemPlugin` | `VPath`、`VStyle`（涵盖 `VItem`、全部 `geometry` 原语、`VStyled<T>`、`SvgItem`、`TextItem`、`TypstText`） | `VItemsBuffer`；`Prepare` 合并上传；`ViewPhase::{Compute, Depth, Color}` SDF 矢量管线 |
+| `VItemPlugin` | `VPath`、`VStyle`（涵盖 `VItem`、全部 `geometry` 原语、`VStyled<T>`、`SvgItem`、`TextItem`、`TypstItem`） | `VItemsBuffer`；`Prepare` 合并上传；`ViewPhase::{Compute, Depth, Color}` SDF 矢量管线 |
 | `MeshItemPlugin` | `Mesh`、`MStyle`（涵盖 `MeshItem`、`MStyled<T>`、`Surface`、`Sphere`） | `MeshItemsBuffer`；`Prepare` 合并上传；`ViewPhase::{Depth, Color}` 3D 网格管线 |
 
 > [!WARNING]

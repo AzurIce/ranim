@@ -30,7 +30,7 @@
 ### 1. 淡入与淡出：`FadeIn` / `FadeOut`
 
 - `FadeIn` 在构建运行节点时克隆一份 `set_opacity(0.0)` 的全透明副本作为起点，向原始输入插值；`FadeOut` 则从原始输入向全透明副本插值。
-- 适用于几乎所有内置物件（几何原语、`VItem`、`SvgItem`、`TypstText`、`MeshItem`、`Surface`、`Sphere` 以及它们的 `Transformed` 包装或 `Vec<T>`）。
+- 适用于几乎所有内置物件（几何原语、`VItem`、`SvgItem`、`TextItem`、`TypstItem`、`MeshItem`、`Surface`、`Sphere` 以及它们的 `Transformed` 包装或 `Vec<T>`）。
 
 ### 2. 对齐变形：`Morph`
 
