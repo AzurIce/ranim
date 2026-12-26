@@ -3,6 +3,7 @@
 mod buffer;
 mod pipeline;
 
+use super::FillRule;
 use ranim_core::{
     components::{
         rgba::Rgba,
@@ -149,6 +150,8 @@ pub struct RenderVItem {
     /// If `None`, the normal will be derived from the points at render time
     /// and converted to world space along with the item transform.
     pub normal: Option<Vec3>,
+    /// Fill rule used to determine the interior of closed subpaths.
+    pub fill_rule: FillRule,
     /// The points of the item in local space.
     /// (x, y, z, is_closed)
     pub points: Vec<Vec4>,
@@ -168,6 +171,7 @@ impl Default for RenderVItem {
     fn default() -> Self {
         Self {
             normal: None,
+            fill_rule: FillRule::NonZero,
             points: vec![Vec4::ZERO; 3],
             transform: Mat4::IDENTITY,
             stroke_widths: vec![Width::default(); 2],

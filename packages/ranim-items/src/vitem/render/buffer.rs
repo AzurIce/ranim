@@ -1,4 +1,4 @@
-use super::{RenderVItem, vitem_normal_from_points};
+use super::{FillRule, RenderVItem, vitem_normal_from_points};
 use bytemuck::{Pod, Zeroable};
 use ranim_core::components::{
     rgba::Rgba,
@@ -9,6 +9,8 @@ use ranim_render::utils::{WgpuContext, WgpuVecBuffer};
 
 /// Bitflag in [`ItemInfo::flags`] indicating [`StrokeWidthUnit::Pixels`].
 pub const ITEM_FLAG_STROKE_WIDTH_PIXELS: u32 = 1 << 0;
+/// Bitflag in [`ItemInfo::flags`] indicating [`FillRule::EvenOdd`].
+pub const ITEM_FLAG_FILL_RULE_EVEN_ODD: u32 = 1 << 1;
 
 /// Per-item metadata stored in a GPU buffer.
 /// Tells shaders where each RenderVItem's data lives in the merged buffers.
@@ -23,17 +25,22 @@ pub struct ItemInfo {
     pub attr_offset: u32,
     /// Number of attributes (= point_count.div_ceil(2))
     pub attr_count: u32,
-    /// Per-item rendering flags (bit 0 = [`ITEM_FLAG_STROKE_WIDTH_PIXELS`]).
+    /// Per-item rendering flags (bit 0 = [`ITEM_FLAG_STROKE_WIDTH_PIXELS`],
+    /// bit 1 = [`ITEM_FLAG_FILL_RULE_EVEN_ODD`]).
     pub flags: u32,
 }
 
 impl ItemInfo {
-    /// Encode a [`StrokeWidthUnit`] into [`ItemInfo::flags`].
-    pub const fn flags_for(unit: StrokeWidthUnit) -> u32 {
-        match unit {
-            StrokeWidthUnit::World => 0,
-            StrokeWidthUnit::Pixels => ITEM_FLAG_STROKE_WIDTH_PIXELS,
+    /// Encode a [`StrokeWidthUnit`] and [`FillRule`] into [`ItemInfo::flags`].
+    pub const fn flags_for(unit: StrokeWidthUnit, fill_rule: FillRule) -> u32 {
+        let mut flags = 0;
+        if matches!(unit, StrokeWidthUnit::Pixels) {
+            flags |= ITEM_FLAG_STROKE_WIDTH_PIXELS;
         }
+        if matches!(fill_rule, FillRule::EvenOdd) {
+            flags |= ITEM_FLAG_FILL_RULE_EVEN_ODD;
+        }
+        flags
     }
 }
 
@@ -60,7 +67,7 @@ impl Default for VitemTransform {
 #[derive(Debug, Default, Clone, Copy, Pod, Zeroable)]
 pub struct PlaneData {
     pub normal: Vec4, // xyz = normal, w = pad
-    pub origin: Vec4, // xyz = first point, w = pad
+    pub origin: Vec4, // xyz = first point, w = scene order
 }
 
 /// Merged GPU buffers for all VItems in a frame.
@@ -179,7 +186,7 @@ impl VItemsBuffer {
                 point_count: pc,
                 attr_offset,
                 attr_count: ac,
-                flags: ItemInfo::flags_for(vitem.stroke_width_unit),
+                flags: ItemInfo::flags_for(vitem.stroke_width_unit, vitem.fill_rule),
             });
 
             let normal = vitem
@@ -358,12 +365,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn item_info_matches_wgsl_stride_and_encodes_stroke_width_unit() {
+    fn item_info_matches_wgsl_stride_and_encodes_flags() {
         assert_eq!(std::mem::size_of::<ItemInfo>(), 20);
-        assert_eq!(ItemInfo::flags_for(StrokeWidthUnit::World), 0);
         assert_eq!(
-            ItemInfo::flags_for(StrokeWidthUnit::Pixels),
+            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::NonZero),
+            0
+        );
+        assert_eq!(
+            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::NonZero),
             ITEM_FLAG_STROKE_WIDTH_PIXELS
+        );
+        assert_eq!(
+            ItemInfo::flags_for(StrokeWidthUnit::World, FillRule::EvenOdd),
+            ITEM_FLAG_FILL_RULE_EVEN_ODD
+        );
+        assert_eq!(
+            ItemInfo::flags_for(StrokeWidthUnit::Pixels, FillRule::EvenOdd),
+            ITEM_FLAG_STROKE_WIDTH_PIXELS | ITEM_FLAG_FILL_RULE_EVEN_ODD
         );
     }
 }

@@ -966,6 +966,7 @@ mod tests {
             stroke_widths: vec![0.0.into()].into(),
             stroke_width_unit: ranim_core::components::width::StrokeWidthUnit::World,
             normal: None,
+            fill_rule: vitem::FillRule::NonZero,
         };
 
         let mut frame = EvaluatedFrame::new();

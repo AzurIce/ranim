@@ -54,6 +54,18 @@ use ranim_core::{
 
 pub use ranim_core::components::width::StrokeWidthUnit;
 
+/// Fill rule used to determine the interior of closed [`VItem`] subpaths.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FillRule {
+    /// Non-zero winding rule (default): a point is inside if its signed winding
+    /// number is non-zero.
+    #[default]
+    NonZero,
+    /// Even-odd rule: a point is inside if its winding number (ray crossing
+    /// count) is odd.
+    EvenOdd,
+}
+
 /// A vectorized item.
 ///
 /// It is built from four components:
@@ -79,6 +91,8 @@ pub struct VItem {
     /// The normal vector of the projection target plane.
     /// If `None`, the normal will be derived from the points at render time.
     pub normal: Option<DVec3>,
+    /// Fill rule used to determine the interior of closed subpaths.
+    pub fill_rule: FillRule,
     /// vpoints data
     pub vpoints: VPointVec,
     /// stroke widths
@@ -99,6 +113,11 @@ impl ranim_core::traits::Interpolatable for VItem {
                 (Some(a), None) => Some(a),
                 (None, Some(b)) => Some(b),
                 (None, None) => None,
+            },
+            fill_rule: if t < 0.5 {
+                self.fill_rule
+            } else {
+                target.fill_rule
             },
             vpoints: self.vpoints.lerp(&target.vpoints, t),
             stroke_widths: self.stroke_widths.lerp(&target.stroke_widths, t),
@@ -187,6 +206,16 @@ impl VItem {
         self.set_stroke_width_px(width_px);
         self
     }
+    /// Set the fill rule of the VItem
+    pub fn with_fill_rule(mut self, fill_rule: FillRule) -> Self {
+        self.fill_rule = fill_rule;
+        self
+    }
+    /// Set the fill rule of the VItem
+    pub fn set_fill_rule(&mut self, fill_rule: FillRule) -> &mut Self {
+        self.fill_rule = fill_rule;
+        self
+    }
     /// Construct a [`VItem`] form vpoints
     pub fn from_vpoints(vpoints: Vec<DVec3>) -> Self {
         let stroke_widths = vec![DEFAULT_STROKE_WIDTH.into(); vpoints.len().div_ceil(2)];
@@ -194,6 +223,7 @@ impl VItem {
         let fill_rgbas = vec![vec4(0.0, 0.0, 0.0, 0.0).into(); vpoints.len().div_ceil(2)];
         Self {
             normal: None,
+            fill_rule: FillRule::NonZero,
             vpoints: VPointVec(vpoints),
             stroke_rgbas: stroke_rgbas.into(),
             stroke_widths: stroke_widths.into(),
@@ -231,6 +261,7 @@ impl From<VItem> for render::RenderVItem {
     fn from(value: VItem) -> Self {
         Self {
             normal: value.normal.map(|n| n.as_vec3()),
+            fill_rule: value.fill_rule,
             points: value.get_render_points(),
             transform: glam::Mat4::IDENTITY,
             fill_rgbas: value.fill_rgbas.iter().cloned().collect(),
@@ -289,6 +320,7 @@ impl Partial for VItem {
         let fill_rgbas = self.fill_rgbas.get_partial(range.clone());
         Self {
             normal: self.normal,
+            fill_rule: self.fill_rule,
             vpoints,
             stroke_widths,
             stroke_width_unit: self.stroke_width_unit,
@@ -313,6 +345,7 @@ impl Empty for VItem {
     fn empty() -> Self {
         Self {
             normal: None,
+            fill_rule: FillRule::NonZero,
             vpoints: VPointVec(vec![DVec3::ZERO; 3]),
             stroke_widths: vec![0.0.into(); 2].into(),
             stroke_width_unit: StrokeWidthUnit::default(),
@@ -381,7 +414,17 @@ impl StrokeWidth for VItem {
 mod tests {
     use ranim_core::traits::{Empty, Interpolatable, RotateTransform};
 
-    use super::{VItem, geometry::Square};
+    use super::{FillRule, VItem, geometry::Square};
+
+    #[test]
+    fn fill_rule_defaults_to_non_zero() {
+        assert_eq!(FillRule::default(), FillRule::NonZero);
+        let sq = VItem::from(Square::new(2.0));
+        assert_eq!(sq.fill_rule, FillRule::NonZero);
+        assert_eq!(VItem::empty().fill_rule, FillRule::NonZero);
+        let eo = sq.clone().with_fill_rule(FillRule::EvenOdd);
+        assert_eq!(eo.fill_rule, FillRule::EvenOdd);
+    }
 
     #[test]
     fn generated_vitems_derive_their_interpolated_plane() {
