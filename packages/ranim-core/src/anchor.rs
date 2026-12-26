@@ -63,22 +63,22 @@ pub struct AabbPoint(pub DVec3);
 impl AabbPoint {
     /// Center point, shorthand of `Anchor(DVec3::ZERO)`.
     pub const CENTER: Self = Self(DVec3::ZERO);
-    // /// Left point (-X)
-    // pub const LEFT: Self = Self(DVec3::NEG_X);
-    // /// Right point (+X)
-    // pub const RIGHT: Self = Self(DVec3::X);
-    // /// Top point (+Y)
-    // pub const TOP: Self = Self(DVec3::Y);
-    // /// Bottom point (-Y)
-    // pub const BOTTOM: Self = Self(DVec3::NEG_Y);
-    // /// Top Right point (+X, +Y)
-    // pub const TOP_RIGHT: Self = Self(dvec3(1.0, 1.0, 0.0));
-    // /// Top Left point (-X, +Y)
-    // pub const TOP_LEFT: Self = Self(dvec3(-1.0, 1.0, 0.0));
-    // /// Bottom Right point (+X, -Y)
-    // pub const BOTTOM_RIGHT: Self = Self(dvec3(1.0, -1.0, 0.0));
-    // /// Bottom Left point (-X, -Y)
-    // pub const BOTTOM_LEFT: Self = Self(dvec3(-1.0, -1.0, 0.0));
+    /// Left point (-X)
+    pub const LEFT: Self = Self(DVec3::NEG_X);
+    /// Right point (+X)
+    pub const RIGHT: Self = Self(DVec3::X);
+    /// Top point (+Y)
+    pub const TOP: Self = Self(DVec3::Y);
+    /// Bottom point (-Y)
+    pub const BOTTOM: Self = Self(DVec3::NEG_Y);
+    /// Top Right point (+X, +Y)
+    pub const TOP_RIGHT: Self = Self(DVec3::new(1.0, 1.0, 0.0));
+    /// Top Left point (-X, +Y)
+    pub const TOP_LEFT: Self = Self(DVec3::new(-1.0, 1.0, 0.0));
+    /// Bottom Right point (+X, -Y)
+    pub const BOTTOM_RIGHT: Self = Self(DVec3::new(1.0, -1.0, 0.0));
+    /// Bottom Left point (-X, -Y)
+    pub const BOTTOM_LEFT: Self = Self(DVec3::new(-1.0, -1.0, 0.0));
 }
 
 impl<T: Aabb + ?Sized> Locate<T> for AabbPoint {
@@ -130,5 +130,53 @@ impl<T: Aabb> Aabb for [T] {
 impl<T: Aabb> Aabb for Vec<T> {
     fn aabb(&self) -> [DVec3; 2] {
         self.as_slice().aabb()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::dvec3;
+
+    use super::{AabbPoint, Locate};
+
+    #[test]
+    fn aabb_point_direction_constants_locate_expected_corners_and_edges() {
+        let bounds = [dvec3(-2.0, -4.0, 0.0), dvec3(6.0, 4.0, 0.0)];
+        assert_eq!(
+            AabbPoint::CENTER.locate(bounds.as_slice()),
+            dvec3(2.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            AabbPoint::LEFT.locate(bounds.as_slice()),
+            dvec3(-2.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            AabbPoint::RIGHT.locate(bounds.as_slice()),
+            dvec3(6.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            AabbPoint::TOP.locate(bounds.as_slice()),
+            dvec3(2.0, 4.0, 0.0)
+        );
+        assert_eq!(
+            AabbPoint::BOTTOM.locate(bounds.as_slice()),
+            dvec3(2.0, -4.0, 0.0)
+        );
+        assert_eq!(
+            AabbPoint::TOP_LEFT.locate(bounds.as_slice()),
+            dvec3(-2.0, 4.0, 0.0)
+        );
+        assert_eq!(
+            AabbPoint::TOP_RIGHT.locate(bounds.as_slice()),
+            dvec3(6.0, 4.0, 0.0)
+        );
+        assert_eq!(
+            AabbPoint::BOTTOM_LEFT.locate(bounds.as_slice()),
+            dvec3(-2.0, -4.0, 0.0)
+        );
+        assert_eq!(
+            AabbPoint::BOTTOM_RIGHT.locate(bounds.as_slice()),
+            dvec3(6.0, -4.0, 0.0)
+        );
     }
 }
