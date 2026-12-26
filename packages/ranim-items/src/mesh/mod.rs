@@ -329,4 +329,92 @@ mod tests {
             expanded
         );
     }
+
+    #[test]
+    fn mstyle_flat_shading_builders_lerp_and_scope_override() {
+        // Default is false.
+        assert!(!MStyle::default().flat_shading);
+        assert!(!MStyle::new().flat_shading);
+        assert!(!MeshItem::empty().style.flat_shading);
+
+        // Builder & setter on MStyle and MStyled.
+        let mut style = MStyle::new().with_flat_shading(true);
+        assert!(style.flat_shading);
+        style.set_flat_shading(false);
+        assert!(!style.flat_shading);
+
+        let mut styled = Sphere::unit().mstyled().with_flat_shading(true);
+        assert!(styled.style.flat_shading);
+        styled.set_flat_shading(false);
+        assert!(!styled.style.flat_shading);
+
+        // Lerp steps at t = 0.5 (same contract as VStyle::fill_rule).
+        let smooth_style = MStyle::new().with_flat_shading(false);
+        let flat_style = MStyle::new().with_flat_shading(true);
+        assert!(!smooth_style.lerp(&flat_style, 0.0).flat_shading);
+        assert!(!smooth_style.lerp(&flat_style, 0.49).flat_shading);
+        assert!(smooth_style.lerp(&flat_style, 0.5).flat_shading);
+        assert!(smooth_style.lerp(&flat_style, 1.0).flat_shading);
+
+        // LowerScope override and sibling restore.
+        let outer = MStyle::new()
+            .with_color(manim::BLUE_C)
+            .with_flat_shading(true);
+        let inner = MStyle::new()
+            .with_color(manim::RED_C)
+            .with_flat_shading(false);
+
+        let mut frame = EvaluatedFrame::new();
+        (
+            Sphere::unit()
+                .with_resolution((4, 4))
+                .with_mstyle(inner.clone()),
+            Sphere::unit().with_resolution((4, 4)),
+        )
+            .with_mstyle(outer.clone())
+            .lower(&mut LowerContext::new(&mut frame, 0, 0));
+
+        let styles = frame.column::<MStyle>();
+        assert_eq!(styles.len(), 2);
+        assert!(!styles[0].1.flat_shading);
+        assert!(styles[1].1.flat_shading);
+        assert_eq!(styles[0].1, inner);
+        assert_eq!(styles[1].1, outer);
+    }
+
+    #[test]
+    fn mesh_and_mesh_item_smooth_normals_helpers() {
+        let points = vec![
+            dvec3(0.0, 0.0, 0.0),
+            dvec3(1.0, 0.0, 0.0),
+            dvec3(0.0, 1.0, 0.0),
+            dvec3(0.0, 0.0, 1.0),
+        ];
+        let indices = vec![0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3];
+        let expected = compute_smooth_normals(&points, &indices);
+
+        let mesh =
+            Mesh::from_indexed_vertices(points.clone(), indices.clone()).with_smooth_normals();
+        assert_eq!(mesh.vertex_normals.as_slice(), expected.as_slice());
+        assert!(
+            mesh.vertex_normals
+                .iter()
+                .all(|n| (n.length() - 1.0).abs() < 1e-12)
+        );
+
+        let mut mesh_mut = Mesh::from_indexed_vertices(points.clone(), indices.clone());
+        mesh_mut.update_smooth_normals();
+        assert_eq!(mesh_mut.vertex_normals.as_slice(), expected.as_slice());
+
+        let item =
+            MeshItem::from_indexed_vertices(points.clone(), indices.clone()).with_smooth_normals();
+        assert_eq!(item.inner.vertex_normals.as_slice(), expected.as_slice());
+
+        let mut item_mut = MeshItem::from_indexed_vertices(points, indices);
+        item_mut.update_smooth_normals();
+        assert_eq!(
+            item_mut.inner.vertex_normals.as_slice(),
+            expected.as_slice()
+        );
+    }
 }

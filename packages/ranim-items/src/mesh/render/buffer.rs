@@ -4,6 +4,30 @@ use ranim_core::components::rgba::Rgba;
 use ranim_core::glam::{Vec2, Vec3};
 use ranim_render::utils::{WgpuContext, WgpuVecBuffer};
 
+/// Bitflag in [`MeshMeta::flags`] forcing per-triangle flat shading (ignoring vertex normals).
+pub const MESH_FLAG_FLAT_SHADING: u32 = 1 << 0;
+
+/// Per-mesh metadata stored in a GPU storage buffer, indexed by `mesh_id`.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct MeshMeta {
+    /// Global scene order, consumed by the fragment depth-order bias.
+    pub order: f32,
+    /// Per-mesh rendering flags (bit 0 = [`MESH_FLAG_FLAT_SHADING`]).
+    pub flags: u32,
+}
+
+impl MeshMeta {
+    /// Encode per-mesh rendering flags into [`MeshMeta::flags`].
+    pub const fn flags_for(flat_shading: bool) -> u32 {
+        if flat_shading {
+            MESH_FLAG_FLAT_SHADING
+        } else {
+            0
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy, Pod, Zeroable)]
 pub struct MeshTransform {
@@ -27,9 +51,9 @@ pub struct MeshItemsBuffer {
 
     /// Per-mesh transform matrices (storage buffer, indexed by mesh_id)
     pub(crate) transforms_buffer: WgpuVecBuffer<MeshTransform>,
-    /// Per-mesh global scene order (storage buffer, indexed by mesh_id),
-    /// consumed by the fragment depth-order bias.
-    pub(crate) orders_buffer: WgpuVecBuffer<f32>,
+    /// Per-mesh metadata (storage buffer, indexed by mesh_id):
+    /// global scene order for fragment depth-order bias and shading flags.
+    pub(crate) mesh_metas_buffer: WgpuVecBuffer<MeshMeta>,
 
     pub(crate) item_count: u32,
     pub(crate) total_vertices: u32,
@@ -62,7 +86,7 @@ impl MeshItemsBuffer {
             vertex_uvs_buffer: WgpuVecBuffer::new(ctx, Some("MeshVertexUvs"), vertex_usage, 1),
             indices_buffer: WgpuVecBuffer::new(ctx, Some("MeshIndices"), index_usage, 1),
             transforms_buffer: WgpuVecBuffer::new(ctx, Some("MeshTransforms"), storage_ro, 1),
-            orders_buffer: WgpuVecBuffer::new(ctx, Some("MeshOrders"), storage_ro, 1),
+            mesh_metas_buffer: WgpuVecBuffer::new(ctx, Some("MeshMetas"), storage_ro, 1),
             item_count: 0,
             total_vertices: 0,
             total_indices: 0,
@@ -98,7 +122,7 @@ impl MeshItemsBuffer {
             .sum();
 
         let mut transforms = Vec::with_capacity(item_count);
-        let mut all_orders = Vec::with_capacity(item_count);
+        let mut mesh_metas = Vec::with_capacity(item_count);
         let mut all_vertices = Vec::with_capacity(total_vertices);
         let mut all_mesh_ids = Vec::with_capacity(total_vertices);
         let mut all_vertex_colors = Vec::with_capacity(total_vertices);
@@ -114,7 +138,10 @@ impl MeshItemsBuffer {
             transforms.push(MeshTransform {
                 transform: transform.to_cols_array_2d(),
             });
-            all_orders.push(order);
+            mesh_metas.push(MeshMeta {
+                order,
+                flags: MeshMeta::flags_for(style.flat_shading),
+            });
 
             all_vertices.extend_from_slice(&mesh.points);
             all_mesh_ids.extend(std::iter::repeat_n(mesh_idx as u32, vc as usize));
@@ -162,7 +189,7 @@ impl MeshItemsBuffer {
 
         // Storage buffers (bind group recreated on realloc)
         let mut any_realloc = self.transforms_buffer.set(ctx, &transforms);
-        any_realloc |= self.orders_buffer.set(ctx, &all_orders);
+        any_realloc |= self.mesh_metas_buffer.set(ctx, &mesh_metas);
 
         if any_realloc || self.render_bind_group.is_none() {
             self.render_bind_group = Some(Self::create_render_bind_group(ctx, self));
@@ -239,7 +266,7 @@ impl MeshItemsBuffer {
                 entries: &[
                     // binding 0: transforms (per-mesh, vertex stage)
                     bgl_storage_entry(0, wgpu::ShaderStages::VERTEX),
-                    // binding 1: orders (per-mesh, fragment stage, depth bias)
+                    // binding 1: mesh_metas (per-mesh, fragment stage: depth order & shading flags)
                     bgl_storage_entry(1, wgpu::ShaderStages::FRAGMENT),
                 ],
             })
@@ -251,7 +278,7 @@ impl MeshItemsBuffer {
             layout: &Self::render_bind_group_layout(ctx),
             entries: &[
                 bg_entry(0, this.transforms_buffer.buffer()),
-                bg_entry(1, this.orders_buffer.buffer()),
+                bg_entry(1, this.mesh_metas_buffer.buffer()),
             ],
         })
     }
