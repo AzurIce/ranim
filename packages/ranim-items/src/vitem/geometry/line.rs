@@ -1,9 +1,7 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use ranim_core::{
     color::{AlphaColor, Srgb},
     glam::DVec3,
+    lower::{Lower, LowerContext},
     traits::{Aabb, ApplyTransform, Discard, Locate, Opacity, StrokeColor, StrokeWidth, With},
 };
 use ranim_macros::Interpolatable;
@@ -111,9 +109,8 @@ impl Opacity for Line {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for Line {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for Line {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }

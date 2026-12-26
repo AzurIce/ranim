@@ -9,7 +9,10 @@
 
 use dyn_clone::DynClone;
 
-use crate::frame::EvaluatedFrame;
+use crate::{
+    frame::EvaluatedFrame,
+    lower::{Lower, LowerContext},
+};
 
 use super::build::{Paramed, PlaybackExt};
 
@@ -54,8 +57,8 @@ pub mod pure;
 pub trait Eval {
     /// Value produced by this evaluator.
     ///
-    /// Playback requires `Clone + Send + Sync + 'static`. Each sample retains
-    /// the complete value, including any containers or placement wrappers.
+    /// Playback requires `Lower + Clone + Send + Sync + 'static`. Each sample
+    /// is lowered into the SoA [`EvaluatedFrame`] columns.
     type Output;
 
     /// Evaluate the segment's content at normalized progress `alpha`.
@@ -110,14 +113,14 @@ pub struct EvalAnim<E>(pub E);
 impl<E> super::build::Unplaced for EvalAnim<E>
 where
     E: Eval + Clone + 'static,
-    E::Output: Clone + Send + Sync + 'static,
+    E::Output: Lower + Clone + Send + Sync + 'static,
 {
 }
 
 impl<E> From<EvalAnim<E>> for super::def_node::AnimDefNode
 where
     E: Eval + Clone + 'static,
-    E::Output: Clone + Send + Sync + 'static,
+    E::Output: Lower + Clone + Send + Sync + 'static,
 {
     fn from(definition: EvalAnim<E>) -> Self {
         Self::leaf(definition)
@@ -126,7 +129,7 @@ where
 impl<E> super::def_node::DynAnimDef for EvalAnim<E>
 where
     E: Eval + Clone + 'static,
-    E::Output: Clone + Send + Sync + 'static,
+    E::Output: Lower + Clone + Send + Sync + 'static,
 {
     fn anim_name(&self) -> &'static str {
         std::any::type_name::<E>()
@@ -136,38 +139,44 @@ where
     }
 }
 
-impl<T: Clone + Send + Sync + 'static> super::build::Unplaced for Static<T> {}
-impl<T: Clone + Send + Sync + 'static> From<Static<T>> for super::def_node::AnimDefNode {
+impl<T: Lower + Clone + Send + Sync + 'static> super::build::Unplaced for Static<T> {}
+impl<T: Lower + Clone + Send + Sync + 'static> From<Static<T>> for super::def_node::AnimDefNode {
     fn from(definition: Static<T>) -> Self {
         Self::leaf(definition)
     }
 }
-impl<T: Clone + Send + Sync + 'static> super::def_node::DynAnimDef for Static<T> {
+impl<T: Lower + Clone + Send + Sync + 'static> super::def_node::DynAnimDef for Static<T> {
     fn build(&self) -> super::node::AnimNode {
         super::node::AnimNode::from_eval(self.clone(), 1.0)
     }
 }
 
-/// Frame insertion state shared by the leaves of one top-level animation.
+/// Frame lowering state shared across leaves and top-level animations within
+/// one frame evaluation, reusing [`LowerContext`]'s scope stack buffer.
 pub(crate) struct OutputContext<'a> {
-    frame: &'a mut EvaluatedFrame,
-    source_id: usize,
-    start_order: usize,
+    ctx: LowerContext<'a>,
+    leaf_counter: u64,
 }
 
 impl<'a> OutputContext<'a> {
     pub(crate) fn new(frame: &'a mut EvaluatedFrame, source_id: usize) -> Self {
-        let start_order = frame.len();
         Self {
-            frame,
-            source_id,
-            start_order,
+            ctx: LowerContext::new(frame, source_id, 0),
+            leaf_counter: 0,
         }
     }
 
-    fn push<T: Send + Sync + 'static>(&mut self, value: T) {
-        let part = self.frame.len() - self.start_order;
-        self.frame.push((self.source_id, part), value);
+    pub(crate) fn begin_source(&mut self, source_id: usize) {
+        self.leaf_counter = 0;
+        self.ctx.set_root(source_id, 0);
+    }
+
+    fn push<T: Lower>(&mut self, value: T) {
+        let root_part = self.leaf_counter;
+        self.leaf_counter += 1;
+        let source_id = self.ctx.source_id();
+        self.ctx.set_root(source_id, root_part);
+        value.lower(&mut self.ctx);
     }
 }
 
@@ -179,7 +188,7 @@ trait CapturedOutput: DynClone + Send + Sync {
     fn write_box(self: Box<Self>, output: &mut OutputContext<'_>);
 }
 
-impl<T: Clone + Send + Sync + 'static> CapturedOutput for T {
+impl<T: Lower + Clone + Send + Sync + 'static> CapturedOutput for T {
     fn write_box(self: Box<Self>, output: &mut OutputContext<'_>) {
         output.push(*self);
     }
@@ -195,8 +204,8 @@ impl DynOutput {
 
 /// The erased visual-leaf protocol held by the runtime tree.
 ///
-/// Ordinary sampling inserts each complete typed output directly. Holds capture
-/// the same raw values and replay them without introducing a container payload.
+/// Ordinary sampling lowers each typed output into [`EvaluatedFrame`]. Holds
+/// capture the raw values and lower them identically on replay.
 pub(super) trait EvalDyn {
     fn eval_frame(&self, alpha: f64, output: &mut OutputContext<'_>);
     fn eval_capture(&self, alpha: f64, output: &mut Vec<DynOutput>);
@@ -210,7 +219,7 @@ pub(super) trait EvalDyn {
 impl<E> EvalDyn for E
 where
     E: Eval,
-    E::Output: Clone + Send + Sync + 'static,
+    E::Output: Lower + Clone + Send + Sync + 'static,
 {
     fn eval_frame(&self, alpha: f64, output: &mut OutputContext<'_>) {
         output.push(self.eval_alpha(alpha));
@@ -265,9 +274,9 @@ impl<T: Clone> Eval for Static<T> {
 }
 
 /// Requirement for [`StaticAnim`].
-pub trait StaticAnimRequirement: Clone + Send + Sync + 'static {}
+pub trait StaticAnimRequirement: Lower + Clone + Send + Sync + 'static {}
 
-impl<T: Clone + Send + Sync + 'static> StaticAnimRequirement for T {}
+impl<T: Lower + Clone + Send + Sync + 'static> StaticAnimRequirement for T {}
 
 /// Convenience methods for zero-duration static animations.
 pub trait StaticAnim: StaticAnimRequirement + Sized {

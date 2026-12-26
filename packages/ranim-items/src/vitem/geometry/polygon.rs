@@ -1,6 +1,3 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use std::f64::consts::{PI, TAU};
 
 use color::{AlphaColor, Srgb};
@@ -9,6 +6,7 @@ use ranim_core::{
     anchor::Aabb,
     color,
     glam::{DVec2, DVec3},
+    lower::{Lower, LowerContext},
     traits::{Alignable, ApplyTransform, FillColor, Opacity, StrokeColor, StrokeWidth, With},
 };
 
@@ -129,10 +127,9 @@ impl From<Square> for VItem {
         Rectangle::from(value).into()
     }
 }
-#[cfg(feature = "render")]
-impl Extract for Square {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for Square {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }
 
@@ -236,10 +233,9 @@ impl From<Rectangle> for VItem {
         Polygon::from(value).into()
     }
 }
-#[cfg(feature = "render")]
-impl Extract for Rectangle {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for Rectangle {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }
 
@@ -342,10 +338,9 @@ impl From<Polygon> for VItem {
         })
     }
 }
-#[cfg(feature = "render")]
-impl Extract for Polygon {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        VItem::from(self.clone()).extract(ctx);
+impl Lower for Polygon {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        VItem::from(self).lower(ctx);
     }
 }
 
@@ -439,9 +434,8 @@ impl From<RegularPolygon> for Polygon {
         })
     }
 }
-#[cfg(feature = "render")]
-impl Extract for RegularPolygon {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        Polygon::from(self.clone()).extract(ctx);
+impl Lower for RegularPolygon {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        Polygon::from(self).lower(ctx);
     }
 }

@@ -2,7 +2,7 @@
 //! no ECS required).
 //!
 //! The spring's state (`x`, `v`) is owned by `Iterative` and advanced by a
-//! closure via semi-implicit Euler; the `Extract` impl projects the state into
+//! closure via semi-implicit Euler; the `Lower` impl projects the state into
 //! a rectangle once per frame, with the displacement carried by a
 //! `Translation` wrapper. Reset is structural — the adapter restores the
 //! stored initial state, so `SceneEvaluator::sample_at` matches forward
@@ -24,13 +24,12 @@ struct SpringState {
     v: f64,
 }
 
-#[cfg(feature = "render")]
-impl ranim::render::extract::Extract for SpringState {
-    fn extract(&self, ctx: &mut ranim::render::extract::ExtractContext<'_>) {
+impl Lower for SpringState {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
         let mut ball = Rectangle::new(0.6, 0.6).transformed(Translation(dvec3(self.x, 0.0, 0.0)));
         ball.set_fill_color(manim::BLUE_C);
         ball.set_stroke_opacity(0.0);
-        ball.extract(ctx);
+        ball.lower(ctx);
     }
 }
 
@@ -58,28 +57,11 @@ fn iterative_spring(r: &mut RanimScene) {
     r.insert_time_mark(sim_secs / 2.0, TimeMark::Capture("preview.png".to_string()));
 }
 
-#[cfg(feature = "render")]
-pub(crate) fn configure_render(app: &mut bevy_app::App) {
-    use ranim::render::extract::ExtractPlugin;
-
-    app.add_plugins(ExtractPlugin::<SpringState>::default());
-}
-
 /// Register the scenes provided by this example.
 pub struct ScenesPlugin;
 
 impl ranim::Plugin for ScenesPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.add_scenes([iterative_spring::scene()]);
-
-        #[cfg(feature = "render")]
-        {
-            use ranim::{items::RanimItemsPlugin, render::RenderSetup};
-
-            app.insert_resource(RenderSetup::new(|render_app| {
-                render_app.add_plugins(RanimItemsPlugin);
-                configure_render(render_app);
-            }));
-        }
     }
 }

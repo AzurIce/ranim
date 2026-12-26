@@ -195,63 +195,65 @@ impl StrokeWidth for VisualVItem {
     }
 }
 
-#[cfg(feature = "render")]
-impl ranim::render::extract::Extract for VisualVItem {
-    fn extract(&self, ctx: &mut ranim::render::extract::ExtractContext<'_>) {
+impl Lower for VisualVItem {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        let vpoints = self.0.vpoints.clone();
         // The VItem itself
-        self.0.extract(ctx);
+        ctx.with_id(0u8, |ctx| self.0.lower(ctx));
 
         // VItem's vpoints as circles
-        self.0.vpoints.get_subpaths().iter().for_each(|subpath| {
-            let subpath_len = subpath.len();
+        vpoints
+            .get_subpaths()
+            .iter()
+            .enumerate()
+            .for_each(|(subpath_idx, subpath)| {
+                let subpath_len = subpath.len();
 
-            subpath.iter().enumerate().for_each(|(idx, p)| {
-                if idx == subpath_len - 1 && !idx.is_multiple_of(2) {
-                    return;
-                }
-                let point = if idx.is_multiple_of(2) {
-                    Circle::new(0.06).with(|circle| {
-                        circle
-                            .set_color(if idx == 0 {
-                                manim::GREEN_C
-                            } else if idx / 2 == (subpath_len - 1) / 2 {
-                                manim::RED_C
-                            } else {
-                                manim::BLUE_C
-                            })
-                            .set_fill_opacity(0.6);
-                    })
-                } else {
-                    Circle::new(0.04).with(|circle| {
-                        circle
-                            .set_color(manim::WHITE)
-                            .set_stroke_opacity(0.8)
-                            .set_fill_opacity(0.4);
-                    })
-                }
-                .transformed(Translation(*p));
-                point.extract(ctx);
+                subpath.iter().enumerate().for_each(|(idx, p)| {
+                    if idx == subpath_len - 1 && !idx.is_multiple_of(2) {
+                        return;
+                    }
+                    let point = if idx.is_multiple_of(2) {
+                        Circle::new(0.06).with(|circle| {
+                            circle
+                                .set_color(if idx == 0 {
+                                    manim::GREEN_C
+                                } else if idx / 2 == (subpath_len - 1) / 2 {
+                                    manim::RED_C
+                                } else {
+                                    manim::BLUE_C
+                                })
+                                .set_fill_opacity(0.6);
+                        })
+                    } else {
+                        Circle::new(0.04).with(|circle| {
+                            circle
+                                .set_color(manim::WHITE)
+                                .set_stroke_opacity(0.8)
+                                .set_fill_opacity(0.4);
+                        })
+                    }
+                    .transformed(Translation(*p));
+                    ctx.with_id((1u8, subpath_idx, idx), |ctx| point.lower(ctx));
+                });
             });
-        });
         // lines between VItem's vpoints
-        self.0
-            .vpoints
+        vpoints
             .iter()
             .step_by(2)
-            .zip(self.0.vpoints.iter().skip(1).step_by(2))
-            .zip(self.0.vpoints.iter().skip(2).step_by(2))
-            .for_each(|((p0, p1), p2)| {
+            .zip(vpoints.iter().skip(1).step_by(2))
+            .zip(vpoints.iter().skip(2).step_by(2))
+            .enumerate()
+            .for_each(|(seg_idx, ((p0, p1), p2))| {
                 if p0 != p1 {
-                    VItem::from_vpoints(vec![*p0, (p0 + p1) / 2.0, *p1])
-                        .with(|x| {
-                            x.set_stroke_width(DEFAULT_STROKE_WIDTH * 0.75);
-                        })
-                        .extract(ctx);
-                    VItem::from_vpoints(vec![*p1, (p1 + p2) / 2.0, *p2])
-                        .with(|x| {
-                            x.set_stroke_width(DEFAULT_STROKE_WIDTH * 0.75);
-                        })
-                        .extract(ctx);
+                    let first = VItem::from_vpoints(vec![*p0, (p0 + p1) / 2.0, *p1]).with(|x| {
+                        x.set_stroke_width(DEFAULT_STROKE_WIDTH * 0.75);
+                    });
+                    ctx.with_id((2u8, seg_idx, 0u8), |ctx| first.lower(ctx));
+                    let second = VItem::from_vpoints(vec![*p1, (p1 + p2) / 2.0, *p2]).with(|x| {
+                        x.set_stroke_width(DEFAULT_STROKE_WIDTH * 0.75);
+                    });
+                    ctx.with_id((2u8, seg_idx, 1u8), |ctx| second.lower(ctx));
                 }
             });
     }
@@ -263,31 +265,11 @@ impl Empty for VisualVItem {
     }
 }
 
-#[cfg(feature = "render")]
-pub(crate) fn configure_render(app: &mut bevy_app::App) {
-    use ranim::render::extract::ExtractPlugin;
-
-    app.add_plugins((
-        ExtractPlugin::<VisualVItem>::default(),
-        ExtractPlugin::<Vec<VisualVItem>>::default(),
-    ));
-}
-
 /// Register the scenes provided by this example.
 pub struct ScenesPlugin;
 
 impl ranim::Plugin for ScenesPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.add_scenes([ranim_text::scene(), hello_ranim::scene()]);
-
-        #[cfg(feature = "render")]
-        {
-            use ranim::{items::RanimItemsPlugin, render::RenderSetup};
-
-            app.insert_resource(RenderSetup::new(|render_app| {
-                render_app.add_plugins(RanimItemsPlugin);
-                configure_render(render_app);
-            }));
-        }
     }
 }

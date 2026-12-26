@@ -1,6 +1,3 @@
-#[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
-
 use std::{
     collections::HashMap,
     io::Write,
@@ -29,6 +26,7 @@ use ranim_core::{
     color::{self, palette::css},
     components::{VecResizeTrait, width::Width},
     glam,
+    lower::{Lower, LowerContext},
     traits::{
         Alignable, ApplyTransform, FillColor, Interpolatable, Opacity, StrokeColor, StrokeWidth,
         With,
@@ -478,12 +476,9 @@ impl From<TypstText> for Vec<VItem> {
     }
 }
 
-#[cfg(feature = "render")]
-impl Extract for TypstText {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        for item in self.vitems() {
-            item.extract(ctx);
-        }
+impl Lower for TypstText {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        self.vitems.lower(ctx);
     }
 }
 

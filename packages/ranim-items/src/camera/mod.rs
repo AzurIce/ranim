@@ -8,6 +8,7 @@ pub use render::CameraFramePlugin;
 use ranim_core::glam::{self, DMat4, DVec3, dvec2};
 
 use ranim_core::{
+    lower::{Lower, LowerContext},
     prelude::{Alignable, Interpolatable},
     traits::ApplyTransform,
 };
@@ -78,6 +79,12 @@ impl<G: Into<glam::DAffine3>> ApplyTransform<G> for CameraFrame {
         self.up = transform.transform_vector3(self.up).normalize();
         self.facing = transform.transform_vector3(self.facing).normalize();
         self
+    }
+}
+
+impl Lower for CameraFrame {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        ctx.emit_leaf(self);
     }
 }
 

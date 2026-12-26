@@ -1,7 +1,7 @@
 //! Camera orbit parameters and their prepared execution data.
 
 use ranim_core::{
-    animation::{AnimRecipe, AnimWriteBack, eval::Eval, node::AnimNode},
+    animation::{AnimWriteBack, EvalRecipe, eval::Eval},
     glam::DVec3,
 };
 use ranim_items::camera::CameraFrame;
@@ -32,7 +32,9 @@ pub struct OrbitEval {
     angle: f64,
 }
 
-impl Orbit {
+impl EvalRecipe<CameraFrame> for Orbit {
+    type Eval = OrbitEval;
+
     fn prepare(&self, input: &CameraFrame) -> OrbitEval {
         let offset = input.pos - self.target;
         let distance = offset.length();
@@ -52,15 +54,9 @@ impl Orbit {
     }
 }
 
-impl AnimRecipe<CameraFrame> for Orbit {
-    fn build(&self, input: &CameraFrame) -> AnimNode {
-        AnimNode::from_eval(self.prepare(input), 1.0)
-    }
-}
-
 impl AnimWriteBack<CameraFrame> for Orbit {
     fn end_value(&self, input: &CameraFrame) -> CameraFrame {
-        self.prepare(input).eval_alpha(1.0)
+        EvalRecipe::prepare(self, input).eval_alpha(1.0)
     }
 }
 

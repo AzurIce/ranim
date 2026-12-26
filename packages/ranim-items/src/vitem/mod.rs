@@ -8,7 +8,7 @@
 //!
 //! So the normal way to use a [`VItem`] is to make sure that all points are in the same plane, at this time the **projection** is equivalent to the VItem itself. Or you may break this, and let ranim renders the **projection** of it.
 #[cfg(feature = "render")]
-use ranim_render::extract::{Extract, ExtractContext};
+use ranim_render::extract::ExtractComponent;
 
 /// Geometry items
 pub mod geometry;
@@ -48,6 +48,7 @@ use ranim_core::{color, glam};
 
 use ranim_core::{
     components::{PointVec, VecResizeTrait, rgba::Rgba, vpoint::VPointVec, width::Width},
+    lower::{Lower, LowerContext},
     prelude::{Alignable, Empty, FillColor, Opacity, Partial, StrokeWidth},
     traits::{ApplyTransform, PointsFunc, StrokeColor},
 };
@@ -257,6 +258,12 @@ impl VItem {
     }
 }
 
+impl Lower for VItem {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        ctx.emit_leaf(self);
+    }
+}
+
 #[cfg(feature = "render")]
 impl From<VItem> for render::RenderVItem {
     fn from(value: VItem) -> Self {
@@ -264,7 +271,6 @@ impl From<VItem> for render::RenderVItem {
             normal: value.normal.map(|n| n.as_vec3()),
             fill_rule: value.fill_rule,
             points: value.get_render_points(),
-            transform: glam::Mat4::IDENTITY,
             fill_rgbas: value.fill_rgbas.iter().cloned().collect(),
             stroke_rgbas: value.stroke_rgbas.iter().cloned().collect(),
             stroke_widths: value.stroke_widths.iter().cloned().collect(),
@@ -274,14 +280,11 @@ impl From<VItem> for render::RenderVItem {
 }
 
 #[cfg(feature = "render")]
-impl Extract for VItem {
-    fn extract(&self, ctx: &mut ExtractContext<'_>) {
-        let mut value = render::RenderVItem::from(self.clone());
-        value.transform = glam::DMat4::from(ctx.transform()).as_mat4() * value.transform;
-        let mut entity = ctx.entity::<render::RenderVItem>();
-        if entity.get::<render::RenderVItem>() != Some(&value) {
-            entity.insert(value);
-        }
+impl ExtractComponent for VItem {
+    type Target = render::RenderVItem;
+
+    fn extract(&self) -> Self::Target {
+        render::RenderVItem::from(self.clone())
     }
 }
 

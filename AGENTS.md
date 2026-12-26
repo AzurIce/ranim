@@ -3,7 +3,7 @@
 ## Lints
 
 **Run all Rust tooling inside the Nix development shell.** The flake pins its
-Rust to the exact nightly CI uses (`nightly-2026-10-01`, see
+Rust to the exact nightly CI uses (`nightly-2026-12-01`, see
 `.github/workflows/build.yml`); an arbitrary host cargo has a different lint
 set and will disagree with CI.
 
