@@ -35,16 +35,51 @@ pub mod sound;
 ///
 /// Recipes determine their node's default timing and may produce visual, audio,
 /// or composite content. Neither the input nor the recipe is consumed by build.
+///
+/// Leaf recipes that prepare a single concrete [`eval::Eval`] should implement
+/// [`EvalRecipe<T>`] instead; the blanket implementation below bridges them to
+/// [`AnimRecipe<T>`] at the type-erasure boundary.
 pub trait AnimRecipe<T> {
     /// Construct an independent execution instance from this definition.
     fn build(&self, input: &T) -> AnimNode;
 }
 
+/// A leaf recipe that prepares a concrete [`eval::Eval`] from an input snapshot
+/// without erasing its output type or imposing frame-lowering bounds.
+///
+/// Any `R: EvalRecipe<T>` automatically implements [`AnimRecipe<T>`] whenever
+/// its prepared evaluator is `'static` and its output satisfies
+/// [`Lower`](crate::lower::Lower) + `Clone + Send + Sync + 'static`.
+pub trait EvalRecipe<T> {
+    /// Concrete evaluator produced by this recipe.
+    type Eval: eval::Eval;
+
+    /// Prepare an evaluator from an input snapshot without consuming either.
+    fn prepare(&self, input: &T) -> Self::Eval;
+
+    /// Default local playback duration, in seconds.
+    fn duration_secs(&self) -> f64 {
+        1.0
+    }
+}
+
+impl<T, R> AnimRecipe<T> for R
+where
+    R: EvalRecipe<T>,
+    R::Eval: 'static,
+    <R::Eval as eval::Eval>::Output: crate::lower::Lower + Clone + Send + Sync + 'static,
+{
+    fn build(&self, input: &T) -> AnimNode {
+        AnimNode::from_eval(self.prepare(input), self.duration_secs())
+    }
+}
+
 /// A recipe that explicitly supports writing its terminal state back to its input.
 ///
-/// This capability is independent of runtime output types: only recipes that
-/// implement it may be passed to [`ItemAnimExt::anim_mut`](def_node::ItemAnimExt::anim_mut).
-pub trait AnimWriteBack<T>: AnimRecipe<T> {
+/// This capability is independent of runtime output types and frame-lowering
+/// bounds: only recipes that implement it (together with [`AnimRecipe<T>`])
+/// may be passed to [`ItemAnimExt::anim_mut`](def_node::ItemAnimExt::anim_mut).
+pub trait AnimWriteBack<T> {
     /// Compute the terminal input state, independent of outer playback overrides.
     fn end_value(&self, input: &T) -> T;
 }

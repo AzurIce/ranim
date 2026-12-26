@@ -1,9 +1,8 @@
 //! Rotation parameters, bound to an input through `ItemAnimExt`.
 
 use ranim_core::{
-    animation::{AnimRecipe, AnimWriteBack, eval::Eval, node::AnimNode},
+    animation::{AnimWriteBack, EvalRecipe, eval::Eval},
     glam::DVec3,
-    lower::Lower,
     traits::{
         AabbPoint, Locate,
         transform::{RotateTransform, ShiftTransformExt},
@@ -51,11 +50,10 @@ pub struct RotateEval<T> {
     point: Option<DVec3>,
 }
 
-impl<A> Rotate<A> {
-    fn prepare<T: RotatingRequirement>(&self, input: &T) -> RotateEval<T>
-    where
-        A: Locate<T>,
-    {
+impl<T: RotatingRequirement, A: Locate<T>> EvalRecipe<T> for Rotate<A> {
+    type Eval = RotateEval<T>;
+
+    fn prepare(&self, input: &T) -> RotateEval<T> {
         RotateEval {
             src: input.clone(),
             angle: self.angle,
@@ -65,19 +63,9 @@ impl<A> Rotate<A> {
     }
 }
 
-impl<T: RotatingRequirement + Lower + Send + Sync + 'static, A: Locate<T>> AnimRecipe<T>
-    for Rotate<A>
-{
-    fn build(&self, input: &T) -> AnimNode {
-        AnimNode::from_eval(self.prepare(input), 1.0)
-    }
-}
-
-impl<T: RotatingRequirement + Lower + Send + Sync + 'static, A: Locate<T>> AnimWriteBack<T>
-    for Rotate<A>
-{
+impl<T: RotatingRequirement, A: Locate<T>> AnimWriteBack<T> for Rotate<A> {
     fn end_value(&self, input: &T) -> T {
-        self.prepare(input).eval_alpha(1.0)
+        EvalRecipe::prepare(self, input).eval_alpha(1.0)
     }
 }
 

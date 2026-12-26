@@ -67,7 +67,7 @@ pub mod prelude {
         pure::Pure,
     };
     pub use crate::animation::sound::Sound;
-    pub use crate::animation::{AnimRecipe, AnimWriteBack};
+    pub use crate::animation::{AnimRecipe, AnimWriteBack, EvalRecipe};
     pub use crate::audio::{AudioClip, AudioTrack};
     pub use crate::lower::{LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform};
     pub use crate::transformed::{Transformed, TransformedExt};

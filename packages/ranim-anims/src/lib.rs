@@ -1,9 +1,11 @@
 //! Built-in animation operation parameters.
 //!
 //! `item.anim(params)` retains an owned input; `anim_ref` clones without
-//! changing it, and `anim_mut` also writes the terminal state back. Parameters
-//! implement `AnimRecipe<T>`; prepared evaluators implement `Eval` separately.
-//! Write-back operations additionally implement `AnimWriteBack<T>`.
+//! changing it, and `anim_mut` also writes the terminal state back. Leaf
+//! parameters implement `EvalRecipe<T>` (automatically bridging to
+//! `AnimRecipe<T>` at the frame-lowering boundary); prepared evaluators
+//! implement `Eval` separately. Write-back operations additionally implement
+//! `AnimWriteBack<T>`.
 //!
 //! ```
 //! use ranim_core::prelude::*;
@@ -159,5 +161,31 @@ mod tests {
             scene.definition().definitions()[0].anim_name(),
             std::any::type_name::<FadeIn>()
         );
+    }
+
+    #[test]
+    fn eval_recipe_and_write_back_require_no_lower_or_send_sync() {
+        use std::rc::Rc;
+
+        // Intentionally neither `Lower` nor `Send`/`Sync`.
+        #[derive(Clone)]
+        struct LocalOnly(Rc<f64>);
+
+        impl Opacity for LocalOnly {
+            fn set_opacity(&mut self, opacity: f32) -> &mut Self {
+                self.0 = Rc::new(f64::from(opacity));
+                self
+            }
+        }
+        impl Interpolatable for LocalOnly {
+            fn lerp(&self, target: &Self, alpha: f64) -> Self {
+                Self(Rc::new(*self.0 + (*target.0 - *self.0) * alpha))
+            }
+        }
+
+        let input = LocalOnly(Rc::new(0.8));
+        let eval = FadeIn.prepare(&input);
+        assert!((*eval.eval_alpha(0.5).0 - 0.4).abs() < 1e-9);
+        assert_eq!(*FadeOut.end_value(&input).0, 0.0);
     }
 }

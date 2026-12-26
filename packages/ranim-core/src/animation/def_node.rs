@@ -96,7 +96,7 @@ pub trait ItemAnimExt: Sized {
     /// let mut input = 1.0;
     /// let _ = input.anim_mut(Recipe);
     /// ```
-    fn anim_mut<R: AnimWriteBack<Self>>(&mut self, recipe: R) -> AnimDef<Self, R>
+    fn anim_mut<R: AnimRecipe<Self> + AnimWriteBack<Self>>(&mut self, recipe: R) -> AnimDef<Self, R>
     where
         Self: Clone,
     {
