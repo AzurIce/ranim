@@ -682,6 +682,8 @@ mod tests {
 
     #[test]
     fn render_update_runs_extraction_before_preparation_and_graph() {
+        use crate::extract::ExtractPhase;
+
         #[derive(Resource, Default)]
         struct ExecutionLog(Vec<&'static str>);
 
@@ -692,9 +694,18 @@ mod tests {
         app.add_systems(First, |mut log: ResMut<ExecutionLog>| {
             log.0.push("first");
         });
-        app.add_systems(RenderSchedule::Extract, |mut log: ResMut<ExecutionLog>| {
-            log.0.push("extract");
-        });
+        // Register extract phases in reverse order to verify the chain constraint.
+        app.add_systems(
+            RenderSchedule::Extract,
+            (
+                (|mut log: ResMut<ExecutionLog>| log.0.push("post_extract"))
+                    .in_set(ExtractPhase::PostExtract),
+                (|mut log: ResMut<ExecutionLog>| log.0.push("extract_components"))
+                    .in_set(ExtractPhase::ExtractComponents),
+                (|mut log: ResMut<ExecutionLog>| log.0.push("sync_entities"))
+                    .in_set(ExtractPhase::SyncEntities),
+            ),
+        );
         app.add_systems(RenderSchedule::Prepare, |mut log: ResMut<ExecutionLog>| {
             log.0.push("prepare");
         });
@@ -709,7 +720,15 @@ mod tests {
         app.update();
         assert_eq!(
             app.world().resource::<ExecutionLog>().0,
-            ["first", "extract", "prepare", "graph"].repeat(2)
+            [
+                "first",
+                "sync_entities",
+                "extract_components",
+                "post_extract",
+                "prepare",
+                "graph",
+            ]
+            .repeat(2)
         );
     }
 

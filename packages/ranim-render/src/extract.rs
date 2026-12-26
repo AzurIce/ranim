@@ -1,6 +1,6 @@
-//! Two-phase extraction from SoA [`EvaluatedFrame`] into the render world.
+//! Three-phase extraction from SoA [`EvaluatedFrame`] into the render world.
 //!
-//! Extraction runs in two strictly ordered phases inside [`RenderSchedule::Extract`]:
+//! Extraction runs in three strictly ordered phases inside [`RenderSchedule::Extract`]:
 //!
 //! 1. [`ExtractPhase::SyncEntities`] ([`sync_frame_entities`]): reconciles the
 //!    shared [`FrameEntities`] table and [`SceneOrder`] against
@@ -11,6 +11,9 @@
 //!    [`Entity`] in [`FrameEntities`], updates `C::Target` only when changed
 //!    (preserving Bevy's `Changed<C::Target>` tracking), and removes stale
 //!    `C::Target` components from surviving entities that left column `C`.
+//! 3. [`ExtractPhase::PostExtract`]: generic post-processing stage that runs
+//!    strictly after all [`ExtractPhase::ExtractComponents`] systems and before
+//!    [`RenderSchedule::Prepare`].
 
 use std::{
     collections::{HashMap, HashSet},
@@ -38,6 +41,9 @@ pub enum ExtractPhase {
     SyncEntities,
     /// Synchronize individual component columns onto the shared render entities.
     ExtractComponents,
+    /// Post-process extracted render-world components after all columns have
+    /// been synchronized and before [`RenderSchedule::Prepare`] runs.
+    PostExtract,
 }
 
 /// Shared mapping from logical [`FrameItemId`] to persistent render-world [`Entity`].
@@ -79,7 +85,12 @@ impl Plugin for FrameEntitiesPlugin {
         app.init_resource::<FrameEntities>()
             .configure_sets(
                 RenderSchedule::Extract,
-                (ExtractPhase::SyncEntities, ExtractPhase::ExtractComponents).chain(),
+                (
+                    ExtractPhase::SyncEntities,
+                    ExtractPhase::ExtractComponents,
+                    ExtractPhase::PostExtract,
+                )
+                    .chain(),
             )
             .add_systems(
                 RenderSchedule::Extract,

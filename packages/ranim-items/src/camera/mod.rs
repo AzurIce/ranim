@@ -4,6 +4,8 @@
 mod render;
 #[cfg(feature = "render")]
 pub use render::CameraFramePlugin;
+#[cfg(feature = "render")]
+pub(crate) use render::effective_camera;
 
 use ranim_core::glam::{self, DMat4, DVec3, dvec2};
 
