@@ -1,28 +1,23 @@
 use ranim_core::{
     anchor::Aabb,
-    color::{AlphaColor, Srgb},
     glam::{DAffine3, DVec3},
     lower::{Lower, LowerContext},
-    traits::{ApplyTransform, Discard, FillColor, Opacity, StrokeColor, StrokeWidth, With},
+    traits::{Alignable, ApplyTransform},
     utils::bezier::PathBuilder,
 };
 
 use crate::vitem::{
-    DEFAULT_STROKE_WIDTH, VItem,
+    VPath,
     geometry::{Polygon, Rectangle, Square},
 };
 
 /// A general affine parallelogram in local coordinates.
-#[derive(Debug, Clone, ranim_macros::Interpolatable)]
-#[allow(missing_docs)]
+#[derive(Debug, Clone, PartialEq, ranim_macros::Interpolatable)]
 pub struct Parallelogram {
     /// Local origin.
     pub origin: DVec3,
     /// Local edge vectors.
     pub axes: (DVec3, DVec3),
-    pub stroke_rgba: AlphaColor<Srgb>,
-    pub stroke_width: f32,
-    pub fill_rgba: AlphaColor<Srgb>,
 }
 
 impl Parallelogram {
@@ -30,16 +25,12 @@ impl Parallelogram {
     pub fn new(axes: (DVec3, DVec3)) -> Self {
         Self::from_origin_and_axes(DVec3::ZERO, axes)
     }
+
     /// Creates a parallelogram with an explicit local origin and edge vectors.
     pub fn from_origin_and_axes(origin: DVec3, axes: (DVec3, DVec3)) -> Self {
-        Self {
-            origin,
-            axes,
-            stroke_rgba: AlphaColor::WHITE,
-            stroke_width: DEFAULT_STROKE_WIDTH,
-            fill_rgba: AlphaColor::TRANSPARENT,
-        }
+        Self { origin, axes }
     }
+
     /// Returns the four vertices in winding order.
     pub fn vertices(&self) -> [DVec3; 4] {
         let (u, v) = self.axes;
@@ -51,11 +42,20 @@ impl Parallelogram {
         ]
     }
 }
+
 impl Aabb for Parallelogram {
     fn aabb(&self) -> Option<[DVec3; 2]> {
         self.vertices().aabb()
     }
 }
+
+impl Alignable for Parallelogram {
+    fn is_aligned(&self, _other: &Self) -> bool {
+        true
+    }
+    fn align_with(&mut self, _other: &mut Self) {}
+}
+
 impl<G: Into<DAffine3>> ApplyTransform<G> for Parallelogram {
     fn apply(&mut self, transform: G) -> &mut Self {
         let t = transform.into();
@@ -65,37 +65,6 @@ impl<G: Into<DAffine3>> ApplyTransform<G> for Parallelogram {
         self
     }
 }
-impl StrokeColor for Parallelogram {
-    fn stroke_color(&self) -> AlphaColor<Srgb> {
-        self.stroke_rgba
-    }
-    fn set_stroke_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self
-    }
-    fn set_stroke_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.stroke_rgba = color;
-        self
-    }
-}
-impl FillColor for Parallelogram {
-    fn fill_color(&self) -> AlphaColor<Srgb> {
-        self.fill_rgba
-    }
-    fn set_fill_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.fill_rgba = self.fill_rgba.with_alpha(opacity);
-        self
-    }
-    fn set_fill_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.fill_rgba = color;
-        self
-    }
-}
-impl Opacity for Parallelogram {
-    fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.set_stroke_opacity(opacity).set_fill_opacity(opacity)
-    }
-}
 
 impl From<Rectangle> for Parallelogram {
     fn from(value: Rectangle) -> Self {
@@ -103,37 +72,26 @@ impl From<Rectangle> for Parallelogram {
         Self {
             origin: DVec3::new(-w / 2.0, -h / 2.0, 0.0),
             axes: (DVec3::X * w, DVec3::Y * h),
-            stroke_rgba: value.stroke_rgba,
-            stroke_width: value.stroke_width,
-            fill_rgba: value.fill_rgba,
         }
     }
 }
+
 impl From<Square> for Parallelogram {
     fn from(value: Square) -> Self {
         Parallelogram::from(Rectangle::from(value))
     }
 }
+
 impl From<Parallelogram> for Polygon {
     fn from(value: Parallelogram) -> Self {
-        let p = value.vertices();
-        Polygon::new(p.to_vec()).with(|x| {
-            x.set_stroke_color(value.stroke_rgba)
-                .set_fill_color(value.fill_rgba);
-            x.stroke_width = value.stroke_width;
-        })
+        Polygon::new(value.vertices().to_vec())
     }
 }
-impl From<Parallelogram> for VItem {
+
+impl From<Parallelogram> for VPath {
     fn from(value: Parallelogram) -> Self {
-        let (origin, (u, v), stroke_rgba, stroke_width, fill_rgba) = (
-            value.origin,
-            value.axes,
-            value.stroke_rgba,
-            value.stroke_width,
-            value.fill_rgba,
-        );
-        VItem::from_vpoints(
+        let (origin, (u, v)) = (value.origin, value.axes);
+        VPath::from_vpoints(
             PathBuilder::new()
                 .move_to(origin)
                 .line_to(origin + u)
@@ -141,18 +99,13 @@ impl From<Parallelogram> for VItem {
                 .line_to(origin + v)
                 .close_path()
                 .vpoints()
-                .into(),
+                .to_vec(),
         )
-        .with(|item| {
-            item.set_fill_color(fill_rgba)
-                .set_stroke_color(stroke_rgba)
-                .set_stroke_width(stroke_width)
-                .discard()
-        })
     }
 }
+
 impl Lower for Parallelogram {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        VItem::from(self).lower(ctx);
+        VPath::from(self).lower(ctx);
     }
 }

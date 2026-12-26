@@ -1,16 +1,30 @@
-# `VItem`
+# `VItem`（`VPath` + `VStyled<T>`）
 
-`ranim_items::vitem::VItem` 是矢量族的核心通用表示，任何几何原语都可以通过 `VItem::from(shape)` 转换为它。
+矢量族将纯几何路径与样式解耦：`VPath` 仅存二次贝塞尔点列，`VStyle` 持有样式并作为 `LowerScope` 修改器由 `VStyled<T>` 附加到任意原语、路径或容器上。`ranim_items::vitem::VItem` 是 `VStyled<VPath>` 的类型别名，任何几何原语或 `VStyled<Shape>` 都可以通过 `VItem::from(...)` 转换为它：
 
 ```rust
-pub struct VItem {
-    pub normal: Option<DVec3>,        // 局部投影平面法向；None 时渲染期自动推导
-    pub vpoints: VPointVec,           // 二次贝塞尔控制点列
-    pub stroke_widths: PointVec<Width>,
-    pub stroke_rgbas: PointVec<Rgba>,
-    pub fill_rgbas: PointVec<Rgba>,
+pub struct VPath {
+    pub vpoints: VPointVec, // 二次贝塞尔控制点列
 }
+
+pub struct VStyle {
+    pub normal: Option<DVec3>,               // 局部投影平面法向；None 时渲染期自动推导
+    pub fill_rule: FillRule,                 // NonZero（默认）/ EvenOdd
+    pub stroke_width_unit: StrokeWidthUnit,  // World（默认）/ Pixels
+    pub stroke_widths: PointVec<Width>,      // SmallVec<[Width; 1]>：单值栈上内联，多值逐锚点
+    pub stroke_rgbas: PointVec<Rgba>,        // SmallVec<[Rgba; 1]>
+    pub fill_rgbas: PointVec<Rgba>,          // SmallVec<[Rgba; 1]>
+}
+
+pub struct VStyled<T> {
+    pub inner: T,
+    pub style: VStyle,
+}
+
+pub type VItem = VStyled<VPath>;
 ```
+
+`VStyled<T>` 与 `Transformed<T, G>` 一致，**不实现 `Deref` / `DerefMut`**——通过 `.inner` / `.style` 显式访问内部几何与样式，并可对任意 `T` 调用 `.vstyled()` / `.with_vstyle(style)` 进行包裹（容器级包裹会自动把 `VStyle` 透传到全部子叶，内层 `VStyled` 整块覆盖外层并在兄弟分支恢复）。
 
 ## 1. 二次贝塞尔点列与 `PathBuilder`
 
@@ -41,12 +55,13 @@ let shape = VItem::from_vpoints(builder.vpoints().to_vec()).with(|v| {
 });
 ```
 
-样式数组（`stroke_widths`、`stroke_rgbas`、`fill_rgbas`）按**曲线段**对齐（长度为 `(vpoints.len() / 2)` 向上取整，默认描边宽度 `DEFAULT_STROKE_WIDTH = 0.02`、白色描边、透明填充），因此可为同一条路径的不同段赋予渐变颜色或可变线宽。
+样式通道（`stroke_widths`、`stroke_rgbas`、`fill_rgbas`）底层均为 `PointVec<T>(SmallVec<[T; 1]>)`：单一颜色或线宽（`len == 1`，默认描边宽度 `DEFAULT_STROKE_WIDTH = 0.02`、白色描边、透明填充）直接栈上内联零堆分配；需要渐变色或可变线宽时再存入多元素逐锚点数组，渲染时自动按段数（`vpoints.len().div_ceil(2)`）展开。
 
 常用固有方法：
+- `vpoints()` / `vpoints_mut()`：借用底层 `VPointVec`；
 - `close()`：若首尾未闭合，追加直线段闭合路径；
 - `put_start_and_end_on(start, end)`：通过旋转与缩放将路径首尾精确对齐到给定的两个三维点；
-- `with_normal(n)` / `set_normal(Some(n))`：显式覆盖局部投影平面法向；
+- `with_normal(n)` / `set_normal(n)`：显式覆盖局部投影平面法向；
 - `shrink()`：将所有控制点坍缩到包围盒中心。
 
 ## 2. 平面法向约定

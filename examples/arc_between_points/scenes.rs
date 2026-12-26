@@ -36,12 +36,10 @@ fn arc_between_points(r: &mut RanimScene) {
             );
             let vec = DMat2::from_angle(std::f64::consts::PI * 2.0 / ntan as f64 * j as f64)
                 * dvec2(rad, 0.0);
-            ArcBetweenPoints::new(center.extend(0.0), (center + vec).extend(0.0), angle).with(
-                |arc| {
-                    arc.stroke_width = width as f32;
-                    arc.set_stroke_color(color);
-                },
-            )
+            ArcBetweenPoints::new(center.extend(0.0), (center + vec).extend(0.0), angle)
+                .vstyled()
+                .with_stroke_width(width as f32)
+                .with_stroke_color(color)
         })
         .collect::<Vec<_>>();
     let total_secs = 3.0;

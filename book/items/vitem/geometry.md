@@ -1,6 +1,6 @@
 # 几何原语与锚点
 
-`ranim_items::vitem::geometry` 提供 10 种常用平面几何类型与专用语义锚点。所有类型字段公开、开销极小，既能直接作为帧输出交由默认 `VItemPlugin` 渲染，也能随时通过 `VItem::from(shape)` 展开为通用贝塞尔路径。
+`ranim_items::vitem::geometry` 提供 11 种纯几何平面形状类型与专用语义锚点。所有原语均不携带样式字段，既能直接作为帧输出以默认样式渲染，也能通过 `.vstyled()` 附加样式（支持同类型 `Morph`），或随时通过 `VPath::from(shape)` / `VItem::from(...)` 展开为通用贝塞尔路径。
 
 ## 1. 几何原语一览表
 
@@ -15,13 +15,13 @@
 | **`EllipticArc`** | `EllipticArc::new(start_angle, angle, radius)` | 原点中心，从 `start_angle` 扫过 `angle` 的椭圆弧 | 无（用 `Transformed` 定位） | `EllipticArc → VItem` |
 | **`Square`** | `Square::new(size)` | 原点中心，边长 `size`；`sq.scale(k)` 缩放固有边长 | 无（用 `Transformed` 定位） | `Square → Rectangle / RegularPolygon / Parallelogram / Polygon → VItem` |
 | **`Rectangle`** | `Rectangle::new(width, height)` | 原点中心；`width()` / `height()`，`rect.scale_axes(dvec2(sx, sy))` 编辑固有宽高 | 无（用 `Transformed` 定位） | `Rectangle → Parallelogram / Polygon → VItem` |
-| **`RegularPolygon`** | `RegularPolygon::new(sides, radius)` | 原点中心，外接圆半径 `radius`（`sides >= 3`）；`points()` / `outer_circle()` / `inner_circle()` | 无（用 `Transformed` 定位） | `RegularPolygon → Polygon`（再 `→ VItem`） |
+| **`RegularPolygon`** | `RegularPolygon::new(sides, radius)` | 原点中心，外接圆半径 `radius`（`sides >= 3`）；`points()` / `outer_circle()` / `inner_circle()` | 无（用 `Transformed` 定位） | `RegularPolygon → Polygon / VPath / VItem` |
 | **`Parallelogram`** | `Parallelogram::new((u, v))`<br/>`from_origin_and_axes(origin, (u, v))` | 顶点依次为 `origin`、`+u`、`+u+v`、`+v`；`vertices()` | **`DAffine3`**（支持任意平移、旋转、非均匀缩放与剪切） | `Parallelogram → Polygon / VItem` |
 | **`Polygon`** | `Polygon::new(points)` | 任意顶点数（`>= 3`）闭合多边形；自动按顶点长度补齐对齐（`Alignable`） | **`DAffine3`** | `Polygon → VItem` |
 | **`Line`** | `Line::new(start, end)` | 两端点线段，附加两端外延/内缩量 `pub extrude: [f64; 2]`；`invert()` / `points_with_extrude()` | **`DAffine3`**（自动按方向拉伸率同步缩放 `extrude`） | `Line → VItem` |
 
 > [!TIP]
-> 除 `Arc`、`ArcBetweenPoints`、`EllipticArc`、`Line` 这四类纯线条原语只实现 `StrokeColor` 外，其余闭合形状均同时实现 `FillColor` 与 `StrokeColor`（因而可直接调用 `.set_color(...)` 同时设置描边与填充色；注意闭合原语默认 `fill_rgba` 为透明，需要填充时调用 `.set_fill_color(color)` 或 `.set_fill_opacity(alpha)`）。
+> 全部 11 个矢量原语均已实现 `Alignable` 与 `From<Shape> for VPath` / `VItem`（以及 `From<VStyled<Shape>> for VItem`）。需要修改颜色、透明度或线宽时，使用 prelude 中的 `.vstyled()`（或 `.with_vstyle(style)`）包装，例如 `Circle::new(1.0).vstyled().with_fill_color(manim::BLUE_C).with_stroke_width(0.04)`；且 `.vstyled()` 与 `.transformed(...)` 的嵌套顺序完全等价。
 
 ## 2. 语义锚点（`Locate<T>`）
 

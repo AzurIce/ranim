@@ -1,20 +1,19 @@
 use std::f64::consts::TAU;
 
 use ranim_core::{
-    color::{AlphaColor, Srgb},
     components::vpoint::VPointVec,
     glam::{DVec2, DVec3},
     lower::{Lower, LowerContext},
-    traits::{Aabb, Discard, Opacity, StrokeColor, StrokeWidth, With},
+    traits::{Aabb, Alignable},
 };
 
 use crate::vitem::{
-    DEFAULT_STROKE_WIDTH, VItem,
+    VPath,
     geometry::{Arc, Circle, Ellipse},
 };
 
 /// An elliptic arc centered at the origin in the XY plane.
-#[derive(Debug, Clone, ranim_macros::Interpolatable)]
+#[derive(Debug, Clone, PartialEq, ranim_macros::Interpolatable)]
 pub struct EllipticArc {
     /// Semi-axes in the x and y directions.
     pub radius: DVec2,
@@ -22,10 +21,6 @@ pub struct EllipticArc {
     pub start_angle: f64,
     /// Span angle in radians.
     pub angle: f64,
-    /// Stroke rgba.
-    pub stroke_rgba: AlphaColor<Srgb>,
-    /// Stroke width.
-    pub stroke_width: f32,
 }
 
 impl EllipticArc {
@@ -35,8 +30,6 @@ impl EllipticArc {
             radius,
             start_angle,
             angle,
-            stroke_rgba: AlphaColor::WHITE,
-            stroke_width: DEFAULT_STROKE_WIDTH,
         }
     }
 
@@ -66,68 +59,37 @@ impl EllipticArc {
 
 impl From<Arc> for EllipticArc {
     fn from(value: Arc) -> Self {
-        let Arc {
-            radius,
-            angle,
-            stroke_rgba,
-            stroke_width,
-        } = value;
         Self {
-            radius: DVec2::splat(radius),
+            radius: DVec2::splat(value.radius),
             start_angle: 0.0,
-            angle,
-            stroke_rgba,
-            stroke_width,
+            angle: value.angle,
         }
     }
 }
 
 impl From<Circle> for EllipticArc {
     fn from(value: Circle) -> Self {
-        let Circle {
-            radius,
-            stroke_rgba,
-            stroke_width,
-            ..
-        } = value;
         Self {
-            radius: DVec2::splat(radius),
+            radius: DVec2::splat(value.radius),
             start_angle: 0.0,
             angle: TAU,
-            stroke_rgba,
-            stroke_width,
         }
-    }
-}
-
-impl From<EllipticArc> for VItem {
-    fn from(value: EllipticArc) -> Self {
-        let stroke_rgba = value.stroke_rgba;
-        let stroke_width = value.stroke_width;
-        VItem::from_vpoints(value.generate_vpoints()).with(|vitem| {
-            vitem
-                .set_stroke_color(stroke_rgba)
-                .set_stroke_width(stroke_width)
-                .discard()
-        })
     }
 }
 
 impl From<Ellipse> for EllipticArc {
     fn from(value: Ellipse) -> Self {
-        let Ellipse {
-            radius,
-            stroke_rgba,
-            stroke_width,
-            ..
-        } = value;
         Self {
-            radius,
+            radius: value.radius,
             start_angle: 0.0,
             angle: TAU,
-            stroke_rgba,
-            stroke_width,
         }
+    }
+}
+
+impl From<EllipticArc> for VPath {
+    fn from(value: EllipticArc) -> Self {
+        VPath::from_vpoints(value.generate_vpoints())
     }
 }
 
@@ -137,29 +99,15 @@ impl Aabb for EllipticArc {
     }
 }
 
+impl Alignable for EllipticArc {
+    fn is_aligned(&self, _other: &Self) -> bool {
+        true
+    }
+    fn align_with(&mut self, _other: &mut Self) {}
+}
+
 impl Lower for EllipticArc {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        VItem::from(self).lower(ctx);
-    }
-}
-
-impl StrokeColor for EllipticArc {
-    fn stroke_color(&self) -> AlphaColor<Srgb> {
-        self.stroke_rgba
-    }
-    fn set_stroke_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self
-    }
-    fn set_stroke_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.stroke_rgba = color;
-        self
-    }
-}
-
-impl Opacity for EllipticArc {
-    fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.set_stroke_opacity(opacity);
-        self
+        VPath::from(self).lower(ctx);
     }
 }

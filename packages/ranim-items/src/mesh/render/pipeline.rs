@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use bevy_ecs::prelude::*;
 
-use super::{RenderMeshItem, buffer::MeshItemsBuffer};
+use super::{RenderMStyle, RenderMesh, buffer::MeshItemsBuffer};
 use ranim_core::glam::Mat4;
 use ranim_render::{
     LightingBindings, RenderTransform, ResolutionInfo, ShaderRegistry,
@@ -16,16 +16,27 @@ use ranim_render::{
 pub(crate) fn prepare_mesh_items(
     ctx: Res<WgpuContext>,
     mut buffer: ResMut<MeshItemsBuffer>,
-    items: Query<(&SceneOrder, &RenderMeshItem, Option<&RenderTransform>)>,
+    items: Query<(
+        &SceneOrder,
+        &RenderMesh,
+        Option<&RenderMStyle>,
+        Option<&RenderTransform>,
+    )>,
 ) {
     let _span = ranim_render::cpu_probe::span("prepare_mesh_items");
     let mut items = items.iter().collect::<Vec<_>>();
-    items.sort_by_key(|(order, _, _)| order.0);
+    items.sort_by_key(|(order, _, _, _)| order.0);
+    let default_style = RenderMStyle::default();
     buffer.update(
         &ctx,
-        items
-            .iter()
-            .map(|&(order, item, tf)| (order.0 as f32, item, tf.map_or(Mat4::IDENTITY, |t| t.0))),
+        items.iter().map(|&(order, mesh, style, tf)| {
+            (
+                order.0 as f32,
+                mesh,
+                style.unwrap_or(&default_style),
+                tf.map_or(Mat4::IDENTITY, |t| t.0),
+            )
+        }),
     );
 }
 
@@ -47,7 +58,7 @@ pub(crate) fn depth(
     let mut pass = render
         .encoder()
         .begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Merged RenderMeshItem Depth Render Pass"),
+            label: Some("Merged MeshItem Depth Render Pass"),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: target.depth_stencil_view(),
@@ -100,7 +111,7 @@ pub(crate) fn color(
     let mut pass = render
         .encoder()
         .begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Merged RenderMeshItem Color Render Pass"),
+            label: Some("Merged MeshItem Color Render Pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target.render_view(),
                 resolve_target: None,
@@ -171,7 +182,7 @@ impl MeshItemColorPipeline {
     ) -> Self {
         let module = &shaders.create_shader_module(
             ctx,
-            Some("RenderMeshItem Color Shader"),
+            Some("MeshItem Color Shader"),
             "ranim_items::mesh::color",
         );
         let default_view_bgl = view_bgl
@@ -181,7 +192,7 @@ impl MeshItemColorPipeline {
         let layout = ctx
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("RenderMeshItem Color Pipeline Layout"),
+                label: Some("MeshItem Color Pipeline Layout"),
                 bind_group_layouts: &[
                     Some(&ResolutionInfo::create_bind_group_layout(ctx)),
                     group1_bgl,
@@ -193,7 +204,7 @@ impl MeshItemColorPipeline {
         let pipeline = ctx
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("RenderMeshItem Color Pipeline"),
+                label: Some("MeshItem Color Pipeline"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module,
@@ -249,13 +260,13 @@ impl MeshItemDepthPipeline {
     pub fn new(ctx: &WgpuContext, shaders: &ShaderRegistry) -> Self {
         let module = &shaders.create_shader_module(
             ctx,
-            Some("RenderMeshItem Depth Shader"),
+            Some("MeshItem Depth Shader"),
             "ranim_items::mesh::depth",
         );
         let layout = ctx
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("RenderMeshItem Depth Pipeline Layout"),
+                label: Some("MeshItem Depth Pipeline Layout"),
                 bind_group_layouts: &[
                     Some(&ResolutionInfo::create_bind_group_layout(ctx)),
                     Some(&ViewportBindGroup::bind_group_layout(ctx)),
@@ -267,7 +278,7 @@ impl MeshItemDepthPipeline {
         let pipeline = ctx
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("RenderMeshItem Depth Pipeline"),
+                label: Some("MeshItem Depth Pipeline"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module,

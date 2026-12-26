@@ -28,7 +28,7 @@ let wave_surface = Surface::from_uv_func(
 
 - **局部坐标保持原样**：`vertices` 按行主序存储（下标 `i * nv + j` 对应第 `i` 个 `u` 采样与第 `j` 个 `v` 采样），不会对采样结果做隐式的自动居中。若要在场景中整体摆放曲面，使用 `wave_surface.transformed(Translation(...))` 外挂位姿。
 - **着色与法线控制**：
-  - `with_fill_by_z(&[(color, z_val), ...])`：根据每个顶点的 `z` 坐标在按升序排列的色阶表之间线性插值着色（非常适合地形与函数图像，见 `examples/perlin_terrain`）；
-  - `with_vertex_colors(colors)` / `set_fill_color(color)`：逐顶点自定义或统一纯色；
-  - `with_smooth_normals()` / `update_smooth_normals(&mut self)`：计算平滑法线（若在自定义求值器中动态修改了 `surface.vertices`，调用 `update_smooth_normals()` 即可刷新光照法线，见 `examples/cloth_wrap`）。
+  - `with_fill_by_z(&[(color, z_val), ...]) -> MStyled<Surface>`：根据每个顶点的 `z` 坐标在按升序排列的色阶表之间线性插值着色并包裹为 `MStyled<Surface>`（非常适合地形与函数图像，见 `examples/perlin_terrain`）；
+  - `with_vertex_colors(colors) -> MStyled<Surface>` 或 `.mstyled().with_color(color)`：逐顶点自定义或统一纯色；
+  - `with_smooth_normals()` / `update_smooth_normals(&mut self)`：计算平滑法线（`MStyled<Surface>` 同样支持链式 `.with_smooth_normals()`；若在自定义求值器中动态修改了 `surface.vertices`，调用 `update_smooth_normals()` 即可刷新光照法线，见 `examples/cloth_wrap`）。
 - **渲染与转换**：默认的 `MeshItemPlugin` 已直接支持裸 `Surface` 的提取；若要与其他非参数网格做不同分辨率的 `Morph` 变形，通过 `MeshItem::from(surface)` 转为通用 `MeshItem`。

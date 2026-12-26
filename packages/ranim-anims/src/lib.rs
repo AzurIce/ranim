@@ -51,7 +51,7 @@ mod tests {
     use ranim_core::{glam::DVec3, prelude::*};
     use ranim_items::{
         camera::CameraFrame,
-        vitem::{VItem, geometry::Square},
+        vitem::{VItem, VPath, geometry::Square},
     };
     use std::f64::consts::PI;
 
@@ -134,22 +134,58 @@ mod tests {
 
     #[test]
     fn creation_and_writing_endpoints_and_write_back_are_preserved() {
+        fn sample_vpath<R>(definition: &AnimDef<VItem, R>, alpha: f64) -> VPath
+        where
+            R: AnimRecipe<VItem> + Clone + 'static,
+        {
+            let mut scene = RanimScene::new();
+            scene.play(definition.clone());
+            let mut frame = ranim_core::frame::EvaluatedFrame::new();
+            scene.seal().eval_at_alpha(alpha, &mut frame);
+            frame.column::<VPath>()[0].1.clone()
+        }
+
         let original = VItem::from(Square::new(2.0));
         let empty = VItem::empty();
         let create = original.anim_ref(Create);
-        assert_eq!(sample(&create, 0.0).vpoints.0, empty.vpoints.0);
-        assert_eq!(sample(&create, 1.0).vpoints.0, original.vpoints.0);
+        assert_eq!(sample_vpath(&create, 0.0).vpoints.0, empty.vpoints().0);
+        assert_eq!(sample_vpath(&create, 1.0).vpoints.0, original.vpoints().0);
         let uncreate = original.anim_ref(UnCreate);
-        assert_eq!(sample(&uncreate, 0.0).vpoints.0, original.vpoints.0);
-        assert_eq!(sample(&uncreate, 1.0).vpoints.0, empty.vpoints.0);
+        assert_eq!(sample_vpath(&uncreate, 0.0).vpoints.0, original.vpoints().0);
+        assert_eq!(sample_vpath(&uncreate, 1.0).vpoints.0, empty.vpoints().0);
         let write = original.anim_ref(Write);
-        assert_eq!(sample(&write, 1.0).vpoints.0, original.vpoints.0);
+        assert_eq!(sample_vpath(&write, 1.0).vpoints.0, original.vpoints().0);
         let mut item = original.clone();
         let unwrite = item.anim_mut(Unwrite);
-        assert_eq!(item.vpoints.0, empty.vpoints.0);
-        assert_eq!(unwrite.initial.vpoints.0, original.vpoints.0);
-        assert_eq!(sample(&unwrite, 0.0).vpoints.0, original.vpoints.0);
-        assert_eq!(sample(&unwrite, 1.0).vpoints.0, empty.vpoints.0);
+        assert_eq!(item.vpoints().0, empty.vpoints().0);
+        assert_eq!(unwrite.initial.vpoints().0, original.vpoints().0);
+        assert_eq!(sample_vpath(&unwrite, 0.0).vpoints.0, original.vpoints().0);
+        assert_eq!(sample_vpath(&unwrite, 1.0).vpoints.0, empty.vpoints().0);
+    }
+
+    #[test]
+    fn vstyled_primitive_morph_interpolates_geometry_and_style() {
+        use ranim_core::color::palettes::manim;
+        use ranim_items::vitem::{VStyle, VStyled, geometry::Circle};
+
+        let start = VStyled::new(Circle::new(1.0))
+            .with_fill_color(manim::BLUE_C)
+            .with_stroke_width(0.02);
+        let target = VStyled::new(Circle::new(3.0))
+            .with_fill_color(manim::RED_C)
+            .with_stroke_width(0.06);
+
+        let mut scene = RanimScene::new();
+        scene.play(start.anim(Morph::to(target)));
+        let mut frame = ranim_core::frame::EvaluatedFrame::new();
+        scene.seal().eval_at_alpha(0.5, &mut frame);
+
+        assert_eq!(frame.column::<VPath>().len(), 1);
+        assert_eq!(frame.column::<VStyle>().len(), 1);
+        assert_eq!(frame.column::<VPath>()[0].0, frame.column::<VStyle>()[0].0);
+        assert!((frame.column::<VStyle>()[0].1.stroke_width() - 0.04).abs() < 1e-6);
+        let [min, max] = frame.column::<VPath>()[0].1.aabb().unwrap();
+        assert!(((max.x - min.x) - 4.0).abs() < 1e-5);
     }
 
     #[test]

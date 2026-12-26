@@ -76,8 +76,8 @@ pub use gltf;
 use ranim_core::transformed::Transformed;
 
 use crate::hierarchy::Node;
-use crate::mesh::MeshItem;
-use ranim_core::components::rgba::Rgba;
+use crate::mesh::{MStyle, Mesh, MeshItem};
+use ranim_core::components::{PointVec, rgba::Rgba};
 use ranim_core::glam::{DAffine3, DMat4, DQuat, DVec3, Vec4, dvec3};
 use ranim_core::lower::{Lower, LowerContext};
 
@@ -351,14 +351,14 @@ where
             .collect(),
         None => vec![DVec3::ZERO; points.len()],
     };
-    // Absent colors keep the MeshItem default (matching
-    // MeshItem::from_indexed_vertices); 3-component colors get alpha 1.0.
-    let vertex_colors: Vec<Rgba> = match reader.read_colors(0) {
+    // Absent colors keep the MStyle default as an inline single-element PointVec;
+    // 3-component colors get alpha 1.0.
+    let colors = match reader.read_colors(0) {
         Some(colors) => colors
             .into_rgba_f32()
             .map(|rgba| Rgba(Vec4::from_array(rgba)))
             .collect(),
-        None => vec![Rgba::default(); points.len()],
+        None => PointVec::uniform(Rgba::default()),
     };
 
     let vertex_uvs: Vec<ranim_core::glam::DVec2> = match reader.read_tex_coords(0) {
@@ -369,13 +369,15 @@ where
         None => vec![ranim_core::glam::DVec2::ZERO; points.len()],
     };
 
-    MeshItem {
-        points: points.into(),
-        triangle_indices,
-        vertex_colors: vertex_colors.into(),
-        vertex_normals: vertex_normals.into(),
-        vertex_uvs: vertex_uvs.into(),
-    }
+    MeshItem::with_style(
+        Mesh {
+            points: points.into(),
+            triangle_indices,
+            vertex_normals: vertex_normals.into(),
+            vertex_uvs: vertex_uvs.into(),
+        },
+        MStyle { colors },
+    )
 }
 
 /// Converts a glTF node transform to a [`DAffine3`]: the 4x4 matrix as-is, or
@@ -567,15 +569,22 @@ mod tests {
                 .abs_diff_eq(DVec3::splat(2.0), 1e-9)
         );
         let leaf = child.inner.item().unwrap();
-        assert_eq!(leaf.points.as_slice(), &[DVec3::ZERO, DVec3::X, DVec3::Y]);
-        assert_eq!(leaf.triangle_indices, [0, 1, 2]);
+        assert_eq!(
+            leaf.inner.points.as_slice(),
+            &[DVec3::ZERO, DVec3::X, DVec3::Y]
+        );
+        assert_eq!(leaf.inner.triangle_indices, [0, 1, 2]);
         assert!(
-            leaf.vertex_normals
+            leaf.inner
+                .vertex_normals
                 .iter()
                 .all(|normal| normal.abs_diff_eq(DVec3::Z, 1e-6))
         );
         assert!(
-            leaf.vertex_colors[0]
+            leaf.style
+                .colors
+                .first()
+                .unwrap()
                 .0
                 .abs_diff_eq(Vec4::new(1.0, 0.0, 0.0, 1.0), 1e-6)
         );
@@ -588,9 +597,11 @@ mod tests {
         );
         let mut frame = EvaluatedFrame::new();
         tree.tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
-        let (mesh_id, mesh) = &frame.column::<MeshItem>()[0];
+        let (mesh_id, mesh) = &frame.column::<Mesh>()[0];
+        let (style_id, _) = &frame.column::<MStyle>()[0];
         let (tf_id, placement) = &frame.column::<ranim_core::lower::WorldTransform>()[0];
         assert_eq!(mesh_id, tf_id);
+        assert_eq!(mesh_id, style_id);
         assert_eq!(mesh.points.as_slice(), &[DVec3::ZERO, DVec3::X, DVec3::Y]);
         assert!(placement.0.abs_diff_eq(world, 1e-9));
         assert!(
@@ -611,7 +622,7 @@ mod tests {
         let tree = loaded.unwrap();
         assert_eq!(tree.leaves().count(), 1);
         let leaf = tree.children()[0].inner.children()[0].inner.item().unwrap();
-        assert_eq!(leaf.triangle_indices, vec![0, 1, 2]);
+        assert_eq!(leaf.inner.triangle_indices, vec![0, 1, 2]);
     }
 
     #[test]
@@ -630,8 +641,8 @@ mod tests {
         // resolved relative to the .gltf and read.
         let tree = loaded.unwrap();
         let leaf = tree.children()[0].inner.children()[0].inner.item().unwrap();
-        assert_eq!(leaf.triangle_indices, vec![0, 1, 2]);
-        assert_eq!(leaf.points.len(), 3);
+        assert_eq!(leaf.inner.triangle_indices, vec![0, 1, 2]);
+        assert_eq!(leaf.inner.points.len(), 3);
     }
 
     #[test]

@@ -22,9 +22,12 @@ fn perspective_blend(r: &mut RanimScene) {
     let side_length = 4.0;
 
     let square_with_color = |color: color::AlphaColor<color::Srgb>| {
-        VItem::from(Square::new(side_length).with(|square| {
-            square.set_color(color).set_fill_opacity(0.5);
-        }))
+        VItem::from(
+            Square::new(side_length)
+                .vstyled()
+                .with_color(color)
+                .with_fill_opacity(0.5),
+        )
     };
 
     // bottom, right, back, top, front, left

@@ -32,19 +32,17 @@ use ranim::{
     utils::rate_functions::linear,
 };
 
-fn square(color: AlphaColor<Srgb>) -> Transformed<Square, Translation> {
+fn square(color: AlphaColor<Srgb>) -> Transformed<VStyled<Square>, Translation> {
     Square::new(2.0)
-        .with(|s| {
-            s.set_fill_color(color);
-        })
+        .vstyled()
+        .with_fill_color(color)
         .transformed(Translation(dvec3(0.0, 0.0, 0.0)))
 }
 
-fn circle(color: AlphaColor<Srgb>) -> Transformed<Circle, Translation> {
+fn circle(color: AlphaColor<Srgb>) -> Transformed<VStyled<Circle>, Translation> {
     Circle::new(1.2)
-        .with(|c| {
-            c.set_fill_color(color);
-        })
+        .vstyled()
+        .with_fill_color(color)
         .transformed(Translation(dvec3(0.0, 0.0, 0.0)))
 }
 

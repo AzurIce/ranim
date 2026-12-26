@@ -33,9 +33,8 @@ fn hanoi(r: &mut RanimScene, n: usize) {
         .into_iter()
         .map(|i: i32| {
             let mut rect: VItem = Rectangle::new(rod_width, rod_height)
-                .with(|rect| {
-                    rect.set_color(manim::GREY_C);
-                })
+                .vstyled()
+                .with_color(manim::GREY_C)
                 .into();
             rect.move_anchor_to(
                 AabbPoint(dvec3(0.0, -1.0, 0.0)),
@@ -52,13 +51,11 @@ fn hanoi(r: &mut RanimScene, n: usize) {
         .map(|i| {
             let factor = i as f64 / (n - 1) as f64;
             let disk_width = min_disk_width + (max_disk_width - min_disk_width) * (1.0 - factor);
+            let color = manim::RED_D.lerp(manim::BLUE_D, factor as f32, HueDirection::Increasing);
             let mut disk: VItem = Rectangle::new(disk_width, disk_height)
-                .with(|rect| {
-                    let color =
-                        manim::RED_D.lerp(manim::BLUE_D, factor as f32, HueDirection::Increasing);
-                    rect.stroke_width = 0.0;
-                    rect.set_color(color);
-                })
+                .vstyled()
+                .with_stroke_width(0.0)
+                .with_color(color)
                 .into();
             disk.move_anchor_to(
                 AabbPoint(dvec3(0.0, -1.0, 0.0)),

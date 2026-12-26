@@ -55,8 +55,20 @@ fn bezier_aabb(p1: DVec3, p2: DVec3, p3: DVec3) -> [DVec3; 2] {
 /// | 0(Anchor) | 1(Handle) | 2(Anchor) | 3(Handle) | 4(Anchor) | 5(Handle) | 6(Anchor) |
 /// |-----------|-----------|-----------|-----------|-----------|-----------|-----------|
 /// | a | b | c | c(subpath0) | d | e | f (subpath1) |
-#[derive(Debug, Clone, PartialEq, Deref, DerefMut, ranim_macros::Interpolatable)]
+#[derive(Debug, Default, Clone, PartialEq, Deref, DerefMut, ranim_macros::Interpolatable)]
 pub struct VPointVec(pub Vec<DVec3>);
+
+impl From<Vec<DVec3>> for VPointVec {
+    fn from(points: Vec<DVec3>) -> Self {
+        Self(points)
+    }
+}
+
+impl From<VPointVec> for Vec<DVec3> {
+    fn from(points: VPointVec) -> Self {
+        points.0
+    }
+}
 
 impl Aabb for VPointVec {
     /// Note: This iterates over all consecutive bezier segments without distinguishing

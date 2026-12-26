@@ -56,12 +56,13 @@ fn rectangle(
     color: AlphaColor<Srgb>,
     opacity: f32,
 ) -> VItem {
-    let mut rectangle = VItem::from(Rectangle::new(width, height).with(|rectangle| {
-        rectangle
-            .set_stroke_opacity(0.0)
-            .set_fill_color(color)
-            .set_fill_opacity(opacity);
-    }));
+    let mut rectangle = VItem::from(
+        Rectangle::new(width, height)
+            .vstyled()
+            .with_stroke_opacity(0.0)
+            .with_fill_color(color)
+            .with_fill_opacity(opacity),
+    );
     rectangle.move_to(position);
     rectangle
 }

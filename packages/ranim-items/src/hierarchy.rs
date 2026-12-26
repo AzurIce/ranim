@@ -24,7 +24,7 @@
 //!
 //! ```rust
 //! use ranim_core::transformed::{Transformed, TransformedExt};
-//! use ranim_items::vitem::VItem;
+//! use ranim_items::vitem::{VItem, VPath};
 //! use ranim_core::glam::{DAffine3, dvec3};
 //! use ranim_core::traits::ShiftTransform;
 //! use ranim_core::frame::EvaluatedFrame;
@@ -45,7 +45,7 @@
 //! let mut frame = EvaluatedFrame::new();
 //! use ranim_core::lower::{Lower, LowerContext};
 //! tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
-//! assert_eq!(frame.column::<VItem>().len(), 2);
+//! assert_eq!(frame.column::<VPath>().len(), 2);
 //! ```
 
 use std::fmt;
@@ -980,7 +980,7 @@ mod tests {
         );
         let mut frame = EvaluatedFrame::new();
         tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
-        let (vitem_id, item) = &frame.column::<HierarchyVItem>()[0];
+        let (vitem_id, item) = &frame.column::<crate::vitem::VPath>()[0];
         let (tf_id, placement) = &frame.column::<ranim_core::lower::WorldTransform>()[0];
         assert_eq!(vitem_id, tf_id);
         assert_eq!(item.vpoints[0], DVec3::X);
@@ -1013,7 +1013,7 @@ mod tests {
         let mut frame = EvaluatedFrame::new();
         tree.lower(&mut LowerContext::new(&mut frame, 0, 0));
         let markers: Vec<f64> = frame
-            .column::<HierarchyVItem>()
+            .column::<crate::vitem::VPath>()
             .iter()
             .map(|(_, item)| item.vpoints[0].x)
             .collect();
@@ -1024,7 +1024,10 @@ mod tests {
     #[cfg(feature = "render")]
     #[test]
     fn render_extraction_preserves_order_pose_and_removes_missing_leaves() {
-        use crate::vitem::render::RenderVItem;
+        use crate::vitem::{
+            VPath, VStyle,
+            render::{RenderVPath, RenderVStyle},
+        };
         use bevy_app::SubApp;
         use bevy_ecs::{prelude::*, schedule::ScheduleLabel};
         use ranim_core::glam::DMat4;
@@ -1049,24 +1052,34 @@ mod tests {
         let mut app = SubApp::new();
         app.update_schedule = Some(RenderSchedule::Extract.intern());
         app.insert_resource(frame).add_plugins((
-            ExtractPlugin::<HierarchyVItem>::default(),
+            ExtractPlugin::<VPath>::default(),
+            ExtractPlugin::<VStyle>::default(),
             ExtractPlugin::<WorldTransform>::default(),
         ));
         app.update();
 
         let world = app.world_mut();
         let mut outputs = world
-            .query::<(Entity, &SceneOrder, &RenderVItem, &RenderTransform)>()
+            .query::<(
+                Entity,
+                &SceneOrder,
+                &RenderVPath,
+                &RenderVStyle,
+                &RenderTransform,
+            )>()
             .iter(world)
-            .map(|(entity, order, item, tf)| (entity, *order, item.clone(), *tf))
+            .map(|(entity, order, path, style, tf)| {
+                (entity, *order, path.clone(), style.clone(), *tf)
+            })
             .collect::<Vec<_>>();
-        outputs.sort_by_key(|(_, order, _, _)| *order);
+        outputs.sort_by_key(|(_, order, _, _, _)| *order);
         assert_eq!(outputs.len(), 2);
         assert_eq!(outputs[0].1, SceneOrder(0));
         assert_eq!(outputs[1].1, SceneOrder(1));
-        assert_eq!(outputs[0].2.points, RenderVItem::from(first.clone()).points);
-        assert_eq!(outputs[0].3.0, DMat4::from(outer * first_pose).as_mat4());
-        assert_eq!(outputs[1].3.0, DMat4::from(outer * second_pose).as_mat4());
+        assert_eq!(outputs[0].2.points, RenderVPath::from(&first.inner).points);
+        assert_eq!(outputs[0].3, RenderVStyle::from(&first.style));
+        assert_eq!(outputs[0].4.0, DMat4::from(outer * first_pose).as_mat4());
+        assert_eq!(outputs[1].4.0, DMat4::from(outer * second_pose).as_mat4());
         let retained = outputs[0].0;
         let removed = outputs[1].0;
 
@@ -1205,19 +1218,33 @@ mod tests {
         assert!(left.is_aligned(&right));
         assert_eq!(left.children().len(), 1);
         assert_eq!(right.children().len(), 1);
-        assert_eq!(right.item().unwrap().stroke_rgbas[0].0.w, 0.0);
-        assert_eq!(left.item().unwrap().stroke_rgbas[0].0.w, 1.0);
+        assert_eq!(
+            right
+                .item()
+                .unwrap()
+                .style
+                .stroke_rgbas
+                .first()
+                .unwrap()
+                .0
+                .w,
+            0.0
+        );
+        assert_eq!(
+            left.item().unwrap().style.stroke_rgbas.first().unwrap().0.w,
+            1.0
+        );
 
         // Lerping fades the filled positions while the original payload
         // stays put and the child pose is static.
         let mid = left.lerp(&right, 0.5);
         assert_eq!(mid.children().len(), 1);
         let mid_item = mid.item().unwrap();
-        assert!((mid_item.vpoints[0].x - 0.0).abs() < 1e-6);
-        assert!((mid_item.stroke_rgbas[0].0.w - 0.5).abs() < 1e-6);
+        assert!((mid_item.vpoints()[0].x - 0.0).abs() < 1e-6);
+        assert!((mid_item.style.stroke_rgbas.first().unwrap().0.w - 0.5).abs() < 1e-6);
         let (mid_world, mid_leaf) = mid.leaves().nth(1).unwrap();
-        assert!((mid_leaf.vpoints[0].x - 2.0).abs() < 1e-6);
-        assert!((mid_leaf.stroke_rgbas[0].0.w - 0.5).abs() < 1e-6);
+        assert!((mid_leaf.vpoints()[0].x - 2.0).abs() < 1e-6);
+        assert!((mid_leaf.style.stroke_rgbas.first().unwrap().0.w - 0.5).abs() < 1e-6);
         assert_affine_eq(mid_world, DAffine3::from_translation(DVec3::Y));
 
         // Different sibling counts: the shorter side is padded with fully
@@ -1234,10 +1261,10 @@ mod tests {
         assert!(big.is_aligned(&small));
         assert_eq!(small.children().len(), 2);
         let stand_in = small.children()[1].inner.item().unwrap();
-        assert_eq!(stand_in.stroke_rgbas[0].0.w, 0.0);
-        assert_eq!(stand_in.fill_rgbas[0].0.w, 0.0);
+        assert_eq!(stand_in.style.stroke_rgbas.first().unwrap().0.w, 0.0);
+        assert_eq!(stand_in.style.fill_rgbas.first().unwrap().0.w, 0.0);
         let original = small.children()[0].inner.item().unwrap();
-        assert_eq!(original.stroke_rgbas[0].0.w, 1.0);
+        assert_eq!(original.style.stroke_rgbas.first().unwrap().0.w, 1.0);
     }
 
     #[test]
@@ -1308,8 +1335,14 @@ mod tests {
         assert!(empty.is_leaf());
         assert_eq!(empty.children().len(), 0);
         let leaf = empty.item().unwrap();
-        assert_eq!(leaf.stroke_widths[0].0, 0.0);
-        assert!(leaf.fill_rgbas.iter().all(|rgba| rgba.0 == Vec4::ZERO));
+        assert_eq!(leaf.stroke_width(), 0.0);
+        assert!(
+            !leaf
+                .style
+                .fill_rgbas
+                .iter()
+                .any(|rgba| rgba.0 != Vec4::ZERO)
+        );
 
         // Placing it defaults to the storage group's identity pose.
         let placed: Transformed<Node<HierarchyVItem>, DAffine3> = empty.into();
@@ -1402,16 +1435,13 @@ mod tests {
         tree.set_opacity(0.5);
         let opacities: Vec<f32> = tree
             .leaves_mut()
-            .map(|leaf| leaf.stroke_rgbas[0].0.w)
+            .map(|leaf| leaf.style.stroke_rgbas.first().unwrap().0.w)
             .collect();
         assert_eq!(opacities, [0.5, 0.5, 0.5]);
 
         // Stroke functions forward to each leaf independently.
         tree.set_stroke_width(1.0);
-        let widths: Vec<f32> = tree
-            .leaves_mut()
-            .map(|leaf| leaf.stroke_widths[0].0)
-            .collect();
+        let widths: Vec<f32> = tree.leaves_mut().map(|leaf| leaf.stroke_width()).collect();
         assert_eq!(widths, [1.0, 1.0, 1.0]);
 
         // An empty tree warns and reports neutral values.

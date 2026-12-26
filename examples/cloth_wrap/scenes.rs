@@ -12,9 +12,8 @@
 use ranim::{
     color::palettes::manim,
     core::animation::eval::iterative::Iterative,
-    core::components::rgba::Rgba,
     glam::{DVec3, dvec3},
-    items::mesh::{MeshItem, Sphere, Surface},
+    items::mesh::{Mesh, MeshItem, Sphere, Surface},
     prelude::*,
 };
 
@@ -95,12 +94,10 @@ impl ClothState {
         }
 
         let ball_mesh = MeshItem::from(
-            Surface::from(
-                Sphere::new(BALL_RADIUS)
-                    .with_resolution((20, 12))
-                    .with_fill_color(manim::RED_C),
-            )
-            .with_smooth_normals(),
+            Surface::from(Sphere::new(BALL_RADIUS).with_resolution((20, 12)))
+                .with_smooth_normals()
+                .mstyled()
+                .with_color(manim::RED_C),
         );
 
         Self {
@@ -198,15 +195,10 @@ impl Lower for ClothState {
             *n = n.normalize_or_zero();
         }
 
-        let vertex_colors = vec![Rgba::from(manim::WHITE.with_alpha(1.0)); points.len()];
-        let vertex_uvs = vec![ranim::glam::DVec2::ZERO; points.len()];
-        let cloth = MeshItem {
-            points: points.into(),
-            triangle_indices: self.cloth_indices,
-            vertex_colors: vertex_colors.into(),
-            vertex_normals: normals.into(),
-            vertex_uvs: vertex_uvs.into(),
-        };
+        let cloth = Mesh::from_indexed_vertices(points, self.cloth_indices)
+            .with_normals(normals)
+            .mstyled()
+            .with_color(manim::WHITE.with_alpha(1.0));
 
         let ball = self
             .ball_mesh

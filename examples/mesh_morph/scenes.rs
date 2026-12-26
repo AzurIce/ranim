@@ -23,23 +23,31 @@ fn mesh_morph(r: &mut RanimScene) {
     cam.fovy = 50.0 * PI / 180.0;
 
     // Create meshes with better colors from manim palette
-    let sphere_surface = Sphere::new(2.0)
-        .with_fill_color(manim::BLUE_D) // Deep blue
-        .with_resolution((50, 30));
-    let mut sphere = surface_to_mesh(Surface::from(sphere_surface));
+    let mut sphere = MeshItem::from(
+        Sphere::new(2.0)
+            .with_resolution((50, 30))
+            .mstyled()
+            .with_color(manim::BLUE_D), // Deep blue
+    );
 
-    let torus_surface = create_torus_shape(2.0, 0.8, (50, 30));
-    let mut torus = surface_to_mesh(torus_surface);
-    torus.set_fill_color(manim::TEAL_D); // Teal for torus
+    let mut torus = MeshItem::from(
+        create_torus_shape(2.0, 0.8, (50, 30))
+            .mstyled()
+            .with_color(manim::TEAL_D), // Teal for torus
+    );
 
-    let disc_surface = create_disc_shape(2.5, (50, 30));
-    let mut disc = surface_to_mesh(disc_surface);
-    disc.set_fill_color(manim::PURPLE_D); // Purple for disc
+    let mut disc = MeshItem::from(
+        create_disc_shape(2.5, (50, 30))
+            .mstyled()
+            .with_color(manim::PURPLE_D), // Purple for disc
+    );
 
-    let sphere_red_surface = Sphere::new(2.0)
-        .with_fill_color(manim::MAROON_D) // Deep red
-        .with_resolution((50, 30));
-    let sphere_red = surface_to_mesh(Surface::from(sphere_red_surface));
+    let sphere_red = MeshItem::from(
+        Sphere::new(2.0)
+            .with_resolution((50, 30))
+            .mstyled()
+            .with_color(manim::MAROON_D), // Deep red
+    );
 
     let mut mesh_sequence = seq![
         sphere
@@ -71,22 +79,6 @@ fn mesh_morph(r: &mut RanimScene) {
     // Add preview captures at key moments
     r.insert_time_mark(2.5, TimeMark::Capture("preview_torus.png".to_string()));
     r.insert_time_mark(5.5, TimeMark::Capture("preview_disc.png".to_string()));
-}
-
-/// Convert Surface to MeshItem
-fn surface_to_mesh(surface: Surface) -> MeshItem {
-    let points: Vec<DVec3> = surface.vertices.clone();
-
-    // Build MeshItem manually
-    let mut mesh = MeshItem::from_indexed_vertices(points, surface.triangle_indices.clone());
-
-    // Set colors by iterating through surface colors and using set_fill_color
-    // Since we can't directly access vertex_colors from outside, we'll just use the first color
-    if let Some(first_color) = surface.vertex_colors.first() {
-        mesh.set_fill_color(*first_color);
-    }
-
-    mesh
 }
 
 /// Create a torus-like shape

@@ -433,7 +433,7 @@ fn resize_items(items: &mut Vec<VItem>, len: usize) {
 
 fn align_vitems(left: &mut VItem, right: &mut VItem) {
     let supports_subpath_alignment = |item: &VItem| {
-        let subpaths = item.vpoints.get_subpaths();
+        let subpaths = item.vpoints().get_subpaths();
         !subpaths.is_empty() && subpaths.iter().all(|subpath| subpath.len() >= 3)
     };
     if supports_subpath_alignment(left) && supports_subpath_alignment(right) {
@@ -443,16 +443,11 @@ fn align_vitems(left: &mut VItem, right: &mut VItem) {
         return;
     }
 
-    let points_len = left.vpoints.len().max(right.vpoints.len()).max(3);
-    left.vpoints.resize_preserving_order(points_len);
-    right.vpoints.resize_preserving_order(points_len);
+    let points_len = left.vpoints().len().max(right.vpoints().len()).max(3);
+    left.vpoints_mut().resize_preserving_order(points_len);
+    right.vpoints_mut().resize_preserving_order(points_len);
     let components_len = points_len.div_ceil(2);
-    left.fill_rgbas.resize_preserving_order(components_len);
-    right.fill_rgbas.resize_preserving_order(components_len);
-    left.stroke_rgbas.resize_preserving_order(components_len);
-    right.stroke_rgbas.resize_preserving_order(components_len);
-    left.stroke_widths.resize_preserving_order(components_len);
-    right.stroke_widths.resize_preserving_order(components_len);
+    left.style.align_to_len(&mut right.style, components_len);
 }
 
 impl Interpolatable for TypstText {
@@ -624,7 +619,7 @@ mod tests {
         assert!(
             mid.vitems()
                 .iter()
-                .all(|v| v.vpoints.iter().all(|p| p.is_finite()))
+                .all(|v| v.vpoints().iter().all(|p| p.is_finite()))
         );
 
         let mut math_a = TypstText::new("$ s_t = (a + b) / c $");

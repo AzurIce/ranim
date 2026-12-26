@@ -39,10 +39,9 @@ pub fn arc(r: &mut RanimScene) {
             );
             let offset = frame_start + dvec2(j * step_x + step_x / 2.0, i * step_y + step_y / 2.0);
             let mut arc: VItem = Arc::new(angle, radius)
-                .with(|arc| {
-                    arc.stroke_width = 0.12 * (j as f32 + 0.02) / ncol as f32;
-                    arc.set_stroke_color(color);
-                })
+                .vstyled()
+                .with_stroke_width(0.12 * (j as f32 + 0.02) / ncol as f32)
+                .with_stroke_color(color)
                 .into();
             arc.shift(offset.extend(0.0));
             arc

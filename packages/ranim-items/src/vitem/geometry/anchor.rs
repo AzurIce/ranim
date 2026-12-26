@@ -4,7 +4,10 @@ use ranim_core::{
     traits::Locate,
 };
 
-use crate::vitem::geometry::{Arc, ArcBetweenPoints, Circle, Ellipse, EllipticArc};
+use crate::vitem::{
+    VStyled,
+    geometry::{Arc, ArcBetweenPoints, Circle, Ellipse, EllipticArc},
+};
 
 /// `Origin` anchor for shapes with an origin point.
 #[derive(Debug, Clone, Copy)]
@@ -17,6 +20,24 @@ pub enum Focus {
     Pos,
     /// Focus on the negative semi-major axis.
     Neg,
+}
+
+impl<T> Locate<VStyled<T>> for Origin
+where
+    Origin: Locate<T>,
+{
+    fn locate(&self, target: &VStyled<T>) -> Option<DVec3> {
+        self.locate(&target.inner)
+    }
+}
+
+impl<T> Locate<VStyled<T>> for Focus
+where
+    Focus: Locate<T>,
+{
+    fn locate(&self, target: &VStyled<T>) -> Option<DVec3> {
+        self.locate(&target.inner)
+    }
 }
 
 impl<T, G> Locate<Transformed<T, G>> for Origin

@@ -16,17 +16,15 @@ use ranim::{
 #[output(dir = "./output/ellipse")]
 fn ellipse(r: &mut RanimScene) {
     // Create an ellipse (semi-axes: 3.0 x 1.5) and write it in
-    let ellipse = Ellipse::new(dvec2(3.0, 1.5)).with(|e| {
-        e.set_stroke_color(manim::BLUE_C);
-    });
+    let ellipse = Ellipse::new(dvec2(3.0, 1.5))
+        .vstyled()
+        .with_stroke_color(manim::BLUE_C);
     let mut vitem = VItem::from(ellipse);
 
     let mut content = seq![vitem.anim_mut(Write).with_rate_func(smooth)];
 
     // Transform to a circle
-    let circle = Circle::new(2.0).with(|c| {
-        c.set_stroke_color(manim::RED_C);
-    });
+    let circle = Circle::new(2.0).vstyled().with_stroke_color(manim::RED_C);
     content.push(
         vitem
             .anim_mut(Morph::to(VItem::from(circle)))
@@ -34,9 +32,9 @@ fn ellipse(r: &mut RanimScene) {
     );
 
     // Transform to a vertical ellipse
-    let ellipse_v = Ellipse::new(dvec2(1.0, 2.5)).with(|e| {
-        e.set_stroke_color(manim::GREEN_C);
-    });
+    let ellipse_v = Ellipse::new(dvec2(1.0, 2.5))
+        .vstyled()
+        .with_stroke_color(manim::GREEN_C);
     content.push(
         vitem
             .anim_mut(Morph::to(VItem::from(ellipse_v)))

@@ -31,10 +31,12 @@ fn selective_sort(r: &mut RanimScene, num: usize) {
         .map(|(i, &height)| {
             let target_bc_coord =
                 padded_frame_bl.extend(0.0) + DVec3::X * (width_unit * i as f64 + width_unit / 2.0);
-            let rect = Rectangle::new(width_unit, height).with(|rect| {
-                rect.fill_rgba = manim::WHITE.with_alpha(0.5);
-                rect.scale_axes(dvec2(0.8, 0.8));
-            });
+            let rect = Rectangle::new(width_unit, height)
+                .with(|rect| {
+                    rect.scale_axes(dvec2(0.8, 0.8));
+                })
+                .vstyled()
+                .with_fill_color(manim::WHITE.with_alpha(0.5));
             let mut rect = VItem::from(rect);
             rect.move_anchor_to(AabbPoint(dvec3(0.0, -1.0, 0.0)), target_bc_coord);
             let sequence = seq![rect.show()];

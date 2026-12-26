@@ -1,36 +1,27 @@
-//! Mesh-based items (Surface, Sphere, etc.)
+//! Mesh-based items (`Mesh`, `MStyle`, `MStyled`, `Sphere`, `Surface`, etc.).
 
-#[cfg(feature = "render")]
-use ranim_render::extract::ExtractComponent;
-
-use ranim_core::{
-    anchor::Aabb,
-    color::{AlphaColor, Srgb},
-    components::{PointVec, rgba::Rgba},
-    glam::{DVec2, DVec3},
-    lower::{Lower, LowerContext},
-    traits::{Alignable, ApplyTransform, Empty, FillColor, Interpolatable, Opacity},
-};
-
-/// Render-world components and GPU implementation.
-#[cfg(feature = "render")]
-pub mod render;
-
-mod sphere;
-mod surface;
+use ranim_core::glam::DVec3;
 
 /// glTF scene-graph import (opt-in via the `gltf` feature).
 #[cfg(feature = "gltf")]
 pub mod gltf;
+mod mesh_data;
+mod mstyle;
+/// Render-world components and GPU implementation.
+#[cfg(feature = "render")]
+pub mod render;
+mod sphere;
+mod surface;
 
+pub use mesh_data::Mesh;
+pub use mstyle::{MStyle, MStyled, MStyledExt, MeshItem};
 pub use sphere::*;
 pub use surface::*;
 
 /// Installs mesh-item extraction, GPU preparation, and rendering.
 ///
-/// Registers [`MeshItem`], [`Sphere`], and [`Surface`]. Composite frame payloads
-/// require an [`ExtractPlugin`](ranim_render::extract::ExtractPlugin) for their
-/// exact type.
+/// Registers [`Mesh`] and [`MStyle`] extraction plugins, merged GPU buffer
+/// preparation, and depth/color render passes.
 #[cfg(feature = "render")]
 pub struct MeshItemPlugin;
 
@@ -38,201 +29,6 @@ pub struct MeshItemPlugin;
 impl bevy_app::Plugin for MeshItemPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         render::install(app);
-    }
-}
-
-/// A high-level mesh item with per-vertex data wrapped in PointVec for animation support.
-///
-/// This struct uses [`PointVec`] to wrap vertex data, enabling proper alignment
-/// and interpolation for animations. When extracted, it converts to the low-level
-/// `RenderMeshItem` for rendering.
-///
-/// The vertices are expressed in the mesh's local space. To place or animate the
-/// mesh with an external transform, wrap it in
-/// [`ranim_core::transformed::Transformed`], commonly storing
-/// [`ranim_core::glam::DAffine3`] as the transform representation.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MeshItem {
-    /// The vertices of the mesh (local space)
-    pub points: PointVec<DVec3>,
-    /// The triangle indices
-    pub triangle_indices: Vec<u32>,
-    /// Per-vertex colors
-    pub vertex_colors: PointVec<Rgba>,
-    /// Per-vertex normals for smooth shading.
-    /// All-zero (or empty) → shader falls back to flat shading via `dpdx`/`dpdy`.
-    pub vertex_normals: PointVec<DVec3>,
-    /// Per-vertex texture coordinates (`[0, 1] × [0, 1]` by convention).
-    /// Empty or shorter than `points` → padded with `(0, 0)` on upload.
-    pub vertex_uvs: PointVec<DVec2>,
-}
-
-impl MeshItem {
-    /// Create a MeshItem from vertices only (no indices, suitable for point clouds).
-    pub fn from_vertices(points: Vec<DVec3>) -> Self {
-        let len = points.len();
-        Self {
-            points: points.into(),
-            triangle_indices: Vec::new(),
-            vertex_colors: vec![Rgba::default(); len].into(),
-            vertex_normals: vec![DVec3::ZERO; len].into(),
-            vertex_uvs: vec![DVec2::ZERO; len].into(),
-        }
-    }
-
-    /// Create a MeshItem from vertices and triangle indices.
-    pub fn from_indexed_vertices(points: Vec<DVec3>, triangle_indices: Vec<u32>) -> Self {
-        let len = points.len();
-        Self {
-            points: points.into(),
-            triangle_indices,
-            vertex_colors: vec![Rgba::default(); len].into(),
-            vertex_normals: vec![DVec3::ZERO; len].into(),
-            vertex_uvs: vec![DVec2::ZERO; len].into(),
-        }
-    }
-
-    /// Set per-vertex UV coordinates.
-    pub fn with_uvs(mut self, uvs: Vec<DVec2>) -> Self {
-        self.vertex_uvs = uvs.into();
-        self
-    }
-
-    /// Set all vertex colors to the same value.
-    pub fn with_color(mut self, color: AlphaColor<Srgb>) -> Self {
-        let rgba: Rgba = color.into();
-        self.vertex_colors = vec![rgba; self.points.len()].into();
-        self
-    }
-}
-
-impl Lower for MeshItem {
-    fn lower(self, ctx: &mut LowerContext<'_>) {
-        ctx.emit_leaf(self);
-    }
-}
-
-#[cfg(feature = "render")]
-impl From<MeshItem> for render::RenderMeshItem {
-    fn from(value: MeshItem) -> Self {
-        Self {
-            points: value.points.iter().map(|p| p.as_vec3()).collect(),
-            triangle_indices: value.triangle_indices,
-            vertex_colors: value.vertex_colors.iter().copied().collect(),
-            vertex_normals: value.vertex_normals.iter().map(|n| n.as_vec3()).collect(),
-            vertex_uvs: value.vertex_uvs.iter().map(|uv| uv.as_vec2()).collect(),
-        }
-    }
-}
-
-#[cfg(feature = "render")]
-impl ExtractComponent for MeshItem {
-    type Target = render::RenderMeshItem;
-
-    fn extract(&self) -> Self::Target {
-        render::RenderMeshItem::from(self.clone())
-    }
-}
-
-impl<G: Into<ranim_core::glam::DAffine3>> ApplyTransform<G> for MeshItem {
-    fn apply(&mut self, transform: G) -> &mut Self {
-        let transform = transform.into();
-        self.points.apply(transform);
-        if transform.matrix3.determinant().abs() > 1e-12 {
-            let normal_matrix = transform.matrix3.inverse().transpose();
-            self.vertex_normals.iter_mut().for_each(|normal| {
-                if let Some(unit) = (normal_matrix * *normal).try_normalize() {
-                    *normal = unit;
-                }
-            });
-        }
-        self
-    }
-}
-
-impl Alignable for MeshItem {
-    fn is_aligned(&self, other: &Self) -> bool {
-        self.points.is_aligned(&other.points)
-            && self.vertex_colors.is_aligned(&other.vertex_colors)
-            && self.vertex_normals.is_aligned(&other.vertex_normals)
-            && self.vertex_uvs.is_aligned(&other.vertex_uvs)
-    }
-
-    fn align_with(&mut self, other: &mut Self) {
-        self.points.align_with(&mut other.points);
-        self.vertex_colors.align_with(&mut other.vertex_colors);
-        self.vertex_normals.align_with(&mut other.vertex_normals);
-        self.vertex_uvs.align_with(&mut other.vertex_uvs);
-    }
-}
-
-impl Interpolatable for MeshItem {
-    fn lerp(&self, target: &Self, t: f64) -> Self {
-        Self {
-            points: self.points.lerp(&target.points, t),
-            triangle_indices: if t < 0.5 {
-                self.triangle_indices.clone()
-            } else {
-                target.triangle_indices.clone()
-            },
-            vertex_colors: self.vertex_colors.lerp(&target.vertex_colors, t),
-            vertex_normals: self.vertex_normals.lerp(&target.vertex_normals, t),
-            vertex_uvs: self.vertex_uvs.lerp(&target.vertex_uvs, t),
-        }
-    }
-}
-
-impl FillColor for MeshItem {
-    fn fill_color(&self) -> AlphaColor<Srgb> {
-        let Rgba(rgba) = self.vertex_colors.first().cloned().unwrap_or_default();
-        AlphaColor::new([rgba.x, rgba.y, rgba.z, rgba.w])
-    }
-
-    fn set_fill_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        let rgba: Rgba = color.into();
-        self.vertex_colors.iter_mut().for_each(|c| *c = rgba);
-        self
-    }
-
-    fn set_fill_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.vertex_colors.set_opacity(opacity);
-        self
-    }
-}
-
-impl Opacity for MeshItem {
-    fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.vertex_colors.set_opacity(opacity);
-        self
-    }
-}
-
-impl Aabb for MeshItem {
-    fn aabb(&self) -> Option<[DVec3; 2]> {
-        let (&first, rest) = self.points.split_first()?;
-
-        // TODO: do some optimize and caching
-        let mut min = first;
-        let mut max = first;
-
-        for &p in rest {
-            min = min.min(p);
-            max = max.max(p);
-        }
-
-        Some([min, max])
-    }
-}
-
-impl Empty for MeshItem {
-    fn empty() -> Self {
-        Self {
-            points: Vec::new().into(),
-            triangle_indices: Vec::new(),
-            vertex_colors: Vec::new().into(),
-            vertex_normals: Vec::new().into(),
-            vertex_uvs: Vec::new().into(),
-        }
     }
 }
 
@@ -322,19 +118,20 @@ mod tests {
     use super::*;
     use ranim_core::{
         anchor::Aabb,
-        color::palette::css,
-        glam::DVec3,
-        traits::{Alignable, Empty},
+        color::{palette::css, palettes::manim},
+        components::rgba::Rgba,
+        frame::EvaluatedFrame,
+        glam::{DAffine3, DVec3, dvec3},
+        lower::{Lower, LowerContext, WorldTransform},
+        traits::{Alignable, Empty, Interpolatable, Rigid},
+        transformed::TransformedExt,
     };
 
     #[test]
     fn generate_grid_indices_follows_quad_layout() {
-        // 2x2 grid -> 1 quad -> 2 triangles -> 6 indices, with the
-        // documented vertex order (tl, tr, bl, br).
         let indices = generate_grid_indices(2, 2);
         assert_eq!(indices, vec![0, 2, 1, 1, 2, 3]);
 
-        // General count: 6 indices per cell.
         let nu = 10;
         let nv = 5;
         assert_eq!(
@@ -350,23 +147,22 @@ mod tests {
             vec![DVec3::ZERO, DVec3::X, DVec3::Y, DVec3::X + DVec3::Y],
             vec![0, 1, 2, 1, 3, 2],
         );
-        let original = long.points.clone();
+        let original = long.inner.points.clone();
         assert!(!short.is_aligned(&long));
         short.align_with(&mut long);
         assert!(short.is_aligned(&long));
         assert_eq!(
-            short.points.as_slice(),
-            &[DVec3::ZERO, DVec3::X, DVec3::X, DVec3::X]
+            short.inner.points.as_slice(),
+            &[DVec3::ZERO, DVec3::ZERO, DVec3::X, DVec3::X]
         );
-        assert_eq!(short.vertex_colors.len(), 4);
-        assert_eq!(short.vertex_normals.len(), 4);
-        assert_eq!(long.points, original);
+        assert!(short.style.colors.is_uniform());
+        assert!(!short.style.colors.0.spilled());
+        assert_eq!(short.inner.vertex_normals.len(), 4);
+        assert_eq!(long.inner.points, original);
     }
 
     #[test]
     fn test_mesh_item_interpolate() {
-        use ranim_core::traits::Interpolatable;
-
         let mut mesh1 = MeshItem::from_indexed_vertices(
             vec![DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 0.0, 0.0)],
             vec![0, 1, 2],
@@ -379,27 +175,22 @@ mod tests {
         )
         .with_color(css::GREEN.with_alpha(1.0));
 
-        // Align first
         mesh1.align_with(&mut mesh2);
-
-        // Interpolate at t = 0.5
         let interpolated = mesh1.lerp(&mesh2, 0.5);
 
-        // Points should be halfway between
-        assert_eq!(interpolated.points[0], DVec3::new(1.0, 0.0, 0.0));
-        assert_eq!(interpolated.points[1], DVec3::new(2.0, 0.0, 0.0));
-
-        // triangle_indices should be from mesh2 (since t >= 0.5)
-        assert_eq!(interpolated.triangle_indices, vec![0, 1, 3]);
+        assert_eq!(interpolated.inner.points[0], DVec3::new(1.0, 0.0, 0.0));
+        assert_eq!(interpolated.inner.points[1], DVec3::new(2.0, 0.0, 0.0));
+        assert_eq!(interpolated.inner.triangle_indices, vec![0, 1, 3]);
+        assert!(interpolated.style.colors.is_uniform());
+        assert!(!interpolated.style.colors.0.spilled());
     }
 
     #[test]
     fn mesh_item_empty_and_bounds() {
         let mesh = MeshItem::empty();
-        assert_eq!(mesh.points.len(), 0);
-        assert_eq!(mesh.triangle_indices.len(), 0);
-        assert_eq!(mesh.vertex_colors.len(), 0);
-        assert_eq!(mesh.vertex_normals.len(), 0);
+        assert_eq!(mesh.inner.points.len(), 0);
+        assert_eq!(mesh.inner.triangle_indices.len(), 0);
+        assert_eq!(mesh.inner.vertex_normals.len(), 0);
         assert_eq!(mesh.aabb(), None);
 
         let mesh = MeshItem::from_indexed_vertices(
@@ -414,5 +205,128 @@ mod tests {
         let [min, max] = mesh.aabb().unwrap();
         assert_eq!(min, DVec3::splat(-1.0));
         assert_eq!(max, DVec3::splat(1.0));
+    }
+
+    #[test]
+    fn bare_sphere_lowers_only_mesh_without_mstyle() {
+        let mut frame = EvaluatedFrame::new();
+        Sphere::new(1.0)
+            .with_resolution((4, 4))
+            .lower(&mut LowerContext::new(&mut frame, 0, 0));
+
+        assert_eq!(frame.column::<Mesh>().len(), 1);
+        assert!(frame.column::<MStyle>().is_empty());
+        assert_eq!(
+            frame.column::<Mesh>()[0].1,
+            Mesh::from(Sphere::new(1.0).with_resolution((4, 4)))
+        );
+    }
+
+    #[test]
+    fn mstyled_sphere_emits_paired_mesh_and_mstyle_and_supports_container_override() {
+        let outer_style = MStyle::new().with_color(manim::BLUE_C);
+        let inner_style = MStyle::new().with_color(manim::RED_C);
+
+        // Single MStyled<Sphere> emits paired (Mesh, MStyle) at same FrameItemId.
+        let mut frame = EvaluatedFrame::new();
+        Sphere::new(1.0)
+            .with_resolution((4, 4))
+            .with_mstyle(outer_style.clone())
+            .lower(&mut LowerContext::new(&mut frame, 3, 7));
+        assert_eq!(frame.column::<Mesh>().len(), 1);
+        assert_eq!(frame.column::<MStyle>().len(), 1);
+        assert_eq!(frame.column::<Mesh>()[0].0, (3, 7));
+        assert_eq!(frame.column::<MStyle>()[0].0, (3, 7));
+        assert_eq!(frame.column::<MStyle>()[0].1, outer_style);
+
+        // Container propagation: MStyled<Vec<Sphere>> forwards MStyle to both leaves.
+        let mut frame = EvaluatedFrame::new();
+        vec![
+            Sphere::new(1.0).with_resolution((4, 4)),
+            Sphere::new(2.0).with_resolution((4, 4)),
+        ]
+        .with_mstyle(outer_style.clone())
+        .lower(&mut LowerContext::new(&mut frame, 0, 0));
+        assert_eq!(frame.column::<Mesh>().len(), 2);
+        assert_eq!(frame.column::<MStyle>().len(), 2);
+        assert_eq!(frame.column::<MStyle>()[0].1, outer_style);
+        assert_eq!(frame.column::<MStyle>()[1].1, outer_style);
+
+        // Inner MStyled replaces outer MStyle wholly (Option A) and restores outer for sibling.
+        let mut frame = EvaluatedFrame::new();
+        (
+            Sphere::new(1.0)
+                .with_resolution((4, 4))
+                .with_mstyle(inner_style.clone()),
+            Sphere::new(2.0).with_resolution((4, 4)),
+        )
+            .with_mstyle(outer_style.clone())
+            .lower(&mut LowerContext::new(&mut frame, 1, 0));
+        let meshes = frame.column::<Mesh>();
+        let styles = frame.column::<MStyle>();
+        assert_eq!(meshes.len(), 2);
+        assert_eq!(styles.len(), 2);
+        assert_eq!(styles[0].0, meshes[0].0);
+        assert_eq!(styles[0].1, inner_style);
+        assert_eq!(styles[1].0, meshes[1].0);
+        assert_eq!(styles[1].1, outer_style);
+    }
+
+    #[test]
+    fn transformed_and_mstyled_nesting_order_is_equivalent() {
+        let rigid = Rigid::from_translation(dvec3(1.0, -2.0, 3.0));
+        let style = MStyle::new().with_color(manim::GREEN_C);
+
+        let mut frame_a = EvaluatedFrame::new();
+        Sphere::new(1.0)
+            .with_resolution((4, 4))
+            .with_mstyle(style.clone())
+            .transformed(rigid)
+            .lower(&mut LowerContext::new(&mut frame_a, 0, 0));
+
+        let mut frame_b = EvaluatedFrame::new();
+        Sphere::new(1.0)
+            .with_resolution((4, 4))
+            .transformed(rigid)
+            .with_mstyle(style)
+            .lower(&mut LowerContext::new(&mut frame_b, 0, 0));
+
+        assert_eq!(frame_a.column::<Mesh>(), frame_b.column::<Mesh>());
+        assert_eq!(frame_a.column::<MStyle>(), frame_b.column::<MStyle>());
+        assert_eq!(
+            frame_a.column::<WorldTransform>(),
+            frame_b.column::<WorldTransform>()
+        );
+        assert_eq!(
+            frame_a.column::<WorldTransform>()[0].1.0,
+            DAffine3::from(rigid)
+        );
+    }
+
+    #[test]
+    fn surface_with_fill_by_z_expands_per_vertex_colors() {
+        let colorscale = [(css::BLUE, 0.0), (css::RED, 1.0)];
+        let styled = Surface::from_uv_func(|u, v| dvec3(u, v, u), (0.0, 1.0), (0.0, 1.0), (3, 2))
+            .with_smooth_normals()
+            .with_fill_by_z(&colorscale);
+
+        assert!(!styled.style.colors.is_uniform());
+        let expanded = styled
+            .style
+            .colors
+            .expand_to_len(styled.inner.vertices.len());
+        assert_eq!(expanded.len(), 6);
+        assert_eq!(expanded[0], Rgba::from(css::BLUE));
+        assert_eq!(expanded[5], Rgba::from(css::RED));
+
+        let mut frame = EvaluatedFrame::new();
+        styled.lower(&mut LowerContext::new(&mut frame, 0, 0));
+        assert_eq!(frame.column::<Mesh>().len(), 1);
+        assert_eq!(frame.column::<MStyle>().len(), 1);
+        assert_eq!(frame.column::<Mesh>()[0].1.points.len(), 6);
+        assert_eq!(
+            frame.column::<MStyle>()[0].1.colors.expand_to_len(6),
+            expanded
+        );
     }
 }

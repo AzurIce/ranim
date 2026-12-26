@@ -1,11 +1,12 @@
-//! Render-world data and GPU implementation for vitem items.
+//! Render-world data and GPU implementation for vector items.
 
 mod buffer;
 mod pipeline;
 
-use super::FillRule;
+use super::{DEFAULT_STROKE_WIDTH, FillRule};
 use ranim_core::{
     components::{
+        PointVec,
         rgba::Rgba,
         width::{StrokeWidthUnit, Width},
     },
@@ -37,12 +38,14 @@ pub(super) fn install(app: &mut bevy_app::App) {
         utils::WgpuContext,
     };
 
-    use super::VItem;
+    use super::{VPath, VStyle};
 
     register_shaders(&mut app.world_mut().resource_mut::<ShaderRegistry>());
     let buffer = buffer::VItemsBuffer::new(app.world().resource::<WgpuContext>());
-    app.insert_resource(buffer)
-        .add_plugins(ExtractPlugin::<VItem>::default());
+    app.insert_resource(buffer).add_plugins((
+        ExtractPlugin::<VPath>::default(),
+        ExtractPlugin::<VStyle>::default(),
+    ));
 
     app.add_systems(RenderSchedule::Prepare, pipeline::prepare_vitems)
         .add_systems(
@@ -55,7 +58,7 @@ pub(super) fn install(app: &mut bevy_app::App) {
         );
 }
 
-/// Compute a projection plane normal and zero-area flag from the ordered VPoints of a RenderVItem.
+/// Compute a projection plane normal and zero-area flag from the ordered VPoints of a [`RenderVPath`].
 ///
 /// The primary path uses the 3D equivalent of the shoelace formula on anchor
 /// points. If the accumulated area is degenerate (for example, a single
@@ -131,45 +134,56 @@ pub fn vitem_plane_from_points(points: &[Vec4]) -> (Vec3, bool) {
     (Vec3::Z, true)
 }
 
-/// Compute a normal vector from the ordered VPoints of a RenderVItem.
+/// Compute a normal vector from the ordered VPoints of a [`RenderVPath`].
 ///
 /// See [`vitem_plane_from_points`] for details.
 pub fn vitem_normal_from_points(points: &[Vec4]) -> Vec3 {
     vitem_plane_from_points(points).0
 }
 
+/// Render-world vector path geometry in local space.
 #[derive(bevy_ecs::component::Component, Debug, Clone, PartialEq)]
-/// A primitive for rendering a vitem.
-pub struct RenderVItem {
+pub struct RenderVPath {
+    /// The points of the path in local space: `(x, y, z, is_closed)`.
+    pub points: Vec<Vec4>,
+}
+
+impl Default for RenderVPath {
+    fn default() -> Self {
+        Self {
+            points: vec![Vec4::ZERO; 3],
+        }
+    }
+}
+
+/// Render-world vector styling attributes.
+#[derive(bevy_ecs::component::Component, Debug, Clone, PartialEq)]
+pub struct RenderVStyle {
     /// The normal vector of the projection target plane in local space.
     /// If `None`, the normal will be derived from the points at render time
     /// and converted to world space along with the item transform.
     pub normal: Option<Vec3>,
     /// Fill rule used to determine the interior of closed subpaths.
     pub fill_rule: FillRule,
-    /// The points of the item in local space.
-    /// (x, y, z, is_closed)
-    pub points: Vec<Vec4>,
-    /// Fill rgbas, see [`Rgba`].
-    pub fill_rgbas: Vec<Rgba>,
-    /// Stroke rgbs, see [`Rgba`].
-    pub stroke_rgbas: Vec<Rgba>,
-    /// Stroke widths, see [`Width`].
-    pub stroke_widths: Vec<Width>,
     /// Unit used to interpret [`Self::stroke_widths`].
     pub stroke_width_unit: StrokeWidthUnit,
+    /// Stroke widths, see [`Width`].
+    pub stroke_widths: PointVec<Width>,
+    /// Stroke rgbas, see [`Rgba`].
+    pub stroke_rgbas: PointVec<Rgba>,
+    /// Fill rgbas, see [`Rgba`].
+    pub fill_rgbas: PointVec<Rgba>,
 }
 
-impl Default for RenderVItem {
+impl Default for RenderVStyle {
     fn default() -> Self {
         Self {
             normal: None,
             fill_rule: FillRule::NonZero,
-            points: vec![Vec4::ZERO; 3],
-            stroke_widths: vec![Width::default(); 2],
-            stroke_width_unit: StrokeWidthUnit::default(),
-            stroke_rgbas: vec![Rgba::default(); 2],
-            fill_rgbas: vec![Rgba::default(); 2],
+            stroke_width_unit: StrokeWidthUnit::World,
+            stroke_widths: PointVec::uniform(Width(DEFAULT_STROKE_WIDTH)),
+            stroke_rgbas: PointVec::uniform(Rgba(Vec4::ONE)),
+            fill_rgbas: PointVec::uniform(Rgba(Vec4::ZERO)),
         }
     }
 }
@@ -178,10 +192,10 @@ impl Default for RenderVItem {
 mod tests {
     use ranim_core::glam::{Vec3, Vec4};
 
-    use super::{RenderVItem, vitem_normal_from_points, vitem_plane_from_points};
+    use super::{RenderVPath, RenderVStyle, vitem_normal_from_points, vitem_plane_from_points};
     use crate::vitem::{
-        VItem,
-        geometry::{Rectangle, Square},
+        VPath, VStyle,
+        geometry::{Circle, Rectangle, Square},
     };
 
     fn point(point: Vec3) -> Vec4 {
@@ -229,20 +243,20 @@ mod tests {
     #[test]
     fn zero_area_detection_distinguishes_collapsed_and_real_shapes() {
         // Zero-width / zero-height / zero-size rectangles are collinear or coincident.
-        let zero_w = RenderVItem::from(VItem::from(Rectangle::new(0.0, 2.0)));
+        let zero_w = RenderVPath::from(VPath::from(Rectangle::new(0.0, 2.0)));
         assert!(vitem_plane_from_points(&zero_w.points).1);
 
-        let zero_h = RenderVItem::from(VItem::from(Rectangle::new(2.0, 0.0)));
+        let zero_h = RenderVPath::from(VPath::from(Rectangle::new(2.0, 0.0)));
         assert!(vitem_plane_from_points(&zero_h.points).1);
 
-        let zero_sq = RenderVItem::from(VItem::from(Square::new(0.0)));
+        let zero_sq = RenderVPath::from(VPath::from(Square::new(0.0)));
         assert!(vitem_plane_from_points(&zero_sq.points).1);
 
         // Non-degenerate shapes (including very thin rectangles and curved loops) have area.
-        let thin = RenderVItem::from(VItem::from(Rectangle::new(1e-3, 2.0)));
+        let thin = RenderVPath::from(VPath::from(Rectangle::new(1e-3, 2.0)));
         assert!(!vitem_plane_from_points(&thin.points).1);
 
-        let sq = RenderVItem::from(VItem::from(Square::new(2.0)));
+        let sq = RenderVPath::from(VPath::from(Square::new(2.0)));
         assert!(!vitem_plane_from_points(&sq.points).1);
 
         let curved = [point(Vec3::ZERO), point(Vec3::Y), point(Vec3::X)];
@@ -250,11 +264,12 @@ mod tests {
     }
 
     #[test]
-    fn vitem_shares_entity_with_render_transform_and_custom_tag_with_component_removal() {
-        use crate::vitem::{VItem, geometry::Square};
+    fn vpath_shares_entity_with_vstyle_render_transform_and_custom_tag_with_removal() {
+        use crate::vitem::VStyledExt;
         use bevy_app::SubApp;
         use bevy_ecs::prelude::*;
         use ranim_core::{
+            color::palettes::manim,
             frame::EvaluatedFrame,
             glam::{DAffine3, DMat4, DVec3},
             lower::{LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform},
@@ -288,17 +303,24 @@ mod tests {
 
         let mut app = SubApp::new();
         app.init_resource::<EvaluatedFrame>().add_plugins((
-            ExtractPlugin::<VItem>::default(),
+            ExtractPlugin::<VPath>::default(),
+            ExtractPlugin::<VStyle>::default(),
             ExtractPlugin::<WorldTransform>::default(),
             ExtractPlugin::<CustomTag>::default(),
         ));
 
         let tf = DAffine3::from_translation(DVec3::new(2.0, -1.0, 0.0));
+        let style = VStyle::new()
+            .with_fill_color(manim::BLUE_C)
+            .with_stroke_width(0.05);
         {
             let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
             let mut ctx = LowerContext::new(&mut frame, 0, 0);
             ctx.with_scope(CustomTag(7), |ctx| {
-                Square::new(2.0).transformed(tf).lower(ctx);
+                Square::new(2.0)
+                    .with_vstyle(style.clone())
+                    .transformed(tf)
+                    .lower(ctx);
             });
         }
         app.world_mut().run_schedule(RenderSchedule::Extract);
@@ -308,14 +330,18 @@ mod tests {
             .resource::<FrameEntities>()
             .get(&(0, 0))
             .unwrap();
-        assert!(app.world().get::<super::RenderVItem>(entity).is_some());
+        assert!(app.world().get::<RenderVPath>(entity).is_some());
+        assert_eq!(
+            app.world().get::<RenderVStyle>(entity),
+            Some(&RenderVStyle::from(&style))
+        );
         assert_eq!(
             app.world().get::<RenderTransform>(entity),
             Some(&RenderTransform(DMat4::from(tf).as_mat4()))
         );
         assert_eq!(app.world().get::<RenderTag>(entity), Some(&RenderTag(7)));
 
-        // Next frame: Square stays at the same FrameItemId (0, 0) without Transformed or CustomTag.
+        // Next frame: bare Square stays at the same FrameItemId (0, 0) without VStyle, Transformed, or CustomTag.
         {
             let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
             frame.clear();
@@ -327,8 +353,144 @@ mod tests {
             app.world().resource::<FrameEntities>().get(&(0, 0)),
             Some(entity)
         );
-        assert!(app.world().get::<super::RenderVItem>(entity).is_some());
+        assert!(app.world().get::<RenderVPath>(entity).is_some());
+        assert_eq!(app.world().get::<RenderVStyle>(entity), None);
         assert_eq!(app.world().get::<RenderTransform>(entity), None);
         assert_eq!(app.world().get::<RenderTag>(entity), None);
+    }
+
+    #[test]
+    fn transformed_vstyled_and_vstyled_transformed_extract_identical_render_components() {
+        use crate::vitem::VStyledExt;
+        use bevy_app::SubApp;
+        use ranim_core::{
+            color::palettes::manim,
+            frame::EvaluatedFrame,
+            glam::DVec3,
+            lower::{Lower, LowerContext, WorldTransform},
+            traits::Rigid,
+            transformed::TransformedExt,
+        };
+        use ranim_render::{
+            RenderTransform,
+            extract::{ExtractPlugin, FrameEntities},
+            schedule::RenderSchedule,
+        };
+
+        let rigid = Rigid::from_translation(DVec3::new(1.0, 2.0, -3.0));
+        let style = VStyle::new()
+            .with_fill_color(manim::RED_C)
+            .with_stroke_width_px(3.0);
+
+        let mut app = SubApp::new();
+        app.init_resource::<EvaluatedFrame>().add_plugins((
+            ExtractPlugin::<VPath>::default(),
+            ExtractPlugin::<VStyle>::default(),
+            ExtractPlugin::<WorldTransform>::default(),
+        ));
+
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            Circle::new(1.5)
+                .with_vstyle(style.clone())
+                .transformed(rigid)
+                .lower(&mut LowerContext::new(&mut frame, 0, 0));
+            Circle::new(1.5)
+                .transformed(rigid)
+                .with_vstyle(style)
+                .lower(&mut LowerContext::new(&mut frame, 0, 1));
+        }
+        app.world_mut().run_schedule(RenderSchedule::Extract);
+
+        let e0 = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 0))
+            .unwrap();
+        let e1 = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 1))
+            .unwrap();
+
+        assert_eq!(
+            app.world().get::<RenderVPath>(e0),
+            app.world().get::<RenderVPath>(e1)
+        );
+        assert_eq!(
+            app.world().get::<RenderVStyle>(e0),
+            app.world().get::<RenderVStyle>(e1)
+        );
+        assert_eq!(
+            app.world().get::<RenderTransform>(e0),
+            app.world().get::<RenderTransform>(e1)
+        );
+    }
+
+    #[test]
+    fn bare_primitives_extract_only_render_vpath_and_fall_back_to_default_style() {
+        use bevy_app::SubApp;
+        use ranim_core::{
+            frame::EvaluatedFrame,
+            lower::{Lower, LowerContext},
+        };
+        use ranim_render::{
+            SceneOrder,
+            extract::{ExtractPlugin, FrameEntities},
+            schedule::RenderSchedule,
+        };
+
+        let mut app = SubApp::new();
+        app.init_resource::<EvaluatedFrame>().add_plugins((
+            ExtractPlugin::<VPath>::default(),
+            ExtractPlugin::<VStyle>::default(),
+        ));
+
+        {
+            let mut frame = app.world_mut().resource_mut::<EvaluatedFrame>();
+            Circle::new(1.0).lower(&mut LowerContext::new(&mut frame, 0, 0));
+            Square::new(2.0).lower(&mut LowerContext::new(&mut frame, 0, 1));
+        }
+        app.world_mut().run_schedule(RenderSchedule::Extract);
+
+        let e0 = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 0))
+            .unwrap();
+        let e1 = app
+            .world()
+            .resource::<FrameEntities>()
+            .get(&(0, 1))
+            .unwrap();
+        assert_eq!(app.world().get::<RenderVStyle>(e0), None);
+        assert_eq!(app.world().get::<RenderVStyle>(e1), None);
+
+        let world = app.world_mut();
+        let mut items = world
+            .query::<(&SceneOrder, &RenderVPath, Option<&RenderVStyle>)>()
+            .iter(world)
+            .map(|(order, path, style)| (*order, path.points.len(), style.cloned()))
+            .collect::<Vec<_>>();
+        items.sort_by_key(|(order, _, _)| *order);
+        assert_eq!(items.len(), 2);
+        let default_style = RenderVStyle::default();
+        for (_, point_count, style) in items {
+            assert!(style.is_none());
+            let effective = style.as_ref().unwrap_or(&default_style);
+            let attr_count = point_count.div_ceil(2);
+            assert_eq!(
+                effective.stroke_widths.expand_to_len(attr_count).len(),
+                attr_count
+            );
+            assert_eq!(
+                effective.stroke_rgbas.expand_to_len(attr_count).len(),
+                attr_count
+            );
+            assert_eq!(
+                effective.fill_rgbas.expand_to_len(attr_count).len(),
+                attr_count
+            );
+        }
     }
 }

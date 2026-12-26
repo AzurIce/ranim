@@ -1,40 +1,28 @@
 use std::f64::consts::PI;
 
-use color::{AlphaColor, Srgb};
 use glam::DVec3;
 use ranim_core::{
     anchor::Aabb,
-    color, glam,
+    glam,
     lower::{Lower, LowerContext},
-    traits::{FillColor, Opacity, StrokeColor, With},
+    traits::Alignable,
 };
 
-use crate::vitem::{DEFAULT_STROKE_WIDTH, VItem};
+use crate::vitem::VPath;
 
 use super::Arc;
 
 /// A circle centered at the origin in the XY plane.
-#[derive(Clone, Debug, ranim_macros::Interpolatable)]
+#[derive(Clone, Debug, PartialEq, ranim_macros::Interpolatable)]
 pub struct Circle {
     /// Radius.
     pub radius: f64,
-    /// Stroke rgba.
-    pub stroke_rgba: AlphaColor<Srgb>,
-    /// Stroke width.
-    pub stroke_width: f32,
-    /// Fill rgba.
-    pub fill_rgba: AlphaColor<Srgb>,
 }
 
 impl Circle {
     /// Creates a circle with the given radius.
     pub fn new(radius: f64) -> Self {
-        Self {
-            radius,
-            stroke_rgba: AlphaColor::WHITE,
-            stroke_width: DEFAULT_STROKE_WIDTH,
-            fill_rgba: AlphaColor::TRANSPARENT,
-        }
+        Self { radius }
     }
 
     /// Scales the intrinsic radius.
@@ -51,70 +39,30 @@ impl Aabb for Circle {
     }
 }
 
-impl Opacity for Circle {
-    fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self.fill_rgba = self.fill_rgba.with_alpha(opacity);
-        self
+impl Alignable for Circle {
+    fn is_aligned(&self, _other: &Self) -> bool {
+        true
     }
-}
-
-impl StrokeColor for Circle {
-    fn stroke_color(&self) -> AlphaColor<Srgb> {
-        self.stroke_rgba
-    }
-    fn set_stroke_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.stroke_rgba = color;
-        self
-    }
-    fn set_stroke_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.stroke_rgba = self.stroke_rgba.with_alpha(opacity);
-        self
-    }
-}
-
-impl FillColor for Circle {
-    fn fill_color(&self) -> AlphaColor<Srgb> {
-        self.fill_rgba
-    }
-    fn set_fill_color(&mut self, color: AlphaColor<Srgb>) -> &mut Self {
-        self.fill_rgba = color;
-        self
-    }
-    fn set_fill_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.fill_rgba = self.fill_rgba.with_alpha(opacity);
-        self
-    }
+    fn align_with(&mut self, _other: &mut Self) {}
 }
 
 impl From<Circle> for Arc {
     fn from(value: Circle) -> Self {
-        let Circle {
-            radius,
-            stroke_rgba,
-            stroke_width,
-            ..
-        } = value;
         Self {
-            radius,
+            radius: value.radius,
             angle: 2.0 * PI,
-            stroke_rgba,
-            stroke_width,
         }
     }
 }
 
-impl From<Circle> for VItem {
+impl From<Circle> for VPath {
     fn from(value: Circle) -> Self {
-        let fill_rgba = value.fill_rgba;
-        VItem::from(Arc::from(value)).with(|item| {
-            item.set_fill_color(fill_rgba);
-        })
+        Arc::from(value).into()
     }
 }
 
 impl Lower for Circle {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        VItem::from(self).lower(ctx);
+        VPath::from(self).lower(ctx);
     }
 }

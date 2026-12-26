@@ -26,10 +26,12 @@ struct SpringState {
 
 impl Lower for SpringState {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        let mut ball = Rectangle::new(0.6, 0.6).transformed(Translation(dvec3(self.x, 0.0, 0.0)));
-        ball.set_fill_color(manim::BLUE_C);
-        ball.set_stroke_opacity(0.0);
-        ball.lower(ctx);
+        Rectangle::new(0.6, 0.6)
+            .vstyled()
+            .with_fill_color(manim::BLUE_C)
+            .with_stroke_opacity(0.0)
+            .transformed(Translation(dvec3(self.x, 0.0, 0.0)))
+            .lower(ctx);
     }
 }
 

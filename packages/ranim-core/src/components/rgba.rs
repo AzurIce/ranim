@@ -4,10 +4,7 @@ use std::ops::{Deref, DerefMut};
 use color::{AlphaColor, ColorSpace, LinearSrgb, Srgb};
 use glam::{Vec4, vec4};
 
-use crate::{
-    components::PointVec,
-    prelude::{Interpolatable, Opacity},
-};
+use crate::prelude::{Interpolatable, Opacity};
 
 /// Rgba
 #[repr(C)]
@@ -17,15 +14,6 @@ pub struct Rgba(pub Vec4);
 impl Opacity for Rgba {
     fn set_opacity(&mut self, opacity: f32) -> &mut Self {
         self.0.w = opacity;
-        self
-    }
-}
-
-impl Opacity for PointVec<Rgba> {
-    fn set_opacity(&mut self, opacity: f32) -> &mut Self {
-        self.iter_mut().for_each(|rgba| {
-            rgba.set_opacity(opacity);
-        });
         self
     }
 }

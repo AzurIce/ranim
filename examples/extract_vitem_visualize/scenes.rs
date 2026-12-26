@@ -75,12 +75,10 @@ fn ranim_text(r: &mut RanimScene) {
 #[wasm_demo_doc]
 #[output(dir = "./output/extract_vitem_visualize")]
 pub fn hello_ranim(r: &mut RanimScene) {
-    let square = VisualVItem(VItem::from(Square::new(2.0).with(|square| {
-        square.set_color(manim::BLUE_C);
-    })));
-    let mut circle_item = VItem::from(Circle::new(2.0).with(|circle| {
-        circle.set_color(manim::GREEN_C);
-    }));
+    let square = VisualVItem(VItem::from(
+        Square::new(2.0).vstyled().with_color(manim::BLUE_C),
+    ));
+    let mut circle_item = VItem::from(Circle::new(2.0).vstyled().with_color(manim::GREEN_C));
     circle_item.with_origin(AabbPoint::CENTER, |x| {
         x.rotate_on_z(-PI / 4.0 + PI);
     });
@@ -197,7 +195,7 @@ impl StrokeWidth for VisualVItem {
 
 impl Lower for VisualVItem {
     fn lower(self, ctx: &mut LowerContext<'_>) {
-        let vpoints = self.0.vpoints.clone();
+        let vpoints = self.0.vpoints().clone();
         // The VItem itself
         ctx.with_id(0u8, |ctx| self.0.lower(ctx));
 
@@ -214,24 +212,22 @@ impl Lower for VisualVItem {
                         return;
                     }
                     let point = if idx.is_multiple_of(2) {
-                        Circle::new(0.06).with(|circle| {
-                            circle
-                                .set_color(if idx == 0 {
-                                    manim::GREEN_C
-                                } else if idx / 2 == (subpath_len - 1) / 2 {
-                                    manim::RED_C
-                                } else {
-                                    manim::BLUE_C
-                                })
-                                .set_fill_opacity(0.6);
-                        })
+                        Circle::new(0.06)
+                            .vstyled()
+                            .with_color(if idx == 0 {
+                                manim::GREEN_C
+                            } else if idx / 2 == (subpath_len - 1) / 2 {
+                                manim::RED_C
+                            } else {
+                                manim::BLUE_C
+                            })
+                            .with_fill_opacity(0.6)
                     } else {
-                        Circle::new(0.04).with(|circle| {
-                            circle
-                                .set_color(manim::WHITE)
-                                .set_stroke_opacity(0.8)
-                                .set_fill_opacity(0.4);
-                        })
+                        Circle::new(0.04)
+                            .vstyled()
+                            .with_color(manim::WHITE)
+                            .with_stroke_opacity(0.8)
+                            .with_fill_opacity(0.4)
                     }
                     .transformed(Translation(*p));
                     ctx.with_id((1u8, subpath_idx, idx), |ctx| point.lower(ctx));

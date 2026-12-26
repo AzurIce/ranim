@@ -37,8 +37,7 @@ fn arpeggio(notes: &[f64], note_secs: f64, repeats: usize) -> AudioClip {
 #[wasm_demo_doc]
 #[output(dir = "./output/audio_demo")]
 fn audio_demo(r: &mut RanimScene) {
-    let mut square = Square::new(2.0);
-    square.set_color(manim::BLUE_C);
+    let mut square = Square::new(2.0).vstyled().with_color(manim::BLUE_C);
     let mut vitem = VItem::from(square.clone());
 
     // The soundtrack lives in the same tree as the visuals: a looping

@@ -91,7 +91,7 @@ fn direct_to_vitems_uncached(compiler: &TypstCompiler, source: &str) -> Vec<VIte
 }
 
 fn total_points(items: &[VItem]) -> usize {
-    items.iter().map(|item| item.vpoints.len()).sum()
+    items.iter().map(|item| item.vpoints().len()).sum()
 }
 
 fn print_consistency_and_cache_report() {
