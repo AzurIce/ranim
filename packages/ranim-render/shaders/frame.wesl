@@ -8,17 +8,28 @@ struct FragmentOutput {
     @builtin(frag_depth) depth: f32,
 }
 
+fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
+    let c = clamp(linear, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = 12.92 * c;
+    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn srgb_to_linear(srgb: vec3<f32>) -> vec3<f32> {
+    let c = clamp(srgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
 fn pack_color(color: vec4<f32>) -> u32 {
-    let c = vec4<u32>(color * 255.0);
-    return (c.r) | (c.g << 8u) | (c.b << 16u) | (c.a << 24u);
+    let encoded = vec4<f32>(linear_to_srgb(color.rgb), clamp(color.a, 0.0, 1.0));
+    return pack4x8unorm(encoded);
 }
 
 fn unpack_color(packed: u32) -> vec4<f32> {
-    let r = f32(packed & 0xFFu) / 255.0;
-    let g = f32((packed >> 8u) & 0xFFu) / 255.0;
-    let b = f32((packed >> 16u) & 0xFFu) / 255.0;
-    let a = f32((packed >> 24u) & 0xFFu) / 255.0;
-    return vec4<f32>(r, g, b, a);
+    let decoded = unpack4x8unorm(packed);
+    return vec4<f32>(srgb_to_linear(decoded.rgb), decoded.a);
 }
 
 fn output_color_or_oit(frag_pos: vec4<f32>, color: vec4<f32>, depth: f32) -> FragmentOutput {

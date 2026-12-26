@@ -38,6 +38,28 @@ impl bevy_app::Plugin for RanimItemsPlugin {
 mod shader_tests {
     use ranim_render::ShaderRegistry;
 
+    #[cfg(not(target_family = "wasm"))]
+    fn validate_wgsl(entry: &str, wgsl: &str) {
+        use wgpu::naga::{
+            front::wgsl,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+        let module = wgsl::parse_str(wgsl).unwrap_or_else(|err| {
+            panic!(
+                "naga failed to parse `{entry}`:\n{}",
+                err.emit_to_string(wgsl)
+            )
+        });
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|err| {
+                panic!(
+                    "naga failed to validate `{entry}`:\n{}",
+                    err.emit_to_string(wgsl)
+                )
+            });
+    }
+
     #[test]
     fn item_wesl_entries_compile_and_mesh_shading_is_overridable() {
         let mut shaders = ShaderRegistry::with_builtins();
@@ -54,6 +76,8 @@ mod shader_tests {
                 .compile(entry)
                 .unwrap_or_else(|err| panic!("failed to compile `{entry}`:\n{err}"));
             assert!(wgsl.contains(expected_fn), "{entry} missing {expected_fn}");
+            #[cfg(not(target_family = "wasm"))]
+            validate_wgsl(entry, &wgsl);
         }
 
         // Depth pass stays decoupled from OIT (@group(0)) and shading.

@@ -109,11 +109,12 @@ app.insert_resource(RenderSetup::new(|render_app| {
 
 ### Level 2：自定义渲染组件 + `Prepare` 阶段上传
 
-当你需要维护专属的渲染世界组件或全局 Uniform（例如内置的 `CameraFramePlugin`）时，在 `Extract` 中使用 `ctx.entity::<MyRenderComp>()` 写入组件，并在 `RenderSchedule::Prepare` 中查询整理数据上传到 GPU 缓冲：
+当你需要维护专属的渲染世界组件或全局 Uniform（例如内置的 `CameraFramePlugin`）时，在 `Extract` 中使用 `ctx.entity::<MyRenderComp>()` 写入组件，并在 `RenderSchedule::Prepare` 中查询整理数据上传到 GPU 缓冲。外部 crate 仅依赖 `ranim` 时，只需补充 `use ranim::bevy_ecs;` 即可让 `#[derive(Component)]` / `#[derive(Resource)]` 正常展开，无需额外在 `Cargo.toml` 中添加 `bevy_ecs`：
 
 ```rust
-use bevy_ecs::prelude::*;
-use ranim_render::{
+use ranim::bevy_ecs;
+use ranim::bevy_ecs::prelude::*;
+use ranim::render::{
     extract::{Extract, ExtractContext, ExtractPlugin},
     schedule::RenderSchedule,
     utils::WgpuContext,

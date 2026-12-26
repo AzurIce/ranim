@@ -263,15 +263,62 @@ fn parse_absolute_module_path(path: &str) -> Result<ModulePath, ShaderError> {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_family = "wasm"))]
+    fn validate_wgsl(entry: &str, wgsl: &str) {
+        use wgpu::naga::{
+            front::wgsl,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+        let module = wgsl::parse_str(wgsl).unwrap_or_else(|err| {
+            panic!(
+                "naga failed to parse `{entry}`:\n{}",
+                err.emit_to_string(wgsl)
+            )
+        });
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|err| {
+                panic!(
+                    "naga failed to validate `{entry}`:\n{}",
+                    err.emit_to_string(wgsl)
+                )
+            });
+    }
+
     #[test]
     fn builtins_compile_to_wgsl() {
-        let registry = ShaderRegistry::with_builtins();
-        for entry in ["ranim_render::oit_resolve", "ranim_render::debug"] {
+        let mut registry = ShaderRegistry::with_builtins();
+        registry.register(
+            "test::oit_frame_check",
+            r#"
+            import ranim_render::frame::{FragmentOutput, output_color_or_oit, pack_color, unpack_color};
+            import ranim_render::fullscreen::{FullscreenVertexOutput, fullscreen_vertex};
+
+            @vertex
+            fn vs_main(@builtin(vertex_index) idx: u32) -> FullscreenVertexOutput {
+                return fullscreen_vertex(idx);
+            }
+
+            @fragment
+            fn fs_main(@builtin(position) frag_pos: vec4<f32>) -> FragmentOutput {
+                let roundtrip = unpack_color(pack_color(vec4<f32>(0.0116, 0.0130, 0.0160, 0.5)));
+                return output_color_or_oit(frag_pos, roundtrip, 0.5);
+            }
+            "#,
+        );
+
+        for entry in [
+            "ranim_render::oit_resolve",
+            "ranim_render::debug",
+            "test::oit_frame_check",
+        ] {
             let wgsl = registry
                 .compile(entry)
                 .unwrap_or_else(|err| panic!("failed to compile `{entry}`:\n{err}"));
             assert!(wgsl.contains("fn vs_main"), "{entry} missing vs_main");
             assert!(wgsl.contains("fn fs_main"), "{entry} missing fs_main");
+            #[cfg(not(target_family = "wasm"))]
+            validate_wgsl(entry, &wgsl);
         }
     }
 
