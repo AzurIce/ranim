@@ -5,7 +5,7 @@ use ranim::{
     glam::DVec3,
     items::mesh::{Sphere, Surface},
     prelude::*,
-    utils::rate_functions::{linear, smooth},
+    utils::rate_functions::smooth,
 };
 use ranim_anims::fading::FadeIn;
 use ranim_items::vitem::text::TextItem;
@@ -15,46 +15,6 @@ const LABEL_DELAY_SECS: f64 = 1.0;
 const LABEL_FADE_SECS: f64 = 1.0;
 const ORBIT_SECS: f64 = 10.0;
 const TOTAL_SECS: f64 = INTRO_SECS + ORBIT_SECS;
-
-/// Something that can be positioned on an orbit.
-///
-/// Both planet surfaces and billboarded labels share the same O(1)
-/// [`Transformed<T, Translation>`] wrapper without erasing their concrete types.
-trait OrbitItem: Clone {
-    fn set_orbit_position(&mut self, position: DVec3);
-}
-
-impl<T: Clone> OrbitItem for Transformed<T, Translation> {
-    fn set_orbit_position(&mut self, position: DVec3) {
-        self.transform = Translation(position);
-    }
-}
-
-/// A reusable orbital evaluator whose output keeps its concrete item type.
-#[derive(Clone)]
-struct OrbitMotion<T> {
-    src: T,
-    orbit_radius: f64,
-    initial_angle: f64,
-    total_angle: f64,
-    z: f64,
-}
-
-impl<T: OrbitItem> Eval for OrbitMotion<T> {
-    type Output = T;
-
-    fn eval_alpha(&self, alpha: f64) -> Self::Output {
-        let angle = self.initial_angle + self.total_angle * alpha;
-        let position = DVec3::new(
-            self.orbit_radius * angle.cos(),
-            self.orbit_radius * angle.sin(),
-            self.z,
-        );
-        let mut result = self.src.clone();
-        result.set_orbit_position(position);
-        result
-    }
-}
 
 struct PlanetData {
     name: &'static str,
@@ -123,65 +83,33 @@ const PLANETS: &[PlanetData] = &[
     },
 ];
 
-/// Build the typed orbital evaluator reused by every planet layer and label.
-fn orbit<T: OrbitItem>(item: &mut T, planet: &PlanetData, z: f64) -> OrbitMotion<T> {
-    OrbitMotion {
-        src: item.clone(),
-        orbit_radius: planet.orbit_radius,
-        initial_angle: planet.initial_angle,
-        total_angle: TAU * (ORBIT_SECS / planet.period),
-        z,
-    }
-    .apply_to(item)
-}
-
-/// One body layer: stay visible through the intro, then enter the shared orbit.
-fn body_layer(
-    mut sphere: Transformed<MStyled<Sphere>, Translation>,
-    planet: &PlanetData,
-) -> AnimSequence {
-    seq![
-        sphere.show().with_duration(INTRO_SECS),
-        orbit(&mut sphere, planet, 0.0)
-            .into_animation()
-            .with_duration(ORBIT_SECS)
-            .with_rate_func(linear),
-    ]
-}
-
-/// A label has its own intro phrase, followed by the same reusable orbit phase.
-fn planet_label(planet: &PlanetData, position: DVec3) -> AnimSequence {
+/// A planet label lives in planet-local coordinates above the pole,
+/// billboarded via a `Scoped` [`BillboardMode::ViewPlane`] modifier.
+fn planet_label(planet: &PlanetData) -> AnimDefNode {
     let label_z = planet.radius + 0.5;
     let mut text = TextItem::new(planet.name, 0.6).transformed(Translation(DVec3::ZERO));
     text.move_to(DVec3::ZERO);
-    let mut label = text
-        .billboard()
-        .transformed(Translation(position.with_z(label_z)));
 
     let mut sequence = AnimSequence::new();
     sequence
         .forward(LABEL_DELAY_SECS)
         .push(
-            label
-                .anim_mut(FadeIn)
+            text.anim_mut(FadeIn)
                 .with_duration(LABEL_FADE_SECS)
                 .with_rate_func(smooth),
         )
-        .push(
-            orbit(&mut label, planet, label_z)
-                .into_animation()
-                .with_duration(ORBIT_SECS)
-                .with_rate_func(linear),
-        );
+        .hold_to(TOTAL_SECS);
     sequence
+        .with_scope(BillboardMode::ViewPlane)
+        .with_scope(scope::transform(Translation(DVec3::new(0.0, 0.0, label_z))))
 }
 
-/// Build a planet as a nested stack of body layers and its label track.
-///
-/// Atmospheric planets reuse the same body-layer phrase twice; rocky planets
-/// use it once. The outer stack keeps each planet as one semantic Timeline node.
-fn planet_system(planet: &PlanetData) -> AnimStack {
-    let position = DVec3::new(
+/// Build a planet as a heterogeneous `Stack` of local body spheres and its
+/// billboarded label track, driven together around the Sun by nested `Scoped`
+/// transforms (`T(initial_pos)` composed under `Rz(orbit_angle)` starting at
+/// `INTRO_SECS`).
+fn planet_system(planet: &PlanetData) -> AnimDefNode {
+    let initial_pos = DVec3::new(
         planet.orbit_radius * planet.initial_angle.cos(),
         planet.orbit_radius * planet.initial_angle.sin(),
         0.0,
@@ -192,26 +120,31 @@ fn planet_system(planet: &PlanetData) -> AnimStack {
         let core = Sphere::new(planet.radius * 0.9)
             .with_resolution((20, 10))
             .mstyled()
-            .with_color(planet.color.with_alpha(1.0))
-            .transformed(Translation(position));
-        body_layers.push(body_layer(core, planet));
+            .with_color(planet.color.with_alpha(1.0));
+        body_layers.push(core.show().with_duration(TOTAL_SECS));
 
         let atmosphere = Sphere::new(planet.radius)
             .with_resolution((20, 10))
             .mstyled()
-            .with_color(planet.color.with_alpha(0.3))
-            .transformed(Translation(position));
-        body_layers.push(body_layer(atmosphere, planet));
+            .with_color(planet.color.with_alpha(0.3));
+        body_layers.push(atmosphere.show().with_duration(TOTAL_SECS));
     } else {
         let surface = Sphere::new(planet.radius)
             .with_resolution((20, 10))
             .mstyled()
-            .with_color(planet.color.with_alpha(1.0))
-            .transformed(Translation(position));
-        body_layers.push(body_layer(surface, planet));
+            .with_color(planet.color.with_alpha(1.0));
+        body_layers.push(surface.show().with_duration(TOTAL_SECS));
     }
 
-    stack![body_layers, planet_label(planet, position)]
+    let total_angle = TAU * (ORBIT_SECS / planet.period);
+    stack![body_layers, planet_label(planet)]
+        .with_scope(scope::transform(Translation(initial_pos)))
+        .with_scope(
+            scope::rotate(total_angle, DVec3::Z, DVec3::ZERO)
+                .at(INTRO_SECS)
+                .with_duration(ORBIT_SECS)
+                .with_linear_rate(),
+        )
 }
 
 /// Fade one orbit ring in, then hold its final state for the full scene.
@@ -274,8 +207,8 @@ fn solar_system(r: &mut RanimScene) {
         .with_resolution((30, 15))
         .mstyled()
         .with_color(manim::YELLOW_C.with_alpha(0.5));
-    // Stack -> Stack -> Sequence: orbit rings and reusable planet systems
-    // remain visible as semantic groups in the preview Timeline.
+    // Stack -> Stack -> Scoped -> Stack: orbit rings and reusable scoped planet
+    // systems remain visible as semantic groups in the preview Timeline.
     r.play(camera.show().with_duration(TOTAL_SECS));
     r.play(stack![
         sun.show().with_duration(TOTAL_SECS),
