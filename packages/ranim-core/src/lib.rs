@@ -42,10 +42,10 @@ use std::sync::Arc;
 use animation::{
     compose::stack::AnimStack,
     def_node::AnimDefNode,
-    eval::OutputContext,
     node::{AnimNode, bake_audio},
 };
 use frame::EvaluatedFrame;
+use lower::LowerContext;
 
 /// Commonly used ranim APIs.
 pub mod prelude {
@@ -66,10 +66,13 @@ pub mod prelude {
         iterative::{Iterative, IterativeEval, IterativeFn},
         pure::Pure,
     };
+    pub use crate::animation::scope::{self, IntoScopeDef, ScopeDef, StaticScope};
     pub use crate::animation::sound::Sound;
     pub use crate::animation::{AnimRecipe, AnimWriteBack, EvalRecipe};
     pub use crate::audio::{AudioClip, AudioTrack};
-    pub use crate::lower::{LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform};
+    pub use crate::lower::{
+        ApplyScope, LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform,
+    };
     pub use crate::transformed::{Transformed, TransformedExt};
     pub use crate::{RanimScene, TimeMark};
     pub use ranim_macros::Lower;
@@ -209,10 +212,10 @@ impl SealedRanimScene {
     /// leaf contributes its complete output under its top-level animation source.
     pub fn eval_at_sec(&self, target_sec: f64, out: &mut EvaluatedFrame) {
         out.clear();
-        let mut output = OutputContext::new(out, 0);
+        let mut ctx = LowerContext::new(out, 0, 0);
         for (source_id, animation) in self.animations.iter().enumerate() {
-            output.begin_source(source_id);
-            animation.eval_at(target_sec, &mut output);
+            ctx.set_root(source_id, 0);
+            animation.eval_at(target_sec, &mut ctx);
         }
     }
 
@@ -272,11 +275,14 @@ mod tests {
         assert_eq!(bytes[0].1, 1);
         assert_eq!(bytes[1].1, 2);
         assert_eq!(bytes[2].1, 3);
-        // Vec elements get nested IDs; standalone leaf gets root part (0, 1).
+        // Stack children all receive nested IDs tied to their slot index, so
+        // sibling identities stay unique and never drift across frames.
         assert_ne!(bytes[0].0.1 & NESTED_ID_MASK, 0);
         assert_ne!(bytes[1].0.1 & NESTED_ID_MASK, 0);
+        assert_ne!(bytes[2].0.1 & NESTED_ID_MASK, 0);
         assert_ne!(bytes[0].0, bytes[1].0);
-        assert_eq!(bytes[2].0, (0, 1));
+        assert_ne!(bytes[1].0, bytes[2].0);
+        assert_ne!(bytes[0].0, bytes[2].0);
 
         let nums = frame.column::<u32>();
         assert_eq!(nums.len(), 1);

@@ -21,11 +21,50 @@ const MIN_VIEWPORT_THUMB_WIDTH: f32 = 28.0;
 
 type AnimationPath = Vec<usize>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoldSide {
+    Before,
+    After,
+}
+
 #[derive(Clone)]
 struct VisibleClip {
     path: AnimationPath,
+    /// Global range of the animation body (`play_start..play_end`).
+    body_range: Range<f64>,
+    /// Leading hold range (`active_start..play_start`), if non-empty.
+    hold_before_range: Option<Range<f64>>,
+    /// Trailing hold range (`play_end..active_end`), if non-empty.
+    hold_after_range: Option<Range<f64>>,
+    /// Total active range (`active_start..active_end`).
     global_range: Range<f64>,
     serial_depth: usize,
+}
+
+impl VisibleClip {
+    fn from_ranges(
+        path: AnimationPath,
+        body_range: Range<f64>,
+        active_range: Range<f64>,
+        serial_depth: usize,
+    ) -> Self {
+        let hold_before_range = (body_range.start - active_range.start > 1e-9)
+            .then_some(active_range.start..body_range.start);
+        let hold_after_range =
+            (active_range.end - body_range.end > 1e-9).then_some(body_range.end..active_range.end);
+        Self {
+            path,
+            body_range,
+            hold_before_range,
+            hold_after_range,
+            global_range: active_range,
+            serial_depth,
+        }
+    }
+
+    fn has_holds(&self) -> bool {
+        self.hold_before_range.is_some() || self.hold_after_range.is_some()
+    }
 }
 
 #[derive(Clone)]
@@ -45,7 +84,7 @@ struct VisibleTrack {
 
 struct ExpandedContainer {
     path: AnimationPath,
-    global_range: Range<f64>,
+    body_range: Range<f64>,
 }
 
 pub struct TimelineState {
@@ -307,6 +346,7 @@ impl TimelineState {
                 &mut path,
                 0,
                 info.time_range(),
+                info.active_range(),
                 &self.expanded,
                 &mut tracks,
             );
@@ -417,7 +457,15 @@ impl TimelineState {
 
             self.paint_tree_track(ui, &painter, tree_track_rect, track, &font_id, definitions);
             self.paint_serial_bands(&painter, time_track_rect, track);
-            self.paint_track_clips(ui, &painter, time_track_rect, track, &font_id, definitions);
+            self.paint_track_clips(
+                ui,
+                &painter,
+                time_track_rect,
+                track,
+                &font_id,
+                &small_font_id,
+                definitions,
+            );
             self.paint_container_rails(
                 &painter,
                 time_rect,
@@ -529,15 +577,18 @@ impl TimelineState {
             pos2(label_x, rect.top()),
             pos2(rect.right() - 54.0, rect.bottom()),
         );
-        let text_color = if info.enabled() {
-            ui.visuals().text_color()
-        } else {
+        let text_color = if !info.enabled() {
             ui.visuals().weak_text_color()
+        } else if info.is_scoped() {
+            scope_color()
+        } else {
+            ui.visuals().text_color()
         };
+        let display_label = track_label(info);
         painter.with_clip_rect(label_rect).text(
             pos2(label_x, rect.center().y),
             Align2::LEFT_CENTER,
-            short_anim_name(info.anim_name()),
+            display_label,
             font_id.clone(),
             text_color,
         );
@@ -548,11 +599,7 @@ impl TimelineState {
                 ui.id().with(("animation_track", &track.path)),
                 Sense::click(),
             )
-            .on_hover_text(format!(
-                "{}\n{}",
-                info.anim_name(),
-                format_duration(duration)
-            ));
+            .on_hover_text(format_track_tooltip(info, duration));
         if response.clicked() {
             self.selected = Some(track.path.clone());
         }
@@ -613,6 +660,7 @@ impl TimelineState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn paint_track_clips(
         &mut self,
         ui: &Ui,
@@ -620,38 +668,46 @@ impl TimelineState {
         track_rect: Rect,
         track: &VisibleTrack,
         font_id: &FontId,
+        small_font_id: &FontId,
         definitions: &[AnimDefNode],
     ) {
         let mut clip_index = 0;
         while clip_index < track.clips.len() {
             let clip = &track.clips[clip_index];
-            let start_x = self.x_from_sec(track_rect, clip.global_range.start);
-            let end_x = self.x_from_sec(track_rect, clip.global_range.end);
-            if track_rect.right() < start_x || end_x < track_rect.left() {
+            let active_start_x = self.x_from_sec(track_rect, clip.global_range.start);
+            let active_end_x = self.x_from_sec(track_rect, clip.global_range.end);
+            if track_rect.right() < active_start_x || active_end_x < track_rect.left() {
                 clip_index += 1;
                 continue;
             }
 
             let nested_inset = (5.0 + clip.serial_depth as f32 * 1.5).min(9.0);
-            let zero_duration =
-                (clip.global_range.end - clip.global_range.start).abs() < f64::EPSILON;
-            let visible_start = start_x.max(track_rect.left());
-            let visible_end = if zero_duration {
-                (start_x + 4.0).min(track_rect.right())
+            let zero_duration = (clip.body_range.end - clip.body_range.start).abs() < f64::EPSILON;
+            let active_visible_start = active_start_x.max(track_rect.left());
+            let active_visible_end = if zero_duration && !clip.has_holds() {
+                (active_start_x + 4.0).min(track_rect.right())
             } else {
-                end_x.min(track_rect.right()).max(visible_start + 1.0)
+                active_end_x
+                    .min(track_rect.right())
+                    .max(active_visible_start + 1.0)
             };
 
-            if visible_end - visible_start < MIN_INTERACTIVE_CLIP_WIDTH {
+            // Only collapse ultra-narrow clips when they have no distinct hold segments.
+            if !clip.has_holds()
+                && active_visible_end - active_visible_start < MIN_INTERACTIVE_CLIP_WIDTH
+            {
                 let run_start_index = clip_index;
                 let run_start_sec = clip.global_range.start;
                 let mut run_end_sec = clip.global_range.end;
-                let mut run_end_x = visible_end;
+                let mut run_end_x = active_visible_end;
                 let mut run_inset = nested_inset;
                 let mut run_selected = self.selected.as_ref() == Some(&clip.path);
                 clip_index += 1;
 
                 while let Some(next) = track.clips.get(clip_index) {
+                    if next.has_holds() {
+                        break;
+                    }
                     let next_start_x = self.x_from_sec(track_rect, next.global_range.start);
                     let next_end_x = self.x_from_sec(track_rect, next.global_range.end);
                     if next_start_x > track_rect.right() || next_start_x > run_end_x + 1.0 {
@@ -659,7 +715,7 @@ impl TimelineState {
                     }
 
                     let next_zero_duration =
-                        (next.global_range.end - next.global_range.start).abs() < f64::EPSILON;
+                        (next.body_range.end - next.body_range.start).abs() < f64::EPSILON;
                     let next_visible_start = next_start_x.max(track_rect.left());
                     let next_visible_end = if next_zero_duration {
                         (next_start_x + 4.0).min(track_rect.right())
@@ -680,7 +736,7 @@ impl TimelineState {
                 }
 
                 let run_rect = Rect::from_min_max(
-                    pos2(visible_start, track_rect.top() + run_inset),
+                    pos2(active_visible_start, track_rect.top() + run_inset),
                     pos2(run_end_x, track_rect.bottom() - run_inset),
                 );
                 let run_len = clip_index - run_start_index;
@@ -704,70 +760,463 @@ impl TimelineState {
             }
 
             let info = definition_at_path(definitions, &clip.path);
-            let clip_rect = Rect::from_min_max(
-                pos2(visible_start, track_rect.top() + nested_inset),
-                pos2(visible_end, track_rect.bottom() - nested_inset),
-            );
+            let selected = self.selected.as_ref() == Some(&clip.path);
+            let base_color = definition_color(info);
 
+            // 1. Leading hold segment (visually separated from animation body).
+            if let Some(hb) = &clip.hold_before_range {
+                self.paint_interactive_hold_segment(
+                    ui,
+                    painter,
+                    track_rect,
+                    nested_inset,
+                    hb,
+                    HoldSide::Before,
+                    &clip.path,
+                    short_anim_name(info.anim_name()),
+                    base_color,
+                    info.enabled(),
+                    selected,
+                    small_font_id,
+                    "Hold (before)",
+                    "hold_before",
+                );
+            }
+
+            // 2. Trailing hold segment (visually separated from animation body).
+            if let Some(ha) = &clip.hold_after_range {
+                self.paint_interactive_hold_segment(
+                    ui,
+                    painter,
+                    track_rect,
+                    nested_inset,
+                    ha,
+                    HoldSide::After,
+                    &clip.path,
+                    short_anim_name(info.anim_name()),
+                    base_color,
+                    info.enabled(),
+                    selected,
+                    small_font_id,
+                    "Hold (after)",
+                    "hold_after",
+                );
+            }
+
+            // 3. Animation body (or Scoped container with its modifier window + scope hold_after).
+            if let Some(scope) = info.scope_def() {
+                self.paint_scoped_clip_body(
+                    ui,
+                    painter,
+                    track_rect,
+                    nested_inset,
+                    clip,
+                    track,
+                    info,
+                    scope,
+                    selected,
+                    font_id,
+                    small_font_id,
+                );
+            } else {
+                let body_start_x = self.x_from_sec(track_rect, clip.body_range.start);
+                let body_end_x = self.x_from_sec(track_rect, clip.body_range.end);
+                if track_rect.right() >= body_start_x && body_end_x >= track_rect.left() {
+                    let visible_start = body_start_x.max(track_rect.left());
+                    let visible_end = if zero_duration {
+                        (body_start_x + 4.0).min(track_rect.right())
+                    } else {
+                        body_end_x.min(track_rect.right()).max(visible_start + 1.0)
+                    };
+                    let clip_rect = Rect::from_min_max(
+                        pos2(visible_start, track_rect.top() + nested_inset),
+                        pos2(visible_end, track_rect.bottom() - nested_inset),
+                    );
+                    let response = ui
+                        .interact(
+                            clip_rect.expand2(vec2(2.0, 3.0)),
+                            ui.id().with(("animation_clip", &clip.path)),
+                            Sense::click(),
+                        )
+                        .on_hover_text(format_clip_tooltip(info, clip));
+                    self.paint_clip_body(
+                        painter,
+                        clip_rect,
+                        info,
+                        selected,
+                        response.hovered(),
+                        zero_duration,
+                        clip.hold_before_range.is_some(),
+                        clip.hold_after_range.is_some(),
+                        font_id,
+                    );
+                    if response.clicked() {
+                        self.selected = Some(clip.path.clone());
+                    }
+
+                    self.paint_inline_expand_toggle(
+                        ui, painter, clip_rect, clip, track, info, font_id,
+                    );
+                }
+            }
+            clip_index += 1;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_scoped_clip_body(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        track_rect: Rect,
+        nested_inset: f32,
+        clip: &VisibleClip,
+        track: &VisibleTrack,
+        info: &AnimDefNode,
+        scope: &crate::core::animation::scope::ScopeDef,
+        selected: bool,
+        font_id: &FontId,
+        small_font_id: &FontId,
+    ) {
+        let body_start_x = self.x_from_sec(track_rect, clip.body_range.start);
+        let body_end_x = self.x_from_sec(track_rect, clip.body_range.end);
+        if track_rect.right() < body_start_x || body_end_x < track_rect.left() {
+            return;
+        }
+
+        let visible_start = body_start_x.max(track_rect.left());
+        let visible_end = body_end_x.min(track_rect.right()).max(visible_start + 1.0);
+        let full_body_rect = Rect::from_min_max(
+            pos2(visible_start, track_rect.top() + nested_inset),
+            pos2(visible_end, track_rect.bottom() - nested_inset),
+        );
+
+        let color = scope_color();
+        // Paint subtle container frame across the full wrapped body span so pre-window Identity regions remain visible.
+        painter.rect_filled(
+            full_body_rect,
+            CornerRadius::same(3),
+            color.gamma_multiply(0.10),
+        );
+        painter.rect_stroke(
+            full_body_rect,
+            CornerRadius::same(3),
+            Stroke::new(1.0, color.gamma_multiply(0.35)),
+            egui::StrokeKind::Inside,
+        );
+
+        let content_duration = info.content_duration_secs();
+        let scope_short = short_anim_name(scope.scope_name());
+        if let Some(window) = scope.resolved_window(content_duration) {
+            let scope_body_global = map_child_range(info, &clip.body_range, &window);
+            let scope_zero = (scope_body_global.end - scope_body_global.start).abs() < f64::EPSILON;
+
+            // Trailing scope hold_after segment (after scope window ends, up to child body end).
+            let has_scope_hold = scope.hold_after() && window.end < content_duration - 1e-9;
+            if has_scope_hold {
+                let hold_global =
+                    map_child_range(info, &clip.body_range, &(window.end..content_duration));
+                self.paint_interactive_hold_segment(
+                    ui,
+                    painter,
+                    track_rect,
+                    nested_inset,
+                    &hold_global,
+                    HoldSide::After,
+                    &clip.path,
+                    scope_short,
+                    color,
+                    info.enabled(),
+                    selected,
+                    small_font_id,
+                    "Scope Hold (after)",
+                    "scope_hold_after",
+                );
+            }
+
+            // Active scope modifier window segment.
+            let sx0 = self.x_from_sec(track_rect, scope_body_global.start);
+            let sx1 = self.x_from_sec(track_rect, scope_body_global.end);
+            if track_rect.right() >= sx0 && sx1 >= track_rect.left() {
+                let vs = sx0.max(track_rect.left());
+                let ve = if scope_zero {
+                    (sx0 + 4.0).min(track_rect.right())
+                } else {
+                    sx1.min(track_rect.right()).max(vs + 1.0)
+                };
+                let scope_rect = Rect::from_min_max(
+                    pos2(vs, track_rect.top() + nested_inset),
+                    pos2(ve, track_rect.bottom() - nested_inset),
+                );
+                let tooltip = format!(
+                    "Scope: {}\n{} - {} ({})\nhold_after={}",
+                    scope.scope_name(),
+                    format_time(scope_body_global.start),
+                    format_time(scope_body_global.end),
+                    format_duration(scope_body_global.end - scope_body_global.start),
+                    scope.hold_after()
+                );
+                let response = ui
+                    .interact(
+                        scope_rect.expand2(vec2(2.0, 3.0)),
+                        ui.id().with(("scoped_modifier_clip", &clip.path)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(tooltip);
+                self.paint_clip_body(
+                    painter,
+                    scope_rect,
+                    info,
+                    selected,
+                    response.hovered(),
+                    scope_zero,
+                    false,
+                    has_scope_hold,
+                    font_id,
+                );
+                if response.clicked() {
+                    self.selected = Some(clip.path.clone());
+                }
+            }
+        } else {
+            // Static scope active across the entire child body span.
             let response = ui
                 .interact(
-                    clip_rect.expand2(vec2(2.0, 3.0)),
+                    full_body_rect.expand2(vec2(2.0, 3.0)),
                     ui.id().with(("animation_clip", &clip.path)),
                     Sense::click(),
                 )
                 .on_hover_text(format!(
-                    "{}\n{} - {}",
-                    info.anim_name(),
-                    format_time(clip.global_range.start),
-                    format_time(clip.global_range.end)
+                    "Scope (static): {}\n{} - {}",
+                    scope.scope_name(),
+                    format_time(clip.body_range.start),
+                    format_time(clip.body_range.end)
                 ));
-            let selected = self.selected.as_ref() == Some(&clip.path);
-            let hovered = response.hovered();
+            let zero_duration = (clip.body_range.end - clip.body_range.start).abs() < f64::EPSILON;
             self.paint_clip_body(
                 painter,
-                clip_rect,
+                full_body_rect,
                 info,
                 selected,
-                hovered,
+                response.hovered(),
                 zero_duration,
+                clip.hold_before_range.is_some(),
+                clip.hold_after_range.is_some(),
                 font_id,
             );
-
             if response.clicked() {
                 self.selected = Some(clip.path.clone());
             }
+        }
 
-            if is_expandable_container(info)
-                && !info.definitions().is_empty()
-                && clip.path != track.path
-            {
-                let marker = if self.expanded.contains(&clip.path) {
-                    egui_phosphor::regular::CARET_DOWN
-                } else {
-                    egui_phosphor::regular::CARET_RIGHT
-                };
-                let toggle_rect = Rect::from_min_size(
-                    pos2(clip_rect.left() + 2.0, clip_rect.top()),
-                    vec2(14.0, clip_rect.height()),
-                );
-                painter.text(
-                    toggle_rect.center(),
-                    Align2::CENTER_CENTER,
-                    marker,
-                    font_id.clone(),
-                    Color32::BLACK,
-                );
-                let toggle_response = ui.interact(
-                    toggle_rect.expand(2.0),
-                    ui.id().with(("animation_clip_toggle", &clip.path)),
-                    Sense::click(),
-                );
-                if toggle_response.clicked() {
-                    toggle_path(&mut self.expanded, &clip.path);
-                    self.tracks_dirty = true;
-                }
+        self.paint_inline_expand_toggle(ui, painter, full_body_rect, clip, track, info, font_id);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_inline_expand_toggle(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        clip_rect: Rect,
+        clip: &VisibleClip,
+        track: &VisibleTrack,
+        info: &AnimDefNode,
+        font_id: &FontId,
+    ) {
+        if is_expandable_container(info)
+            && !info.definitions().is_empty()
+            && clip.path != track.path
+        {
+            let marker = if self.expanded.contains(&clip.path) {
+                egui_phosphor::regular::CARET_DOWN
+            } else {
+                egui_phosphor::regular::CARET_RIGHT
+            };
+            let toggle_rect = Rect::from_min_size(
+                pos2(clip_rect.left() + 2.0, clip_rect.top()),
+                vec2(14.0, clip_rect.height()),
+            );
+            painter.text(
+                toggle_rect.center(),
+                Align2::CENTER_CENTER,
+                marker,
+                font_id.clone(),
+                Color32::BLACK,
+            );
+            let toggle_response = ui.interact(
+                toggle_rect.expand(2.0),
+                ui.id().with(("animation_clip_toggle", &clip.path)),
+                Sense::click(),
+            );
+            if toggle_response.clicked() {
+                toggle_path(&mut self.expanded, &clip.path);
+                self.tracks_dirty = true;
             }
-            clip_index += 1;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_interactive_hold_segment(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        track_rect: Rect,
+        nested_inset: f32,
+        range: &Range<f64>,
+        side: HoldSide,
+        path: &AnimationPath,
+        label_name: &str,
+        base_color: Color32,
+        enabled: bool,
+        selected: bool,
+        small_font_id: &FontId,
+        tooltip_prefix: &str,
+        id_salt: &str,
+    ) {
+        let start_x = self.x_from_sec(track_rect, range.start);
+        let end_x = self.x_from_sec(track_rect, range.end);
+        if track_rect.right() < start_x || end_x < track_rect.left() {
+            return;
+        }
+        let visible_start = start_x.max(track_rect.left());
+        let visible_end = end_x.min(track_rect.right()).max(visible_start + 1.0);
+        let rect = Rect::from_min_max(
+            pos2(visible_start, track_rect.top() + nested_inset),
+            pos2(visible_end, track_rect.bottom() - nested_inset),
+        );
+        let duration = range.end - range.start;
+        let response = ui
+            .interact(
+                rect.expand2(vec2(1.0, 2.0)),
+                ui.id().with((id_salt, path)),
+                Sense::click(),
+            )
+            .on_hover_text(format!(
+                "{tooltip_prefix}: {label_name}\n{} - {} ({})",
+                format_time(range.start),
+                format_time(range.end),
+                format_duration(duration)
+            ));
+        if response.clicked() {
+            self.selected = Some(path.clone());
+        }
+        self.paint_hold_segment(
+            painter,
+            rect,
+            side,
+            base_color,
+            enabled,
+            selected,
+            response.hovered(),
+            small_font_id,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_hold_segment(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        side: HoldSide,
+        base_color: Color32,
+        enabled: bool,
+        selected: bool,
+        hovered: bool,
+        small_font_id: &FontId,
+    ) {
+        // Muted translucent fill distinct from the solid animation body.
+        let alpha_factor = if !enabled {
+            0.10
+        } else if hovered {
+            0.30
+        } else {
+            0.20
+        };
+        let fill = base_color.gamma_multiply(alpha_factor);
+        let corner = match side {
+            HoldSide::Before => CornerRadius {
+                nw: 4,
+                sw: 4,
+                ne: 0,
+                se: 0,
+            },
+            HoldSide::After => CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 4,
+                se: 4,
+            },
+        };
+        painter.rect_filled(rect, corner, fill);
+
+        // Subtle diagonal hatching clipped to the hold segment.
+        let clipped = painter.with_clip_rect(rect);
+        let hatch_color = base_color.gamma_multiply(if hovered { 0.55 } else { 0.38 });
+        let step = 8.0;
+        let mut x = rect.left() - rect.height();
+        while x < rect.right() {
+            clipped.line_segment(
+                [pos2(x, rect.bottom()), pos2(x + rect.height(), rect.top())],
+                Stroke::new(1.0, hatch_color),
+            );
+            x += step;
+        }
+
+        // Dashed top and bottom borders to visually contrast with the solid body bar.
+        let border_color = if selected {
+            painter
+                .ctx()
+                .style_of(egui::Theme::Dark)
+                .visuals
+                .selection
+                .stroke
+                .color
+        } else {
+            base_color.gamma_multiply(0.65)
+        };
+        let dash_stroke = Stroke::new(1.0, border_color);
+        let mut dx = rect.left();
+        while dx < rect.right() {
+            let seg_end = (dx + 4.0).min(rect.right());
+            painter.line_segment(
+                [pos2(dx, rect.top()), pos2(seg_end, rect.top())],
+                dash_stroke,
+            );
+            painter.line_segment(
+                [pos2(dx, rect.bottom()), pos2(seg_end, rect.bottom())],
+                dash_stroke,
+            );
+            dx += 7.0;
+        }
+
+        // Crisp vertical divider separating the hold segment from the animation body.
+        let divider_x = match side {
+            HoldSide::Before => rect.right(),
+            HoldSide::After => rect.left(),
+        };
+        painter.line_segment(
+            [pos2(divider_x, rect.top()), pos2(divider_x, rect.bottom())],
+            Stroke::new(1.5, base_color.gamma_multiply(0.90)),
+        );
+
+        // Outer end cap line.
+        let outer_x = match side {
+            HoldSide::Before => rect.left(),
+            HoldSide::After => rect.right(),
+        };
+        painter.line_segment(
+            [pos2(outer_x, rect.top()), pos2(outer_x, rect.bottom())],
+            Stroke::new(1.0, border_color),
+        );
+
+        if rect.width() > 36.0 {
+            clipped.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "hold",
+                small_font_id.clone(),
+                Color32::WHITE.gamma_multiply(0.70),
+            );
         }
     }
 
@@ -811,6 +1260,8 @@ impl TimelineState {
         selected: bool,
         hovered: bool,
         zero_duration: bool,
+        has_hold_before: bool,
+        has_hold_after: bool,
         font_id: &FontId,
     ) {
         let mut color = definition_color(info);
@@ -831,9 +1282,21 @@ impl TimelineState {
         } else {
             color.gamma_multiply(0.72)
         };
-        painter.rect_filled(rect, CornerRadius::same(4), border);
+        let corner = CornerRadius {
+            nw: if has_hold_before { 0 } else { 4 },
+            sw: if has_hold_before { 0 } else { 4 },
+            ne: if has_hold_after { 0 } else { 4 },
+            se: if has_hold_after { 0 } else { 4 },
+        };
+        let inner_corner = CornerRadius {
+            nw: if has_hold_before { 0 } else { 3 },
+            sw: if has_hold_before { 0 } else { 3 },
+            ne: if has_hold_after { 0 } else { 3 },
+            se: if has_hold_after { 0 } else { 3 },
+        };
+        painter.rect_filled(rect, corner, border);
         let inner = rect.shrink(if selected { 2.0 } else { 1.0 });
-        painter.rect_filled(inner, CornerRadius::same(3), color);
+        painter.rect_filled(inner, inner_corner, color);
 
         if zero_duration {
             painter.line_segment(
@@ -1014,7 +1477,8 @@ fn collect_tracks(
     info: &AnimDefNode,
     path: &mut AnimationPath,
     depth: usize,
-    global_range: Range<f64>,
+    global_body_range: Range<f64>,
+    global_active_range: Range<f64>,
     expanded: &HashSet<AnimationPath>,
     output: &mut Vec<VisibleTrack>,
 ) {
@@ -1025,7 +1489,8 @@ fn collect_tracks(
         collect_serial_content(
             info,
             path,
-            global_range.clone(),
+            global_body_range.clone(),
+            global_active_range.clone(),
             0,
             expanded,
             &mut clips,
@@ -1035,7 +1500,7 @@ fn collect_tracks(
         output.push(VisibleTrack {
             path: path.clone(),
             depth,
-            global_range,
+            global_range: global_active_range,
             clips,
             serial_bands,
         });
@@ -1045,14 +1510,17 @@ fn collect_tracks(
             for (index, child) in container_info.definitions().iter().enumerate() {
                 let mut child_path = container.path.clone();
                 child_path.push(index);
-                let child_range =
-                    map_child_range(container_info, &container.global_range, &child.time_range());
+                let child_body =
+                    map_child_range(container_info, &container.body_range, &child.time_range());
+                let child_active =
+                    map_child_range(container_info, &container.body_range, &child.active_range());
                 collect_tracks(
                     roots,
                     child,
                     &mut child_path,
                     depth + 1,
-                    child_range,
+                    child_body,
+                    child_active,
                     expanded,
                     output,
                 );
@@ -1062,19 +1530,30 @@ fn collect_tracks(
         output.push(VisibleTrack {
             path: path.clone(),
             depth,
-            global_range: global_range.clone(),
-            clips: vec![VisibleClip {
-                path: path.clone(),
-                global_range: global_range.clone(),
-                serial_depth: 0,
-            }],
+            global_range: global_active_range.clone(),
+            clips: vec![VisibleClip::from_ranges(
+                path.clone(),
+                global_body_range.clone(),
+                global_active_range,
+                0,
+            )],
             serial_bands: Vec::new(),
         });
-        if info.is_container() && expanded.contains(path) {
+        if is_expandable_container(info) && expanded.contains(path) {
             for (index, child) in info.definitions().iter().enumerate() {
                 path.push(index);
-                let child_range = map_child_range(info, &global_range, &child.time_range());
-                collect_tracks(roots, child, path, depth + 1, child_range, expanded, output);
+                let child_body = map_child_range(info, &global_body_range, &child.time_range());
+                let child_active = map_child_range(info, &global_body_range, &child.active_range());
+                collect_tracks(
+                    roots,
+                    child,
+                    path,
+                    depth + 1,
+                    child_body,
+                    child_active,
+                    expanded,
+                    output,
+                );
                 path.pop();
             }
         }
@@ -1085,7 +1564,8 @@ fn collect_tracks(
 fn collect_serial_content(
     info: &AnimDefNode,
     path: &mut AnimationPath,
-    global_range: Range<f64>,
+    global_body_range: Range<f64>,
+    global_active_range: Range<f64>,
     serial_depth: usize,
     expanded: &HashSet<AnimationPath>,
     clips: &mut Vec<VisibleClip>,
@@ -1094,18 +1574,20 @@ fn collect_serial_content(
 ) {
     bands.push(SerialBand {
         path: path.clone(),
-        global_range: global_range.clone(),
+        global_range: global_active_range,
         depth: serial_depth,
     });
 
     for (index, child) in info.definitions().iter().enumerate() {
         path.push(index);
-        let child_range = map_child_range(info, &global_range, &child.time_range());
+        let child_body = map_child_range(info, &global_body_range, &child.time_range());
+        let child_active = map_child_range(info, &global_body_range, &child.active_range());
         if is_serial_container(child) {
             collect_serial_content(
                 child,
                 path,
-                child_range,
+                child_body,
+                child_active,
                 serial_depth + 1,
                 expanded,
                 clips,
@@ -1113,15 +1595,16 @@ fn collect_serial_content(
                 expanded_containers,
             );
         } else {
-            clips.push(VisibleClip {
-                path: path.clone(),
-                global_range: child_range.clone(),
+            clips.push(VisibleClip::from_ranges(
+                path.clone(),
+                child_body.clone(),
+                child_active,
                 serial_depth,
-            });
+            ));
             if is_expandable_container(child) && expanded.contains(path) {
                 expanded_containers.push(ExpandedContainer {
                     path: path.clone(),
-                    global_range: child_range,
+                    body_range: child_body,
                 });
             }
         }
@@ -1131,19 +1614,19 @@ fn collect_serial_content(
 
 fn map_child_range(
     parent: &AnimDefNode,
-    parent_global_range: &Range<f64>,
+    parent_global_body_range: &Range<f64>,
     child_range: &Range<f64>,
 ) -> Range<f64> {
     let content_duration = parent.content_duration_secs();
     if content_duration <= 0.0 {
-        return parent_global_range.start..parent_global_range.start;
+        return parent_global_body_range.start..parent_global_body_range.start;
     }
 
-    let duration = parent_global_range.end - parent_global_range.start;
+    let duration = parent_global_body_range.end - parent_global_body_range.start;
     let start_alpha = child_range.start / content_duration;
     let end_alpha = child_range.end / content_duration;
-    parent_global_range.start + duration * start_alpha
-        ..parent_global_range.start + duration * end_alpha
+    parent_global_body_range.start + duration * start_alpha
+        ..parent_global_body_range.start + duration * end_alpha
 }
 
 fn definition_at_path<'a>(roots: &'a [AnimDefNode], path: &[usize]) -> &'a AnimDefNode {
@@ -1182,6 +1665,65 @@ fn short_anim_name(name: &str) -> &str {
     }
 }
 
+fn track_label(info: &AnimDefNode) -> String {
+    if let Some(scope) = info.scope_def() {
+        format!("Scoped({})", short_anim_name(scope.scope_name()))
+    } else {
+        short_anim_name(info.anim_name()).to_owned()
+    }
+}
+
+fn format_track_tooltip(info: &AnimDefNode, active_duration: f64) -> String {
+    let mut text = format!("{}\n{}", info.anim_name(), format_duration(active_duration));
+    if info.hold_before() > 0.0 || info.hold_after() > 0.0 {
+        text.push_str(&format!(
+            "\nbody: {}  hold_before: {}  hold_after: {}",
+            format_duration(info.duration_secs()),
+            format_duration(info.hold_before()),
+            format_duration(info.hold_after()),
+        ));
+    }
+    if let Some(scope) = info.scope_def() {
+        if scope.is_static() {
+            text.push_str("\nscope: static");
+        } else if let Some(w) = scope.resolved_window(info.content_duration_secs()) {
+            text.push_str(&format!(
+                "\nscope window: {} - {} (hold_after={})",
+                format_time(w.start),
+                format_time(w.end),
+                scope.hold_after()
+            ));
+        }
+    }
+    text
+}
+
+fn format_clip_tooltip(info: &AnimDefNode, clip: &VisibleClip) -> String {
+    let mut text = format!(
+        "{}\nBody: {} - {}",
+        info.anim_name(),
+        format_time(clip.body_range.start),
+        format_time(clip.body_range.end)
+    );
+    if let Some(hb) = &clip.hold_before_range {
+        text.push_str(&format!(
+            "\nHold (before): {} - {} ({})",
+            format_time(hb.start),
+            format_time(hb.end),
+            format_duration(hb.end - hb.start)
+        ));
+    }
+    if let Some(ha) = &clip.hold_after_range {
+        text.push_str(&format!(
+            "\nHold (after): {} - {} ({})",
+            format_time(ha.start),
+            format_time(ha.end),
+            format_duration(ha.end - ha.start)
+        ));
+    }
+    text
+}
+
 fn preferred_tree_width(infos: &[AnimDefNode]) -> f32 {
     fn required_width(infos: &[AnimDefNode], container_depth: usize, widest: &mut f32) {
         for info in infos {
@@ -1192,7 +1734,7 @@ fn preferred_tree_width(infos: &[AnimDefNode]) -> f32 {
                 } else {
                     4.0
                 };
-                let label = short_anim_name(info.anim_name()).chars().count() as f32 * 7.25;
+                let label = track_label(info).chars().count() as f32 * 7.25;
                 let duration_column = 54.0;
                 *widest = widest.max(6.0 + indent + toggle + label + duration_column);
             }
@@ -1207,7 +1749,9 @@ fn preferred_tree_width(infos: &[AnimDefNode]) -> f32 {
 }
 
 fn definition_color(info: &AnimDefNode) -> Color32 {
-    let rgba = if info.is_container() {
+    let rgba = if info.is_scoped() {
+        manim::PURPLE_C.to_rgba8()
+    } else if info.is_container() {
         manim::ORANGE.to_rgba8()
     } else if info.is_audio() {
         manim::GREEN_C.to_rgba8()
@@ -1219,22 +1763,28 @@ fn definition_color(info: &AnimDefNode) -> Color32 {
     Rgba::from_srgba_unmultiplied(rgba.r, rgba.g, rgba.b, rgba.a).into()
 }
 
-/// Ordered, non-overlapping children can share one visual track.
+/// Ordered, non-overlapping `Sequence` containers fold onto one visual track.
+/// `Stack` and `Scoped` nodes are never folded as serial containers.
 fn is_serial_container(info: &AnimDefNode) -> bool {
-    info.is_container()
+    info.is_sequence()
         && info
             .definitions()
             .windows(2)
-            .all(|pair| pair[0].time_range().end <= pair[1].time_range().start)
+            .all(|pair| pair[0].active_range().end <= pair[1].active_range().start)
 }
 
-/// Overlapping children use expandable tracks instead of a shared row.
+/// `Stack`, `Scoped`, and any overlapping `Sequence` expand into child rows.
 fn is_expandable_container(info: &AnimDefNode) -> bool {
-    info.is_container() && !is_serial_container(info)
+    info.is_stack() || info.is_scoped() || (info.is_sequence() && !is_serial_container(info))
 }
 
 fn container_color() -> Color32 {
     let rgba = manim::ORANGE.to_rgba8();
+    Rgba::from_srgba_unmultiplied(rgba.r, rgba.g, rgba.b, rgba.a).into()
+}
+
+fn scope_color() -> Color32 {
+    let rgba = manim::PURPLE_C.to_rgba8();
     Rgba::from_srgba_unmultiplied(rgba.r, rgba.g, rgba.b, rgba.a).into()
 }
 
@@ -1278,8 +1828,13 @@ fn format_time(sec: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ranim_core::animation::{
-        AnimRecipe, def_node::AnimDefNodeContent, eval::Static, node::AnimNode,
+    use ranim_core::{
+        animation::{
+            AnimRecipe, build::PlaybackExt, compose::sequence::AnimSequence, eval::Static,
+            node::AnimNode, scope,
+        },
+        glam::DVec3,
+        lagged, stack,
     };
 
     fn animation(range: Range<f64>) -> AnimDefNode {
@@ -1289,44 +1844,99 @@ mod tests {
     }
 
     #[test]
-    fn children_are_laid_out_by_placement_instead_of_authoring_type() {
-        let mut group = AnimDefNode::children(vec![animation(0.0..1.0), animation(1.0..3.0)]);
-        group.time_range = Some(0.0..3.0);
-        group.internal_time_secs = Some(3.0);
+    fn sequence_folds_onto_one_track_while_stack_and_scoped_expand() {
+        let mut seq = AnimDefNode::sequence(vec![animation(0.0..1.0), animation(1.0..3.0)]);
+        seq.time_range = Some(0.0..3.0);
+        seq.internal_time_secs = Some(3.0);
         let mut tracks = Vec::new();
         collect_tracks(
-            std::slice::from_ref(&group),
-            &group,
+            std::slice::from_ref(&seq),
+            &seq,
             &mut vec![0],
             0,
+            10.0..16.0,
             10.0..16.0,
             &HashSet::from([vec![0]]),
             &mut tracks,
         );
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].clips.len(), 2);
-        assert_eq!(tracks[0].clips[0].global_range, 10.0..12.0);
-        assert_eq!(tracks[0].clips[1].global_range, 12.0..16.0);
+        assert_eq!(tracks[0].clips[0].body_range, 10.0..12.0);
+        assert_eq!(tracks[0].clips[1].body_range, 12.0..16.0);
 
-        let AnimDefNodeContent::Children(children) = &mut group.content else {
-            panic!()
-        };
-        children[0].time_range = Some(0.0..2.0);
+        // Stack always expands even when children do not overlap.
+        let mut stk = AnimDefNode::stack(vec![animation(0.0..1.0), animation(1.0..3.0)]);
+        stk.time_range = Some(0.0..3.0);
+        stk.internal_time_secs = Some(3.0);
         tracks.clear();
         collect_tracks(
-            std::slice::from_ref(&group),
-            &group,
+            std::slice::from_ref(&stk),
+            &stk,
             &mut vec![0],
             0,
+            10.0..16.0,
             10.0..16.0,
             &HashSet::from([vec![0]]),
             &mut tracks,
         );
         assert_eq!(tracks.len(), 3);
         assert_eq!(tracks[1].path, vec![0, 0]);
-        assert_eq!(tracks[1].global_range, 10.0..14.0);
+        assert_eq!(tracks[1].global_range, 10.0..12.0);
         assert_eq!(tracks[2].path, vec![0, 1]);
         assert_eq!(tracks[2].global_range, 12.0..16.0);
+
+        // Scoped is never folded by is_serial_container and expands to show its child.
+        let scoped: AnimDefNode = stack![
+            Static(1_u8).with_duration(1.0),
+            Static(2_u8).with_duration(2.0),
+        ]
+        .with_scope(scope::shift(DVec3::X).at(0.5).with_duration(1.0));
+        assert!(!is_serial_container(&scoped));
+        assert!(is_expandable_container(&scoped));
+        let roots = [scoped];
+        let state = TimelineState::new(2.0, &roots);
+        let tracks = state.build_visible_tracks(&roots);
+        // Row 0: Scoped, Row 1: inner Stack, Row 2 & 3: Stack children
+        assert_eq!(tracks.len(), 4);
+        assert_eq!(tracks[0].path, vec![0]);
+        assert_eq!(tracks[1].path, vec![0, 0]);
+    }
+
+    #[test]
+    fn sequence_holds_and_lagged_fills_keep_body_and_hold_segments_separate() {
+        let mut seq = AnimSequence::new();
+        seq.push(Static(1_u8).with_duration(1.0)).hold(2.0);
+        let seq_node: AnimDefNode = seq.into();
+        let roots = [seq_node];
+        let state = TimelineState::new(3.0, &roots);
+        let tracks = state.build_visible_tracks(&roots);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].clips.len(), 1);
+        let clip = &tracks[0].clips[0];
+        assert_eq!(clip.body_range, 0.0..1.0);
+        assert_eq!(clip.hold_before_range, None);
+        assert_eq!(clip.hold_after_range, Some(1.0..3.0));
+        assert_eq!(clip.global_range, 0.0..3.0);
+
+        // Lagged expands as a Stack where each child separates body vs leading/trailing holds.
+        let lagged_node: AnimDefNode = lagged![
+            0.5;
+            Static(1_u8).with_duration(1.0),
+            Static(2_u8).with_duration(1.0),
+        ]
+        .into();
+        let roots = [lagged_node];
+        let state = TimelineState::new(1.5, &roots);
+        let tracks = state.build_visible_tracks(&roots);
+        assert_eq!(tracks.len(), 3);
+        // Child 0: body 0..1, hold_after 1..1.5
+        assert_eq!(tracks[1].clips[0].body_range, 0.0..1.0);
+        assert_eq!(tracks[1].clips[0].hold_before_range, None);
+        assert_eq!(tracks[1].clips[0].hold_after_range, Some(1.0..1.5));
+        // Child 1: hold_before 0..0.5, body 0.5..1.5
+        assert_eq!(tracks[2].clips[0].body_range, 0.5..1.5);
+        assert_eq!(tracks[2].clips[0].hold_before_range, Some(0.0..0.5));
+        assert_eq!(tracks[2].clips[0].hold_after_range, None);
     }
 
     #[test]
@@ -1334,7 +1944,7 @@ mod tests {
         struct Expand;
         impl AnimRecipe<()> for Expand {
             fn build(&self, _: &()) -> AnimNode {
-                AnimDefNode::children(vec![animation(0.0..1.0), animation(1.0..2.0)]).build()
+                AnimDefNode::sequence(vec![animation(0.0..1.0), animation(1.0..2.0)]).build()
             }
         }
         let definition = AnimDefNode::from_recipe((), Expand);

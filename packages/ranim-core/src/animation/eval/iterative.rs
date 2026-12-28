@@ -234,14 +234,14 @@ where
 impl<E> crate::animation::build::Unplaced for Iterative<E>
 where
     E: IterativeEval + Clone + 'static,
-    E::Output: Lower + Clone + Send + Sync + 'static,
+    E::Output: Lower + Clone + 'static,
 {
 }
 
 impl<E> From<Iterative<E>> for crate::animation::def_node::AnimDefNode
 where
     E: IterativeEval + Clone + 'static,
-    E::Output: Lower + Clone + Send + Sync + 'static,
+    E::Output: Lower + Clone + 'static,
 {
     fn from(definition: Iterative<E>) -> Self {
         Self::leaf(definition)
@@ -250,7 +250,7 @@ where
 impl<E> crate::animation::def_node::DynAnimDef for Iterative<E>
 where
     E: IterativeEval + Clone + 'static,
-    E::Output: Lower + Clone + Send + Sync + 'static,
+    E::Output: Lower + Clone + 'static,
 {
     fn build(&self) -> crate::animation::node::AnimNode {
         let mut eval = Iterative::new(self.initial.clone(), self.eval.clone());

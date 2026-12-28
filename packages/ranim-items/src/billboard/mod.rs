@@ -24,7 +24,7 @@ use ranim_core::{
     color::{AlphaColor, Srgb},
     components::width::{StrokeWidthUnit, Width},
     glam::{DAffine3, DVec3},
-    lower::{LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform},
+    lower::{ApplyScope, LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform},
     traits::{
         Alignable, ApplyTransform, Empty, FillColor, Interpolatable, Opacity, Partial, StrokeColor,
         StrokeWidth,
@@ -177,17 +177,28 @@ pub trait BillboardExt: Sized {
 
 impl<T> BillboardExt for T {}
 
-impl<T: Lower> Lower for Billboard<T> {
-    fn lower(self, ctx: &mut LowerContext<'_>) {
+impl ApplyScope for BillboardMode {
+    fn apply_scope(self, ctx: &mut LowerContext<'_>, body: &mut dyn FnMut(&mut LowerContext<'_>)) {
         let outer_transform = ctx
             .get::<WorldTransform>()
             .map_or(DAffine3::IDENTITY, |wt| wt.0);
         let state = BillboardState {
-            mode: self.mode,
+            mode: self,
             outer_transform,
         };
         ctx.with_scope(ResetWorldTransform, |ctx| {
-            ctx.with_scope(state, |ctx| self.inner.lower(ctx));
+            ctx.with_scope(state, |ctx| body(ctx));
+        });
+    }
+}
+
+impl<T: Lower> Lower for Billboard<T> {
+    fn lower(self, ctx: &mut LowerContext<'_>) {
+        let mut inner = Some(self.inner);
+        self.mode.apply_scope(ctx, &mut |ctx| {
+            if let Some(inner) = inner.take() {
+                inner.lower(ctx);
+            }
         });
     }
 }
@@ -481,5 +492,107 @@ mod tests {
             dvec3(0.0, 2.0, 0.0),
         ));
         assert!(wrapped.inner.abs_diff_eq(dvec3(0.0, 3.0, 0.0), 1e-12));
+    }
+
+    #[test]
+    fn scoped_vstyle_mstyle_and_billboard_mode_compose_on_timelines() {
+        use crate::{
+            mesh::{MStyle, Sphere},
+            vitem::{VPath, VStyle, geometry::Square},
+        };
+        use ranim_core::{
+            RanimScene,
+            animation::{build::PlaybackExt, eval::Static, scope},
+            color::palettes::manim,
+            stack,
+        };
+
+        let outer_pos = dvec3(4.0, 2.0, 1.0);
+        let inner_scale = DAffine3::from_scale(dvec3(2.0, 2.0, 1.0));
+
+        let v_a = VStyle::default().with_fill_color(manim::BLUE_C);
+        let v_b = VStyle::default().with_fill_color(manim::RED_C);
+        let m_style = MStyle::default()
+            .with_color(manim::GREEN_C)
+            .with_flat_shading(true);
+
+        let mut scene = RanimScene::new();
+        scene.play(
+            stack![
+                Static(Square::new(1.0).transformed(inner_scale))
+                    .with_duration(2.0)
+                    .with_scope(BillboardMode::Spherical)
+                    .with_scope(scope::lerp(v_a.clone(), v_b.clone())),
+                Static(Sphere::new(0.5))
+                    .with_duration(2.0)
+                    .with_scope(m_style.clone()),
+            ]
+            .with_scope(scope::transform(Translation(outer_pos))),
+        );
+
+        let mut frame = EvaluatedFrame::new();
+        scene.seal().eval_at_sec(1.0, &mut frame);
+
+        // Square received VStyle (midpoint lerp), reset local WorldTransform (inner_scale),
+        // and BillboardState capturing outer_pos.
+        let vpaths = frame.column::<VPath>();
+        assert_eq!(vpaths.len(), 1);
+        let sq_id = vpaths[0].0;
+        let sq_style = frame
+            .column::<VStyle>()
+            .iter()
+            .find(|(id, _)| *id == sq_id)
+            .expect("vstyle present")
+            .1
+            .clone();
+        assert_eq!(sq_style, v_a.lerp(&v_b, 0.5));
+        let sq_bb = frame
+            .column::<BillboardState>()
+            .iter()
+            .find(|(id, _)| *id == sq_id)
+            .expect("billboard state present")
+            .1;
+        assert_eq!(sq_bb.mode, BillboardMode::Spherical);
+        assert!(
+            sq_bb
+                .outer_transform
+                .abs_diff_eq(DAffine3::from_translation(outer_pos), 1e-12)
+        );
+        let sq_wt = frame
+            .column::<WorldTransform>()
+            .iter()
+            .find(|(id, _)| *id == sq_id)
+            .expect("local world transform present")
+            .1;
+        assert!(sq_wt.0.abs_diff_eq(inner_scale, 1e-12));
+
+        // Sibling Sphere was NOT polluted by BillboardState and received outer_pos + MStyle.
+        let meshes = frame.column::<crate::mesh::Mesh>();
+        assert_eq!(meshes.len(), 1);
+        let sp_id = meshes[0].0;
+        assert!(
+            frame
+                .column::<BillboardState>()
+                .iter()
+                .all(|(id, _)| *id != sp_id)
+        );
+        let sp_mstyle = &frame
+            .column::<MStyle>()
+            .iter()
+            .find(|(id, _)| *id == sp_id)
+            .expect("mstyle present")
+            .1;
+        assert_eq!(*sp_mstyle, m_style);
+        let sp_wt = frame
+            .column::<WorldTransform>()
+            .iter()
+            .find(|(id, _)| *id == sp_id)
+            .expect("sphere world transform present")
+            .1;
+        assert!(
+            sp_wt
+                .0
+                .abs_diff_eq(DAffine3::from_translation(outer_pos), 1e-12)
+        );
     }
 }

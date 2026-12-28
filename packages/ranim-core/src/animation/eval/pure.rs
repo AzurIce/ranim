@@ -38,14 +38,14 @@ where
 
 impl<T, F> crate::animation::build::Unplaced for Pure<F>
 where
-    T: Lower + Clone + Send + Sync + 'static,
+    T: Lower,
     F: Fn(f64) -> T + Clone + 'static,
 {
 }
 
 impl<T, F> From<Pure<F>> for crate::animation::def_node::AnimDefNode
 where
-    T: Lower + Clone + Send + Sync + 'static,
+    T: Lower,
     F: Fn(f64) -> T + Clone + 'static,
 {
     fn from(definition: Pure<F>) -> Self {
@@ -54,7 +54,7 @@ where
 }
 impl<T, F> crate::animation::def_node::DynAnimDef for Pure<F>
 where
-    T: Lower + Clone + Send + Sync + 'static,
+    T: Lower,
     F: Fn(f64) -> T + Clone + 'static,
 {
     fn build(&self) -> crate::animation::node::AnimNode {

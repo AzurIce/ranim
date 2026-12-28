@@ -7,7 +7,7 @@
 //! ```
 //! use ranim_core::animation::{def_node::AnimDefNode, build::{PlaybackExt, Unplaced}};
 //!
-//! let definition: AnimDefNode = AnimDefNode::children(Vec::new())
+//! let definition: AnimDefNode = AnimDefNode::stack(Vec::new())
 //!     .with_duration(2.0)
 //!     .with_enabled(false)
 //!     .at(3.0)
@@ -17,7 +17,10 @@
 //! assert_eq!(definition.build().time_range(), 3.0..5.0);
 //! ```
 
-use super::def_node::{AnimDef, AnimDefNode, AnimDefRate};
+use super::{
+    def_node::{AnimDef, AnimDefNode, AnimDefRate},
+    scope::IntoScopeDef,
+};
 use crate::animation::AnimRecipe;
 
 /// A definition whose placement has not been fixed by an [`At`] wrapper.
@@ -27,7 +30,7 @@ use crate::animation::AnimRecipe;
 ///
 /// ```compile_fail
 /// use ranim_core::animation::{def_node::AnimDefNode, build::{PlaybackExt, Unplaced}};
-/// let _ = AnimDefNode::children(Vec::new()).at(1.0).with_duration(2.0);
+/// let _ = AnimDefNode::stack(Vec::new()).at(1.0).with_duration(2.0);
 /// ```
 pub trait Unplaced: Into<AnimDefNode> {
     /// Shift the definition in its parent's time coordinates.
@@ -68,6 +71,14 @@ pub trait PlaybackExt: Unplaced {
     /// Override whether the definition contributes output.
     fn with_enabled(self, enabled: bool) -> Paramed<Self> {
         Paramed::new(self).with_enabled(enabled)
+    }
+
+    /// Wrap this definition in a [`Scoped`](super::def_node::AnimDefNodeContent::Scoped)
+    /// modifier (transform, style, billboard, or custom [`ApplyScope`](crate::lower::ApplyScope)).
+    ///
+    /// Multiple calls chain cleanly from inner to outer scope.
+    fn with_scope(self, scope: impl IntoScopeDef) -> AnimDefNode {
+        AnimDefNode::scoped(scope, self)
     }
 }
 impl<A: Unplaced> PlaybackExt for A {}

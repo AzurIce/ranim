@@ -2,7 +2,7 @@
 
 use std::any::type_name;
 
-use crate::animation::{build::Unplaced, def_node::AnimDefNode, eval::HeldOutput};
+use crate::animation::{build::Unplaced, def_node::AnimDefNode};
 
 /// Dynamic sequential animation container.
 ///
@@ -20,11 +20,12 @@ impl AnimSequence {
         Self::default()
     }
 
-    /// Append an animation at the current cursor and advance by its local extent.
+    /// Append an animation at the current cursor and advance by its active extent.
     pub fn push<A: Unplaced + 'static>(&mut self, animation: A) -> &mut Self {
         let mut animation = animation.into();
-        let duration_secs = animation.duration_secs();
-        animation.shift_by(self.cursor_sec);
+        let active = animation.active_range();
+        let duration_secs = active.end - active.start;
+        animation.shift_by(self.cursor_sec - active.start);
         self.animations.push(animation);
         self.cursor_sec += duration_secs;
         self
@@ -62,7 +63,13 @@ impl AnimSequence {
         self
     }
 
-    /// Advance the cursor while holding a snapshot of its preceding state.
+    /// Advance the cursor while holding the preceding active animation's final state.
+    ///
+    /// Implemented declaratively by extending the preceding active node's
+    /// [`AnimDefNode::hold_after`] margin rather than capturing an eager
+    /// snapshot, so entity IDs stay continuous, edits to source definitions
+    /// propagate automatically, and enclosing scopes remain active throughout
+    /// the hold.
     pub fn hold(&mut self, secs: f64) -> &mut Self {
         assert!(
             secs.is_finite() && secs >= 0.0,
@@ -74,17 +81,12 @@ impl AnimSequence {
 
         if let Some(animation) = self
             .animations
-            .iter()
+            .iter_mut()
             .rev()
             .find(|animation| animation.contains_sec(self.cursor_sec, self.cursor_sec))
+            && animation.enabled()
         {
-            let mut state = Vec::new();
-            animation.build().capture_at(self.cursor_sec, &mut state);
-            if !state.is_empty() {
-                let mut held = AnimDefNode::leaf(HeldOutput::new(state));
-                held.time_range = Some(self.cursor_sec..self.cursor_sec + secs);
-                self.animations.push(held);
-            }
+            animation.hold_after += secs;
         }
         self.cursor_sec += secs;
         self
@@ -125,11 +127,10 @@ impl AnimSequence {
 
 impl Unplaced for AnimSequence {}
 impl From<AnimSequence> for AnimDefNode {
-    /// Retain placements, discarding covered points and excluding earlier endpoints.
+    /// Retain placements, discarding covered zero-active-duration points and
+    /// excluding earlier coincident right endpoints.
     fn from(sequence: AnimSequence) -> Self {
         let duration_secs = sequence.cursor_sec;
-        // Holds have already captured their snapshots, so covered point clips
-        // can be discarded when converting the sequence into a definition node.
         let last_at_end = sequence
             .animations
             .iter()
@@ -139,16 +140,17 @@ impl From<AnimSequence> for AnimDefNode {
             .into_iter()
             .enumerate()
             .filter_map(|(index, mut animation)| {
-                if animation.duration_secs() == 0.0 && Some(index) != last_at_end {
+                let active = animation.active_range();
+                if active.end - active.start == 0.0 && Some(index) != last_at_end {
                     return None;
                 }
-                if animation.time_range().end == duration_secs && Some(index) != last_at_end {
+                if active.end == duration_secs && Some(index) != last_at_end {
                     animation.end_inclusive = Some(false);
                 }
                 Some(animation)
             })
             .collect();
-        let mut node = Self::children(children);
+        let mut node = Self::sequence(children);
         node.internal_time_secs = Some(duration_secs);
         node.time_range = Some(0.0..duration_secs);
         node.anim_name = Some(type_name::<AnimSequence>());

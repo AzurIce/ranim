@@ -2,8 +2,9 @@
 //!
 //! [`AnimDef`] pairs an input snapshot with a recipe. [`AnimDefNode`] keeps
 //! those pairs behind [`DynAnimDef`] at its leaves and owns child definitions
-//! at its branches. Building borrows the entire tree, preparing a fresh
-//! [`AnimNode`] without replacing any definition with execution data.
+//! in `Stack`, `Sequence`, and `Scoped` branches. Building borrows the entire
+//! tree, preparing a fresh [`AnimNode`] without replacing any definition with
+//! execution data.
 //!
 //! ```
 //! use ranim_core::animation::{
@@ -33,13 +34,16 @@
 //! implement [`Unplaced`](super::build::Unplaced), parameter builders produce
 //! [`Paramed`](super::build::Paramed), and [`At`](super::build::At)
 //! fixes placement. Converting any of these to `AnimDefNode` retains the
-//! definition. Placement can temporarily build a node to resolve its natural window.
+//! definition. Placement can temporarily build a leaf node to resolve its
+//! natural window.
 
 use std::{any::Any, ops::Range};
 
 use super::{
     AnimRecipe, AnimWriteBack,
+    compose::{sequence::AnimSequence, stack::AnimStack},
     node::{AnimNode, NodeContent},
+    scope::{IntoScopeDef, ScopeDef},
 };
 
 /// An input snapshot paired with a recipe accepting that input.
@@ -148,10 +152,21 @@ impl dyn DynAnimDef {
     }
 }
 
-/// Definition-tree content, before any runtime expansion or preparation.
+/// Definition-tree content, mirroring runtime [`NodeContent`].
 pub enum AnimDefNodeContent {
-    /// Already placed child definitions in this node's local content coordinates.
-    Children(Vec<AnimDefNode>),
+    /// Parallel child definitions in this node's local content coordinates.
+    /// Each child receives an isolated `FrameItemId` via `with_id(idx)`.
+    Stack(Vec<AnimDefNode>),
+    /// Sequential child definitions in this node's local content coordinates.
+    /// Children share the parent's `FrameItemId` namespace.
+    Sequence(Vec<AnimDefNode>),
+    /// Scoped modifier wrapping a child definition.
+    Scoped {
+        /// Retained scope modifier definition with its own local time window.
+        scope: ScopeDef,
+        /// Wrapped child definition.
+        child: Box<AnimDefNode>,
+    },
     /// A retained input/recipe pair that may build any kind of runtime subtree.
     Leaf(Box<dyn DynAnimDef>),
 }
@@ -171,11 +186,20 @@ pub enum AnimDefRate {
 /// Editing one child does not move its siblings. Optional playback fields are
 /// overrides: an unspecified field preserves the recipe's own default.
 /// Containers retain their authored spans, including trailing gaps.
+///
+/// Holds are declarative: [`Self::time_range`] describes the animation body
+/// (`play_start..play_end`), while [`Self::hold_before`] and
+/// [`Self::hold_after`] extend [`Self::active_range`] by clamping evaluation to
+/// the body's endpoints without materializing snapshot leaves.
 pub struct AnimDefNode {
-    /// Retained child definitions or an erased complete leaf definition.
+    /// Retained branch children, scoped modifier, or erased leaf definition.
     pub content: AnimDefNodeContent,
-    /// Optional parent-time window. Changing it remaps content, not child placement.
+    /// Optional parent-time body window. Changing it remaps content, not child placement.
     pub time_range: Option<Range<f64>>,
+    /// Leading hold duration before `time_range.start`, clamped at `alpha = 0.0`.
+    pub hold_before: f64,
+    /// Trailing hold duration after `time_range.end`, clamped at `alpha = 1.0`.
+    pub hold_after: f64,
     /// Optional rate override; `None` preserves the recipe's mapping.
     pub rate_func: Option<AnimDefRate>,
     /// Optional enable override; `None` preserves the recipe's value.
@@ -189,17 +213,23 @@ pub struct AnimDefNode {
 }
 
 impl AnimDefNode {
-    /// Retain an erased definition without building execution state.
-    pub fn leaf(definition: impl DynAnimDef) -> Self {
+    fn new_with_content(content: AnimDefNodeContent) -> Self {
         Self {
-            content: AnimDefNodeContent::Leaf(Box::new(definition)),
+            content,
             time_range: None,
+            hold_before: 0.0,
+            hold_after: 0.0,
             rate_func: None,
             enabled: None,
             internal_time_secs: None,
             end_inclusive: None,
             anim_name: None,
         }
+    }
+
+    /// Retain an erased definition without building execution state.
+    pub fn leaf(definition: impl DynAnimDef) -> Self {
+        Self::new_with_content(AnimDefNodeContent::Leaf(Box::new(definition)))
     }
 
     /// Retain an input snapshot and recipe as a leaf definition.
@@ -207,46 +237,98 @@ impl AnimDefNode {
         Self::leaf(AnimDef::new(initial, recipe))
     }
 
-    /// Retain children with explicit local placements, without preparing them.
-    pub fn children(children: Vec<Self>) -> Self {
-        Self {
-            content: AnimDefNodeContent::Children(children),
-            time_range: None,
-            rate_func: None,
-            enabled: None,
-            internal_time_secs: None,
-            end_inclusive: None,
-            anim_name: None,
-        }
+    /// Retain parallel children with isolated `FrameItemId`s (`Stack`).
+    pub fn stack(children: Vec<Self>) -> Self {
+        Self::new_with_content(AnimDefNodeContent::Stack(children))
+    }
+
+    /// Retain sequential children sharing the parent `FrameItemId` (`Sequence`).
+    pub fn sequence(children: Vec<Self>) -> Self {
+        Self::new_with_content(AnimDefNodeContent::Sequence(children))
+    }
+
+    /// Wrap `child` in a [`Scoped`](AnimDefNodeContent::Scoped) modifier.
+    pub fn scoped(scope: impl IntoScopeDef, child: impl Into<Self>) -> Self {
+        Self::new_with_content(AnimDefNodeContent::Scoped {
+            scope: scope.into_scope_def(),
+            child: Box::new(child.into()),
+        })
     }
 
     /// Build a fresh runtime tree, retaining inputs, recipes, and child definitions.
     ///
-    /// A branch's natural content span is `0..max(child.time_range.end)`, unless
-    /// an authored content span preserves additional gaps.
+    /// A branch's natural content span is `0..max(child.active_range().end)`,
+    /// unless an authored content span preserves additional gaps.
     /// An explicit window remaps that span without changing its children's times.
     ///
     /// # Panics
     ///
-    /// Panics if an effective window or content span is non-finite or has
-    /// negative duration.
+    /// Panics if an effective window, hold margin, or content span is
+    /// non-finite or negative.
     pub fn build(&self) -> AnimNode {
+        assert_valid_hold("hold_before", self.hold_before);
+        assert_valid_hold("hold_after", self.hold_after);
+
         let mut node = match &self.content {
             AnimDefNodeContent::Leaf(definition) => definition.build(),
-            AnimDefNodeContent::Children(children) => {
+            AnimDefNodeContent::Stack(children) => {
                 let children: Vec<_> = children.iter().map(Self::build).collect();
                 let duration = children
                     .iter()
-                    .map(|node| node.time_range.end)
+                    .map(|node| node.active_range().end)
                     .fold(0.0, f64::max);
                 AnimNode {
-                    content: NodeContent::Children(children),
+                    content: NodeContent::Stack(children),
                     internal_time_secs: self.internal_time_secs.unwrap_or(duration),
                     rate_func: None,
                     time_range: 0.0..duration,
+                    hold_before: 0.0,
+                    hold_after: 0.0,
                     end_inclusive: true,
                     enabled: true,
-                    anim_name: std::any::type_name::<Self>(),
+                    anim_name: std::any::type_name::<AnimStack>(),
+                }
+            }
+            AnimDefNodeContent::Sequence(children) => {
+                let children: Vec<_> = children.iter().map(Self::build).collect();
+                let duration = children
+                    .iter()
+                    .map(|node| node.active_range().end)
+                    .fold(0.0, f64::max);
+                AnimNode {
+                    content: NodeContent::Sequence(children),
+                    internal_time_secs: self.internal_time_secs.unwrap_or(duration),
+                    rate_func: None,
+                    time_range: 0.0..duration,
+                    hold_before: 0.0,
+                    hold_after: 0.0,
+                    end_inclusive: true,
+                    enabled: true,
+                    anim_name: std::any::type_name::<AnimSequence>(),
+                }
+            }
+            AnimDefNodeContent::Scoped { scope, child } => {
+                let child = child.build();
+                let duration = child.active_range().end.max(0.0);
+                let content_duration = self.internal_time_secs.unwrap_or(duration);
+                assert!(
+                    content_duration.is_finite() && content_duration >= 0.0,
+                    "content duration must be finite and non-negative"
+                );
+                let scope_track = scope.build(content_duration);
+                AnimNode {
+                    content: NodeContent::Scoped {
+                        scope: scope_track,
+                        child: Box::new(child),
+                    },
+                    internal_time_secs: content_duration,
+                    rate_func: None,
+                    time_range: 0.0..duration,
+                    hold_before: 0.0,
+                    hold_after: 0.0,
+                    end_inclusive: true,
+                    enabled: true,
+                    anim_name: scope.scope_name(),
                 }
             }
         };
@@ -254,6 +336,9 @@ impl AnimDefNode {
             node.time_range = window.clone();
         }
         assert_valid_window(&node.time_range);
+        node.hold_before += self.hold_before;
+        node.hold_after += self.hold_after;
+        assert_valid_window(&node.active_range());
         if let Some(duration) = self.internal_time_secs {
             assert!(
                 duration.is_finite() && duration >= 0.0,
@@ -279,33 +364,107 @@ impl AnimDefNode {
         node
     }
 
-    /// Resolve the authored window, temporarily building natural defaults if needed.
+    /// Resolve the authored body window (`play_start..play_end`), temporarily
+    /// building a leaf's natural default if needed.
     pub fn time_range(&self) -> Range<f64> {
         let window = self
             .time_range
             .clone()
-            .unwrap_or_else(|| self.build().time_range());
+            .unwrap_or_else(|| match &self.content {
+                AnimDefNodeContent::Stack(children) | AnimDefNodeContent::Sequence(children) => {
+                    let end = children
+                        .iter()
+                        .map(|child| child.active_range().end)
+                        .fold(0.0, f64::max);
+                    0.0..end
+                }
+                AnimDefNodeContent::Scoped { child, .. } => {
+                    let end = child.active_range().end.max(0.0);
+                    0.0..end
+                }
+                AnimDefNodeContent::Leaf(_) => self.build().time_range(),
+            });
         assert_valid_window(&window);
         window
     }
 
-    /// Authored duration, including any playback override.
+    /// Leading hold duration before [`Self::time_range`], in seconds.
+    pub fn hold_before(&self) -> f64 {
+        assert_valid_hold("hold_before", self.hold_before);
+        self.hold_before
+    }
+
+    /// Trailing hold duration after [`Self::time_range`], in seconds.
+    pub fn hold_after(&self) -> f64 {
+        assert_valid_hold("hold_after", self.hold_after);
+        self.hold_after
+    }
+
+    /// Total active window including holds:
+    /// `(time_range.start - hold_before)..(time_range.end + hold_after)`.
+    pub fn active_range(&self) -> Range<f64> {
+        assert_valid_hold("hold_before", self.hold_before);
+        assert_valid_hold("hold_after", self.hold_after);
+        let range = self.time_range();
+        let active = (range.start - self.hold_before)..(range.end + self.hold_after);
+        assert_valid_window(&active);
+        active
+    }
+
+    /// Authored body duration, excluding `hold_before` and `hold_after`.
     pub fn duration_secs(&self) -> f64 {
         let window = self.time_range();
         window.end - window.start
     }
 
+    /// Total active duration, including `hold_before` and `hold_after`.
+    pub fn active_duration_secs(&self) -> f64 {
+        let active = self.active_range();
+        active.end - active.start
+    }
+
     /// Direct child definitions, without expanding a leaf recipe's runtime output.
+    ///
+    /// `Scoped` nodes expose their wrapped child as a single-element slice.
     pub fn definitions(&self) -> &[Self] {
         match &self.content {
-            AnimDefNodeContent::Children(children) => children,
+            AnimDefNodeContent::Stack(children) | AnimDefNodeContent::Sequence(children) => {
+                children
+            }
+            AnimDefNodeContent::Scoped { child, .. } => std::slice::from_ref(child.as_ref()),
             AnimDefNodeContent::Leaf(_) => &[],
         }
     }
 
-    /// Whether this definition explicitly contains children.
+    /// Whether this definition is a parallel `Stack` container.
+    pub fn is_stack(&self) -> bool {
+        matches!(self.content, AnimDefNodeContent::Stack(_))
+    }
+
+    /// Whether this definition is a sequential `Sequence` container.
+    pub fn is_sequence(&self) -> bool {
+        matches!(self.content, AnimDefNodeContent::Sequence(_))
+    }
+
+    /// Whether this definition is a `Scoped` modifier wrapper.
+    pub fn is_scoped(&self) -> bool {
+        matches!(self.content, AnimDefNodeContent::Scoped { .. })
+    }
+
+    /// Borrow the retained [`ScopeDef`] when this node is `Scoped`.
+    pub fn scope_def(&self) -> Option<&ScopeDef> {
+        match &self.content {
+            AnimDefNodeContent::Scoped { scope, .. } => Some(scope),
+            _ => None,
+        }
+    }
+
+    /// Whether this definition is a `Stack` or `Sequence` container.
     pub fn is_container(&self) -> bool {
-        matches!(self.content, AnimDefNodeContent::Children(_))
+        matches!(
+            self.content,
+            AnimDefNodeContent::Stack(_) | AnimDefNodeContent::Sequence(_)
+        )
     }
 
     /// Whether this definition is a directly authored sound.
@@ -317,7 +476,9 @@ impl AnimDefNode {
     /// Author-facing type name, independent of any runtime expansion.
     pub fn anim_name(&self) -> &'static str {
         self.anim_name.unwrap_or_else(|| match &self.content {
-            AnimDefNodeContent::Children(_) => std::any::type_name::<Self>(),
+            AnimDefNodeContent::Stack(_) => std::any::type_name::<AnimStack>(),
+            AnimDefNodeContent::Sequence(_) => std::any::type_name::<AnimSequence>(),
+            AnimDefNodeContent::Scoped { scope, .. } => scope.scope_name(),
             AnimDefNodeContent::Leaf(leaf) => leaf.anim_name(),
         })
     }
@@ -326,10 +487,13 @@ impl AnimDefNode {
     pub fn content_duration_secs(&self) -> f64 {
         self.internal_time_secs
             .unwrap_or_else(|| match &self.content {
-                AnimDefNodeContent::Children(children) => children
-                    .iter()
-                    .map(|child| child.time_range().end)
-                    .fold(0.0, f64::max),
+                AnimDefNodeContent::Stack(children) | AnimDefNodeContent::Sequence(children) => {
+                    children
+                        .iter()
+                        .map(|child| child.active_range().end)
+                        .fold(0.0, f64::max)
+                }
+                AnimDefNodeContent::Scoped { child, .. } => child.active_range().end.max(0.0),
                 AnimDefNodeContent::Leaf(_) => self.build().internal_time_secs,
             })
     }
@@ -337,7 +501,9 @@ impl AnimDefNode {
     /// Effective enable setting, including the recipe's default.
     pub fn enabled(&self) -> bool {
         self.enabled.unwrap_or_else(|| match &self.content {
-            AnimDefNodeContent::Children(_) => true,
+            AnimDefNodeContent::Stack(_)
+            | AnimDefNodeContent::Sequence(_)
+            | AnimDefNodeContent::Scoped { .. } => true,
             AnimDefNodeContent::Leaf(_) => self.build().enabled(),
         })
     }
@@ -349,7 +515,9 @@ impl AnimDefNode {
             Some(AnimDefRate::Linear) => linear,
             Some(AnimDefRate::Function(rate)) => rate,
             None => match &self.content {
-                AnimDefNodeContent::Children(_) => linear,
+                AnimDefNodeContent::Stack(_)
+                | AnimDefNodeContent::Sequence(_)
+                | AnimDefNodeContent::Scoped { .. } => linear,
                 AnimDefNodeContent::Leaf(_) => self.build().rate_func.unwrap_or(linear),
             },
         }
@@ -358,15 +526,17 @@ impl AnimDefNode {
     /// A leaf's declared simulation step; branches do not have one.
     pub fn sim_step(&self) -> Option<f64> {
         match &self.content {
-            AnimDefNodeContent::Children(_) => None,
+            AnimDefNodeContent::Stack(_)
+            | AnimDefNodeContent::Sequence(_)
+            | AnimDefNodeContent::Scoped { .. } => None,
             AnimDefNodeContent::Leaf(_) => self.build().sim_step(),
         }
     }
 
     pub(super) fn contains_sec(&self, sec: f64, extent: f64) -> bool {
-        let window = self.time_range();
-        window.contains(&sec)
-            || (self.end_inclusive != Some(false) && sec == extent && sec == window.end)
+        let active = self.active_range();
+        active.contains(&sec)
+            || (self.end_inclusive != Some(false) && sec == extent && sec == active.end)
     }
 
     /// Resolve and shift the authored window without consuming the definition.
@@ -376,7 +546,15 @@ impl AnimDefNode {
         let shifted = window.start + offset_sec..window.end + offset_sec;
         assert_valid_window(&shifted);
         self.time_range = Some(shifted);
+        assert_valid_window(&self.active_range());
     }
+}
+
+fn assert_valid_hold(field: &str, value: f64) {
+    assert!(
+        value.is_finite() && value >= 0.0,
+        "definition {field} must be finite and non-negative"
+    );
 }
 
 fn assert_valid_window(window: &Range<f64>) {
@@ -393,8 +571,9 @@ fn assert_valid_window(window: &Range<f64>) {
 mod tests {
     use super::*;
     use crate::{
-        animation::eval::{Eval, OutputContext, Static},
+        animation::eval::{Eval, Static},
         frame::EvaluatedFrame,
+        lower::LowerContext,
         utils::rate_functions::smooth,
     };
     use std::sync::{
@@ -446,7 +625,7 @@ mod tests {
     }
     fn values(node: &AnimNode, sec: f64) -> Vec<f64> {
         let mut frame = EvaluatedFrame::new();
-        node.eval_at(sec, &mut OutputContext::new(&mut frame, 0));
+        node.eval_at(sec, &mut LowerContext::new(&mut frame, 0, 0));
         frame
             .column::<f64>()
             .iter()
@@ -554,7 +733,7 @@ mod tests {
         first.time_range = Some(1.0..3.0);
         let mut second = progress(&builds);
         second.time_range = Some(4.0..6.0);
-        let mut branch = AnimDefNode::children(vec![first, second]);
+        let mut branch = AnimDefNode::stack(vec![first, second]);
         branch.time_range = Some(10.0..22.0);
 
         let runtime = branch.build();
@@ -569,7 +748,7 @@ mod tests {
         struct Expand;
         impl AnimRecipe<()> for Expand {
             fn build(&self, _: &()) -> AnimNode {
-                AnimDefNode::children(vec![AnimDefNode::from_recipe((), Configured)]).build()
+                AnimDefNode::stack(vec![AnimDefNode::from_recipe((), Configured)]).build()
             }
         }
         let definition = AnimDefNode::from_recipe((), Expand);
