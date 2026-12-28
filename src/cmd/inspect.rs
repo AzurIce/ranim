@@ -3,7 +3,7 @@ use clap::{Subcommand, ValueEnum};
 use ranim::{
     App, AppExt, SceneConstructor,
     core::{
-        animation::def_node::AnimDefNode,
+        animation::def_node::{AnimDefNode, AnimDefNodeContent},
         frame::{EvaluatedFrame, FrameEntity, FrameItemId},
         lower::WorldTransform,
         utils::rate_functions,
@@ -20,6 +20,7 @@ use ranim::{
     },
     glam::{DAffine3, DMat4, DVec3, Mat3, Mat4},
     items::{
+        billboard::{self, BillboardMode, BillboardState},
         camera::CameraFrame,
         mesh::{
             self,
@@ -201,14 +202,34 @@ struct TimeMarkDto {
 }
 
 #[derive(Debug, Serialize)]
+struct ScopeDto {
+    name: String,
+    is_static: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    range: Option<[f64; 2]>,
+    rate_func: String,
+    hold_after: bool,
+}
+
+#[derive(Debug, Serialize)]
 struct TreeNodeDto {
     path: Vec<usize>,
     kind: String,
     anim_name: String,
+    /// Animation body playback window (`play_start..play_end`).
     range: [f64; 2],
+    /// Leading hold duration before `range[0]` (clamped at `alpha = 0`).
+    hold_before: f64,
+    /// Trailing hold duration after `range[1]` (clamped at `alpha = 1`).
+    hold_after: f64,
+    /// Total active window including holds (`[range[0] - hold_before, range[1] + hold_after]`).
+    active_range: [f64; 2],
     content_duration_secs: f64,
     rate_func: String,
     enabled: bool,
+    /// Scope modifier metadata for `"scoped"` nodes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<ScopeDto>,
     /// Content step of iterative segments (`1/N` progress per step); absent
     /// for other nodes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,7 +244,7 @@ fn tree_output(
     definitions: &[AnimDefNode],
 ) -> TreeOutput {
     TreeOutput {
-        schema_version: 1,
+        schema_version: 2,
         scene: scene_name,
         total_secs,
         time_marks,
@@ -236,14 +257,28 @@ fn tree_output(
 }
 
 fn definition_to_tree_node(info: &AnimDefNode, path: Vec<usize>) -> TreeNodeDto {
+    let content_duration_secs = info.content_duration_secs();
+    let scope = info.scope_def().map(|scope| ScopeDto {
+        name: scope.scope_name().to_owned(),
+        is_static: scope.is_static(),
+        range: scope
+            .resolved_window(content_duration_secs)
+            .map(|window| range_to_array(&window)),
+        rate_func: rate_func_name(scope.rate_func()).to_string(),
+        hold_after: scope.hold_after(),
+    });
     TreeNodeDto {
         path: path.clone(),
         kind: animation_kind_str(info).to_string(),
         anim_name: info.anim_name().to_owned(),
         range: range_to_array(&info.time_range()),
-        content_duration_secs: info.content_duration_secs(),
+        hold_before: info.hold_before(),
+        hold_after: info.hold_after(),
+        active_range: range_to_array(&info.active_range()),
+        content_duration_secs,
         rate_func: rate_func_name(info.rate_func()).to_string(),
         enabled: info.enabled(),
+        scope,
         sim_step: info.sim_step(),
         children: info
             .definitions()
@@ -263,12 +298,17 @@ fn range_to_array(range: &std::ops::Range<f64>) -> [f64; 2] {
 }
 
 fn animation_kind_str(node: &AnimDefNode) -> &'static str {
-    if node.is_container() {
-        "children"
-    } else if node.is_audio() {
-        "audio"
-    } else {
-        "anim"
+    match &node.content {
+        AnimDefNodeContent::Stack(_) => "stack",
+        AnimDefNodeContent::Sequence(_) => "sequence",
+        AnimDefNodeContent::Scoped { .. } => "scoped",
+        AnimDefNodeContent::Leaf(_) => {
+            if node.is_audio() {
+                "audio"
+            } else {
+                "anim"
+            }
+        }
     }
 }
 
@@ -348,30 +388,69 @@ fn tree_command(app: &App, scene_name: Option<&str>, format: FormatArg) -> Resul
     }
 }
 
-fn print_tree_node(node: &TreeNodeDto, depth: usize) {
+fn format_tree_node_line(node: &TreeNodeDto, depth: usize) -> String {
     let path = node
         .path
         .iter()
         .map(|idx| idx.to_string())
         .collect::<Vec<_>>()
         .join(", ");
+    let mut hold_info = String::new();
+    if node.hold_before > 0.0 {
+        hold_info.push_str(&format!(" hold_before={}", node.hold_before));
+    }
+    if node.hold_after > 0.0 {
+        hold_info.push_str(&format!(" hold_after={}", node.hold_after));
+    }
+    if !hold_info.is_empty() {
+        hold_info.push_str(&format!(
+            " active=[{}..{}]",
+            node.active_range[0], node.active_range[1]
+        ));
+    }
+    let scope_info = node
+        .scope
+        .as_ref()
+        .map(|scope| {
+            if scope.is_static {
+                format!(" scope={}(static)", short_anim_name(&scope.name))
+            } else if let Some(range) = scope.range {
+                format!(
+                    " scope={}[{}..{}](rate_func={}, hold_after={})",
+                    short_anim_name(&scope.name),
+                    range[0],
+                    range[1],
+                    scope.rate_func,
+                    scope.hold_after
+                )
+            } else {
+                format!(" scope={}", short_anim_name(&scope.name))
+            }
+        })
+        .unwrap_or_default();
     let sim_step = node
         .sim_step
         .map(|step| format!(" sim_step={step}"))
         .unwrap_or_default();
-    println!(
-        "{}[{}] {} {} [{}..{}] content={} rate_func={} enabled={}{}",
+    format!(
+        "{}[{}] {} {} [{}..{}]{}{} content={} rate_func={} enabled={}{}",
         "  ".repeat(depth),
         path,
         short_anim_name(&node.anim_name),
         node.kind,
         node.range[0],
         node.range[1],
+        hold_info,
+        scope_info,
         node.content_duration_secs,
         node.rate_func,
         node.enabled,
         sim_step
-    );
+    )
+}
+
+fn print_tree_node(node: &TreeNodeDto, depth: usize) {
+    println!("{}", format_tree_node_line(node, depth));
     for child in &node.children {
         print_tree_node(child, depth + 1);
     }
@@ -397,7 +476,17 @@ struct FrameItemDto {
     part: u64,
     kind: String,
     source: SourceDto,
+    #[cfg(feature = "items")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    billboard: Option<BillboardDataDto>,
     data: FrameItemDataDto,
+}
+
+#[cfg(feature = "items")]
+#[derive(Debug, Serialize)]
+struct BillboardDataDto {
+    mode: String,
+    outer_transform: [f32; 16],
 }
 
 #[derive(Debug, Serialize)]
@@ -526,10 +615,14 @@ fn inspect_frame(
     let vstyle_id = TypeId::of::<vitem::VStyle>();
     #[cfg(feature = "items")]
     let mstyle_id = TypeId::of::<mesh::MStyle>();
+    #[cfg(feature = "items")]
+    let billboard_id = TypeId::of::<billboard::BillboardState>();
     for meta in frame.column_metadata() {
         #[cfg(feature = "items")]
-        let is_aux =
-            meta.type_id == world_tf_id || meta.type_id == vstyle_id || meta.type_id == mstyle_id;
+        let is_aux = meta.type_id == world_tf_id
+            || meta.type_id == vstyle_id
+            || meta.type_id == mstyle_id
+            || meta.type_id == billboard_id;
         #[cfg(not(feature = "items"))]
         let is_aux = meta.type_id == world_tf_id;
         if !is_aux {
@@ -541,7 +634,7 @@ fn inspect_frame(
     }
 
     #[cfg(feature = "items")]
-    let (transforms, cameras, vpaths, vstyles, meshes, mstyles) = {
+    let (transforms, cameras, vpaths, vstyles, meshes, mstyles, billboards) = {
         let transforms: HashMap<FrameItemId, DAffine3> = frame
             .column::<WorldTransform>()
             .iter()
@@ -572,13 +665,24 @@ fn inspect_frame(
             .iter()
             .map(|(id, style)| (*id, style))
             .collect();
-        (transforms, cameras, vpaths, vstyles, meshes, mstyles)
+        let billboards: HashMap<FrameItemId, &BillboardState> = frame
+            .column::<BillboardState>()
+            .iter()
+            .map(|(id, state)| (*id, state))
+            .collect();
+        (
+            transforms, cameras, vpaths, vstyles, meshes, mstyles, billboards,
+        )
     };
 
     frame
         .entities()
         .iter()
         .map(|&entity| {
+            #[cfg(feature = "items")]
+            let billboard = billboards
+                .get(&entity.id)
+                .map(|state| BillboardDataDto::from_state(state));
             #[cfg(feature = "items")]
             let (input_type, data) = {
                 let placement = transforms
@@ -627,7 +731,14 @@ fn inspect_frame(
                 FrameItemDataDto::Opaque {},
             );
 
-            FrameItemDto::from_entity(entity, input_type, data, infos)
+            FrameItemDto::from_entity(
+                entity,
+                input_type,
+                #[cfg(feature = "items")]
+                billboard,
+                data,
+                infos,
+            )
         })
         .collect()
 }
@@ -654,10 +765,28 @@ fn inspect_mesh(
     FrameItemDataDto::from_mesh(mesh, style, transform, verbose)
 }
 
+#[cfg(feature = "items")]
+impl BillboardDataDto {
+    fn from_state(state: &BillboardState) -> Self {
+        let mode = match state.mode {
+            BillboardMode::ViewPlane => "view_plane".to_string(),
+            BillboardMode::Spherical => "spherical".to_string(),
+            BillboardMode::Cylindrical(axis) => {
+                format!("cylindrical({}, {}, {})", axis.x, axis.y, axis.z)
+            }
+        };
+        Self {
+            mode,
+            outer_transform: DMat4::from(state.outer_transform).as_mat4().to_cols_array(),
+        }
+    }
+}
+
 impl FrameItemDto {
     fn from_entity(
         entity: FrameEntity,
         input_type: &'static str,
+        #[cfg(feature = "items")] billboard: Option<BillboardDataDto>,
         data: FrameItemDataDto,
         infos: &[AnimDefNode],
     ) -> Self {
@@ -679,6 +808,8 @@ impl FrameItemDto {
             part,
             kind: kind.to_string(),
             source: source_from_definitions(infos, animation_id),
+            #[cfg(feature = "items")]
+            billboard,
             data,
         }
     }
@@ -817,7 +948,7 @@ fn source_from_definitions(infos: &[AnimDefNode], animation_id: usize) -> Source
             path: vec![animation_id],
             kind: animation_kind_str(info).to_string(),
             anim_name: info.anim_name().to_owned(),
-            range: range_to_array(&info.time_range()),
+            range: range_to_array(&info.active_range()),
         })
         .unwrap_or(SourceDto {
             path: vec![animation_id],
@@ -886,6 +1017,10 @@ fn print_frame_item(item: &FrameItemDto) {
         item.source.range[0],
         item.source.range[1],
     );
+    #[cfg(feature = "items")]
+    if let Some(bb) = &item.billboard {
+        println!("  billboard mode={}", bb.mode);
+    }
     print_frame_item_data(&item.data);
 }
 
@@ -968,7 +1103,7 @@ mod tests {
         leaf.anim_name = Some("FadeIn<VItem>");
         leaf.time_range = Some(0.0..3.0);
         leaf.rate_func = Some(AnimDefRate::Function(rate_functions::smooth));
-        let mut root = AnimDefNode::children(vec![leaf]);
+        let mut root = AnimDefNode::sequence(vec![leaf]);
         root.anim_name = Some("AnimSequence");
         root.time_range = Some(0.0..8.0);
         root.internal_time_secs = Some(8.0);
@@ -979,9 +1114,12 @@ mod tests {
     fn maps_retained_definitions_to_tree_dto() {
         let node = definition_to_tree_node(&sample_definition(), vec![0]);
         assert_eq!(node.path, [0]);
-        assert_eq!(node.kind, "children");
+        assert_eq!(node.kind, "sequence");
         assert_eq!(node.anim_name, "AnimSequence");
         assert_eq!(node.range, [0.0, 8.0]);
+        assert_eq!(node.hold_before, 0.0);
+        assert_eq!(node.hold_after, 0.0);
+        assert_eq!(node.active_range, [0.0, 8.0]);
         assert_eq!(node.rate_func, "linear");
         assert!(node.enabled);
         assert_eq!(node.children.len(), 1);
@@ -1128,5 +1266,100 @@ mod tests {
             assert_eq!(data.bounds.min, [2.0, 3.0, 0.0]);
             assert_eq!(data.bounds.max, [4.0, 5.0, 0.0]);
         }
+    }
+
+    #[test]
+    fn inspect_tree_separates_body_from_holds_and_reports_stack_sequence_scoped() {
+        use ranim::core::{
+            animation::{build::PlaybackExt, compose::sequence::AnimSequence, scope},
+            glam::DVec3,
+            lagged, stack,
+        };
+
+        let mut seq = AnimSequence::new();
+        seq.push(Static(1_u8).with_duration(1.0)).hold(2.0);
+        let root: AnimDefNode = stack![
+            seq,
+            lagged![
+                0.5;
+                Static(2_u8).with_duration(1.0),
+                Static(3_u8).with_duration(1.0),
+            ],
+        ]
+        .with_scope(scope::shift(DVec3::X).at(0.5).with_duration(1.5));
+
+        let dto = definition_to_tree_node(&root, vec![0]);
+        assert_eq!(dto.kind, "scoped");
+        let scope_dto = dto.scope.as_ref().expect("scoped node has scope metadata");
+        assert!(!scope_dto.is_static);
+        assert_eq!(scope_dto.range, Some([0.5, 2.0]));
+        assert!(scope_dto.hold_after);
+        let scoped_line = format_tree_node_line(&dto, 0);
+        assert!(scoped_line.contains("scoped"));
+        assert!(scoped_line.contains("scope=ShiftScope[0.5..2]"));
+
+        // Child 0: Stack
+        let stack_dto = &dto.children[0];
+        assert_eq!(stack_dto.kind, "stack");
+
+        // Stack child 0: Sequence -> child 0 has body [0..1], hold_after 2.0, active [0..3]
+        let seq_dto = &stack_dto.children[0];
+        assert_eq!(seq_dto.kind, "sequence");
+        let held_leaf = &seq_dto.children[0];
+        assert_eq!(held_leaf.kind, "anim");
+        assert_eq!(held_leaf.range, [0.0, 1.0]);
+        assert_eq!(held_leaf.hold_before, 0.0);
+        assert_eq!(held_leaf.hold_after, 2.0);
+        assert_eq!(held_leaf.active_range, [0.0, 3.0]);
+        let held_line = format_tree_node_line(held_leaf, 2);
+        assert!(held_line.contains("[0..1]"));
+        assert!(held_line.contains("hold_after=2"));
+        assert!(held_line.contains("active=[0..3]"));
+
+        // Stack child 1: Lagged (Stack) -> child 1 has body [0.5..1.5], hold_before 0.5, active [0..1.5]
+        let lagged_dto = &stack_dto.children[1];
+        assert_eq!(lagged_dto.kind, "stack");
+        let second = &lagged_dto.children[1];
+        assert_eq!(second.range, [0.5, 1.5]);
+        assert_eq!(second.hold_before, 0.5);
+        assert_eq!(second.hold_after, 0.0);
+        assert_eq!(second.active_range, [0.0, 1.5]);
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["kind"], "scoped");
+        assert_eq!(json["scope"]["hold_after"], true);
+    }
+
+    #[cfg(feature = "items")]
+    #[test]
+    fn inspect_frame_treats_billboard_state_as_aux_and_reports_metadata() {
+        use ranim::{
+            core::{
+                animation::{build::PlaybackExt, scope},
+                traits::Translation,
+            },
+            items::billboard::BillboardMode,
+        };
+
+        let mut scene = ranim::RanimScene::new();
+        scene.play(
+            Static(vitem::geometry::Square::new(2.0))
+                .with_duration(1.0)
+                .with_scope(BillboardMode::ViewPlane)
+                .with_scope(scope::transform(Translation(DVec3::new(3.0, 4.0, 5.0)))),
+        );
+        let sealed = scene.seal();
+        let mut frame = EvaluatedFrame::new();
+        sealed.eval_at_sec(0.5, &mut frame);
+
+        let items = inspect_frame(&frame, sealed.definition().definitions(), false);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].kind, "vitem");
+        assert_eq!(items[0].input_type, std::any::type_name::<vitem::VPath>());
+        let bb = items[0]
+            .billboard
+            .as_ref()
+            .expect("billboard metadata present");
+        assert_eq!(bb.mode, "view_plane");
+        assert_eq!(bb.outer_transform[12..15], [3.0, 4.0, 5.0]);
     }
 }

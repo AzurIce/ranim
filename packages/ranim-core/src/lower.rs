@@ -146,6 +146,25 @@ pub trait LowerScope: Send + Sync + 'static {
     fn emit_to(&self, leaf: &mut LeafEmitter<'_>);
 }
 
+/// Generic scope-application protocol used by timeline
+/// [`Scoped`](crate::animation::def_node::AnimDefNodeContent::Scoped) modifiers
+/// and composite wrappers.
+///
+/// Every [`LowerScope`] implements `ApplyScope` automatically via
+/// [`LowerContext::with_scope`]. Multi-slot modifiers (such as `BillboardMode`,
+/// which resets [`WorldTransform`] while pushing `BillboardState`) implement
+/// `ApplyScope` directly to push multiple coordinated scopes around `body`.
+pub trait ApplyScope: Sized {
+    /// Apply this scope to `ctx` for the duration of `body`.
+    fn apply_scope(self, ctx: &mut LowerContext<'_>, body: &mut dyn FnMut(&mut LowerContext<'_>));
+}
+
+impl<S: LowerScope> ApplyScope for S {
+    fn apply_scope(self, ctx: &mut LowerContext<'_>, body: &mut dyn FnMut(&mut LowerContext<'_>)) {
+        ctx.with_scope(self, |ctx| body(ctx));
+    }
+}
+
 /// Object-safe wrapper stored in [`LowerContext`]'s reusable scope stack.
 trait ScopeEntry: Send + Sync {
     fn as_any(&self) -> &dyn Any;
@@ -162,13 +181,33 @@ impl<S: LowerScope> ScopeEntry for S {
     }
 }
 
+/// Reusable scope-stack storage for [`LowerContext`] so session drivers can
+/// avoid reallocating the scope `Vec` on every frame.
+#[derive(Default)]
+pub(crate) struct LowerScopeBuf {
+    scopes: Vec<(TypeId, Box<dyn ScopeEntry>)>,
+}
+
 /// Accumulated local-to-world affine transform propagated as a [`LowerScope`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldTransform(pub DAffine3);
 
+impl WorldTransform {
+    /// Construct a [`WorldTransform`] from any transform embedding into [`DAffine3`].
+    pub fn new(transform: impl Into<DAffine3>) -> Self {
+        Self(transform.into())
+    }
+}
+
 impl Default for WorldTransform {
     fn default() -> Self {
         Self(DAffine3::IDENTITY)
+    }
+}
+
+impl crate::traits::Interpolatable for WorldTransform {
+    fn lerp(&self, target: &Self, t: f64) -> Self {
+        Self(self.0.lerp(&target.0, t))
     }
 }
 
@@ -204,6 +243,35 @@ impl<'a> LowerContext<'a> {
             root_part,
             nested_hash: None,
             scopes: Vec::new(),
+        }
+    }
+
+    /// Create a lowering context reusing a previously allocated [`LowerScopeBuf`].
+    pub(crate) fn with_buf(
+        frame: &'a mut EvaluatedFrame,
+        source_id: usize,
+        root_part: u64,
+        mut buf: LowerScopeBuf,
+    ) -> Self {
+        buf.scopes.clear();
+        Self {
+            frame,
+            source_id,
+            root_part,
+            nested_hash: None,
+            scopes: buf.scopes,
+        }
+    }
+
+    /// Consume this context and return its scope buffer for reuse on later frames.
+    pub(crate) fn into_buf(mut self) -> LowerScopeBuf {
+        debug_assert!(
+            self.scopes.is_empty(),
+            "LowerContext scopes must be balanced before returning buffer"
+        );
+        self.scopes.clear();
+        LowerScopeBuf {
+            scopes: self.scopes,
         }
     }
 

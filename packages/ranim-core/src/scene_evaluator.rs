@@ -9,9 +9,10 @@
 
 use crate::{
     SealedRanimScene, TimeMark,
-    animation::{compose::stack::AnimStack, eval::OutputContext, node::AnimNode},
+    animation::{compose::stack::AnimStack, node::AnimNode},
     audio::MASTER_SAMPLE_RATE,
     frame::EvaluatedFrame,
+    lower::{LowerContext, LowerScopeBuf},
 };
 
 /// Lightweight scene evaluation session.
@@ -21,6 +22,7 @@ pub struct SceneEvaluator {
     total_secs: f64,
     audio: std::sync::Arc<[f32]>,
     time_marks: Vec<(f64, TimeMark)>,
+    scope_buf: LowerScopeBuf,
     clock: f64,
 }
 
@@ -37,6 +39,7 @@ impl SceneEvaluator {
             total_secs: scene.total_secs,
             audio: scene.audio,
             time_marks: scene.time_marks,
+            scope_buf: LowerScopeBuf::default(),
             clock: 0.0,
         }
     }
@@ -110,11 +113,12 @@ impl SceneEvaluator {
     /// Replaces `out` with the new sample while reusing its batch storage.
     pub fn sample_at(&mut self, render_secs: f64, out: &mut EvaluatedFrame) {
         out.clear();
-        let mut output = OutputContext::new(out, 0);
+        let mut ctx = LowerContext::with_buf(out, 0, 0, std::mem::take(&mut self.scope_buf));
         for (source_id, cell) in self.cells.iter().enumerate() {
-            output.begin_source(source_id);
-            cell.eval_at(render_secs, &mut output);
+            ctx.set_root(source_id, 0);
+            cell.eval_at(render_secs, &mut ctx);
         }
+        self.scope_buf = ctx.into_buf();
         self.clock = render_secs;
     }
 }
@@ -250,13 +254,14 @@ mod tests {
         let mut evaluator = scene.seal().into_evaluator(120.0);
         let mut frame = EvaluatedFrame::new();
 
-        // Building runtime snapshots can clone; measure frame sampling only.
+        // Building runtime snapshots does not clone; frame sampling (both body
+        // and clamped hold) invokes the evaluator directly with zero clones.
         clones.store(0, Ordering::SeqCst);
         evaluator.sample_at(0.5, &mut frame);
         assert_eq!(clones.load(Ordering::SeqCst), 0);
         assert_eq!(frame.column::<Raw>()[0].1.values, [42, 43]);
         evaluator.sample_at(1.5, &mut frame);
-        assert_eq!(clones.load(Ordering::SeqCst), 1);
+        assert_eq!(clones.load(Ordering::SeqCst), 0);
         assert_eq!(frame.column::<Raw>()[0].0, (0, 0));
         assert_eq!(frame.column::<Raw>()[0].1.values, [42, 43]);
     }

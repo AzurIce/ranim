@@ -1,32 +1,6 @@
 use std::f64::consts::{PI, TAU};
 
-use ranim::{
-    color::palettes::manim, glam::DVec3, items::mesh::Sphere, prelude::*,
-    utils::rate_functions::linear,
-};
-// Custom animation: rotate each sphere's rigid placement around the group
-// center on the Z axis. The orbit is composed outward from the vertex offset:
-// `T(group_center) ∘ Rz(angle) ∘ T(vertex_offset)`.
-#[derive(Clone)]
-struct RotateAroundZ {
-    src: Transformed<MStyled<Sphere>, Rigid>,
-    group_center: DVec3,
-    vertex_offset: DVec3,
-    total_angle: f64,
-}
-
-impl Eval for RotateAroundZ {
-    type Output = Transformed<MStyled<Sphere>, Rigid>;
-
-    fn eval_alpha(&self, alpha: f64) -> Self::Output {
-        let angle = self.total_angle * alpha;
-        let mut result = self.src.clone();
-        result.transform = Rigid::from_translation(self.group_center)
-            .compose(&Rigid::from_axis_angle(DVec3::Z, angle))
-            .compose(&Rigid::from_translation(self.vertex_offset));
-        result
-    }
-}
+use ranim::{color::palettes::manim, glam::DVec3, items::mesh::Sphere, prelude::*};
 
 #[scene]
 #[wasm_demo_doc]
@@ -35,6 +9,7 @@ fn tetrahedron_spheres(r: &mut RanimScene) {
     let phi = 60.0 * PI / 180.0;
     let theta = PI / 2.0;
     let distance = 6.0;
+    let total_secs = 8.0;
 
     // Fixed camera, Z-up
     let cam = CameraFrame::from_spherical(phi, theta, distance);
@@ -58,57 +33,30 @@ fn tetrahedron_spheres(r: &mut RanimScene) {
     let resolution = (31, 16);
     let x_offset = 3.5;
 
-    let mut left_group = AnimStack::new();
+    // Each sphere sits at its local tetrahedron vertex offset; nested `Scoped`
+    // modifiers spin the whole 4-sphere group around its local Z axis and place
+    // it at `group_center`: `T(group_center) ∘ Rz(angle) ∘ T(vertex)`.
+    let make_group = |group_center: DVec3, flat_shading: bool| {
+        let mut group = AnimStack::new();
+        for (vertex, color) in vertices.iter().zip(colors.iter()) {
+            let sphere = Sphere::new(radius)
+                .with_resolution(resolution)
+                .mstyled()
+                .with_color(color.with_alpha(0.5))
+                .with_flat_shading(flat_shading)
+                .transformed(Translation(*vertex));
+            group.push(sphere.show().with_duration(total_secs));
+        }
+        group
+            .with_scope(scope::rotate(TAU, DVec3::Z, DVec3::ZERO).with_linear_rate())
+            .with_scope(scope::transform(Translation(group_center)))
+    };
 
     // Left group: smooth shading (Sphere carries analytical normals by default)
-    let left_center = DVec3::new(-x_offset, 0.0, 0.0);
-    for (vertex, color) in vertices.iter().zip(colors.iter()) {
-        let mut sphere = Sphere::new(radius)
-            .with_resolution(resolution)
-            .mstyled()
-            .with_color(color.with_alpha(0.5))
-            .transformed(Rigid::from_translation(left_center + *vertex));
-
-        left_group.push(
-            RotateAroundZ {
-                src: sphere.clone(),
-                group_center: left_center,
-                vertex_offset: *vertex,
-                total_angle: TAU,
-            }
-            .apply_to(&mut sphere)
-            .into_animation()
-            .with_duration(8.0)
-            .with_rate_func(linear),
-        );
-    }
-
+    let left_group = make_group(DVec3::new(-x_offset, 0.0, 0.0), false);
     // Right group: flat shading (forced via MStyle::flat_shading)
-    let right_center = DVec3::new(x_offset, 0.0, 0.0);
-    let mut right_group = AnimStack::new();
-    for (vertex, color) in vertices.iter().zip(colors.iter()) {
-        let mut sphere = Sphere::new(radius)
-            .with_resolution(resolution)
-            .mstyled()
-            .with_color(color.with_alpha(0.5))
-            .with_flat_shading(true)
-            .transformed(Rigid::from_translation(right_center + *vertex));
+    let right_group = make_group(DVec3::new(x_offset, 0.0, 0.0), true);
 
-        right_group.push(
-            RotateAroundZ {
-                src: sphere.clone(),
-                group_center: right_center,
-                vertex_offset: *vertex,
-                total_angle: TAU,
-            }
-            .apply_to(&mut sphere)
-            .into_animation()
-            .with_duration(8.0)
-            .with_rate_func(linear),
-        );
-    }
-
-    let total_secs = left_group.duration_secs().max(right_group.duration_secs());
     r.play(cam.show().with_duration(total_secs));
     r.play(stack![left_group, right_group]);
 

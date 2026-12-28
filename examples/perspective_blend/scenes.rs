@@ -7,7 +7,6 @@ use ranim::{
     prelude::*,
     utils::rate_functions::{linear, smooth},
 };
-use ranim_core::animation::eval::StaticAnim;
 
 #[scene]
 #[wasm_demo_doc]
@@ -86,25 +85,25 @@ fn perspective_blend(r: &mut RanimScene) {
             );
         });
 
-    let mut faces = square_faces.to_vec();
+    // Assemble the six faces in 0..1s, hold them for 4s, and rigidly rotate the
+    // assembled cube via nested `Scoped` rotations starting at t = 1s.
+    let mut cube = seq![cube_assembly];
+    cube.hold(4.0);
+    let total_secs = cube.duration_secs();
+    let cube = cube
+        .with_scope(
+            scope::rotate(std::f64::consts::PI / 6.0, DVec3::Y, DVec3::ZERO)
+                .at(1.0)
+                .with_duration(4.0)
+                .with_rate_func(smooth),
+        )
+        .with_scope(
+            scope::rotate(std::f64::consts::PI / 6.0, DVec3::X, DVec3::ZERO)
+                .at(1.0)
+                .with_duration(4.0)
+                .with_rate_func(smooth),
+        );
 
-    let mut faces_sequence = AnimSequence::new();
-    faces_sequence.forward(1.0).push(
-        faces
-            .anim_mut(Morph::to(faces.clone().with(|data| {
-                data.with_origin(AabbPoint::CENTER, |x| {
-                    x.rotate_on_y(std::f64::consts::PI / 6.0);
-                });
-                data.with_origin(AabbPoint::CENTER, |x| {
-                    x.rotate_on_x(std::f64::consts::PI / 6.0);
-                });
-            })))
-            .with_duration(4.0)
-            .with_rate_func(smooth),
-    );
-    let total_secs = cube_assembly
-        .duration_secs()
-        .max(faces_sequence.duration_secs());
     let mut camera = AnimSequence::new();
     camera
         .push(cam.show())
@@ -118,7 +117,7 @@ fn perspective_blend(r: &mut RanimScene) {
         )
         .hold_to(total_secs);
     r.play(camera);
-    r.play(stack![cube_assembly, faces_sequence]);
+    r.play(cube);
     r.insert_time_mark(total_secs, TimeMark::Capture("preview.png".to_string()));
 }
 

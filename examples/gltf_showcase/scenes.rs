@@ -1,7 +1,7 @@
 use std::f64::consts::{PI, TAU};
 
 use ranim::{
-    anims::camera::Orbit,
+    anims::{camera::Orbit, fading::FadeIn},
     color::palettes::manim,
     core::transformed::{Transformed, TransformedExt},
     glam::{DAffine3, DVec3},
@@ -51,9 +51,9 @@ fn load_model(name: &str, bytes: &[u8], size: f64) -> Transformed<Node<MeshItem>
 }
 
 /// Rotating showcase of the three dimension-factory machines. Each model is
-/// a `Node<MeshItem>` tree; the spin is a per-frame root pose on the tree —
-/// no vertex data is ever rewritten, and extraction composes the matrices
-/// just like any other frame.
+/// a `Node<MeshItem>` tree; its fade-in + hold runs inside nested `Scoped`
+/// spin and placement transforms — no vertex data is ever rewritten, and
+/// extraction composes the matrices just like any other frame.
 ///
 /// The POC glTF loader ignores materials, so each machine is tinted with a
 /// palette color instead.
@@ -76,23 +76,21 @@ fn gltf_showcase(r: &mut RanimScene) {
     let slots = [-3.6, 0.0, 3.6];
     let colors = [manim::BLUE_D, manim::TEAL_D, manim::PURPLE_D];
     for (i, ((name, bytes), &slot)) in MODELS.iter().zip(slots.iter()).enumerate() {
-        let mut tree = load_model(name, bytes, 2.2);
-        tree.set_fill_color(colors[i]);
+        let mut model = load_model(name, bytes, 2.2);
+        model.set_fill_color(colors[i]);
+        model.rotate_on_axis(DVec3::Z, i as f64 * TAU / 3.0);
 
-        // Spin about the model's own vertical axis while fading in over the
-        // first second. The closure receives the segment's normalized alpha,
-        // so durations are derived from total_secs. Everything is per-frame
-        // data on the tree: local geometry stays constant throughout.
-        let phase = i as f64 * TAU / 3.0;
+        let mut track = seq![
+            model
+                .anim_mut(FadeIn)
+                .with_duration(fade_secs)
+                .with_linear_rate()
+        ];
+        track.hold_to(total_secs);
         r.play(
-            Pure::new(move |alpha| {
-                let mut model = tree.clone();
-                model.set_fill_opacity(((alpha * total_secs / fade_secs) as f32).min(1.0));
-                model.rotate_on_axis(DVec3::Z, alpha * TAU * spin_revolutions + phase);
-                model.shift(DVec3::X * slot);
-                model
-            })
-            .with_duration(total_secs),
+            track
+                .with_scope(scope::rotate(TAU * spin_revolutions, DVec3::Z, DVec3::ZERO))
+                .with_scope(scope::transform(Translation(DVec3::X * slot))),
         );
     }
 

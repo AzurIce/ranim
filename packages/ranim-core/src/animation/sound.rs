@@ -97,6 +97,8 @@ impl DynAnimDef for Sound {
             internal_time_secs: window,
             rate_func: None,
             time_range: 0.0..window,
+            hold_before: 0.0,
+            hold_after: 0.0,
             end_inclusive: true,
             enabled: true,
             anim_name: type_name::<Self>(),

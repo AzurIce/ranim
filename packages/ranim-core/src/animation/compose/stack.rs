@@ -23,7 +23,7 @@ impl AnimStack {
     /// Add an animation without advancing the other children.
     pub fn push<A: Into<AnimDefNode>>(&mut self, animation: A) -> &mut Self {
         let animation = animation.into();
-        self.duration_secs = self.duration_secs.max(animation.time_range().end);
+        self.duration_secs = self.duration_secs.max(animation.active_range().end);
         self.animations.push(animation);
         self
     }
@@ -55,7 +55,7 @@ impl Unplaced for AnimStack {}
 impl From<AnimStack> for AnimDefNode {
     fn from(stack: AnimStack) -> Self {
         let duration = stack.duration_secs;
-        let mut node = Self::children(stack.animations);
+        let mut node = Self::stack(stack.animations);
         node.internal_time_secs = Some(duration);
         node.time_range = Some(0.0..duration);
         node.anim_name = Some(type_name::<AnimStack>());

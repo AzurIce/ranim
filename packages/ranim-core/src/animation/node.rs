@@ -1,29 +1,47 @@
 //! Runtime animation nodes and their interpreters.
 //!
 //! This is the closed core of the animation tree: [`NodeContent`] is the
-//! runtime vocabulary (children or a leaf), [`AnimNode`]
-//! wraps it with the timing shell, and all structural traversals — visual
-//! evaluation and seal-time audio baking — live here. Authoring tools read
-//! retained definitions in [`crate::animation::def_node`] instead.
+//! runtime vocabulary (`Stack`, `Sequence`, `Scoped`, or `Leaf`), [`AnimNode`]
+//! wraps it with the timing shell (body window plus declarative `hold_before` /
+//! `hold_after` clamping), and all structural traversals — visual evaluation
+//! directly into [`LowerContext`] and seal-time audio baking — live here.
+//! Authoring tools read retained definitions in
+//! [`crate::animation::def_node`] instead.
 //!
 //! Authoring sugar (`AnimSequence`, `AnimStack`, `AnimLagged`) is layered on
 //! top in [`crate::animation::compose`]; user leaf protocols live in
-//! [`crate::animation::eval`].
+//! [`crate::animation::eval`]; scoped timeline modifiers live in
+//! [`crate::animation::scope`].
 
 use std::ops::Range;
 
-use crate::{audio::AudioTrack, lower::Lower};
+use crate::{
+    audio::AudioTrack,
+    lower::{Lower, LowerContext},
+};
 
-use super::eval::{DynOutput, Eval, EvalDyn, HeldOutput, OutputContext};
+use super::{
+    eval::{Eval, EvalDyn},
+    scope::ScopeTrack,
+};
 
-/// Runtime structure: either placed children or one leaf payload.
-///
-/// Sequential, parallel, and staggered placement belong to authoring
-/// combinators. Every container evaluates all children containing its content
-/// time, in insertion order.
+/// Runtime structure: parallel `Stack`, sequential `Sequence`, modifier
+/// `Scoped`, or a single `Leaf` payload.
 pub(in crate::animation) enum NodeContent {
-    /// Animations placed in this node's local content coordinates.
-    Children(Vec<AnimNode>),
+    /// Parallel container: evaluates active children in order, scoping each
+    /// child's `FrameItemId` via `ctx.with_id(idx, ...)` so sibling tracks
+    /// never drift when other tracks enter or leave their windows.
+    Stack(Vec<AnimNode>),
+    /// Sequential container: evaluates active children in order while passing
+    /// the parent `FrameItemId` through unchanged so consecutive segments and
+    /// holds preserve continuous entity identity.
+    Sequence(Vec<AnimNode>),
+    /// Scoped modifier: evaluates `scope` on its own local time window, pushes
+    /// it onto [`LowerContext`] when active, and evaluates `child` inside it.
+    Scoped {
+        scope: ScopeTrack,
+        child: Box<AnimNode>,
+    },
     /// A visual or audio leaf without animation children.
     Leaf(LeafContent),
 }
@@ -42,15 +60,23 @@ pub(in crate::animation) enum LeafContent {
 
 /// A single runtime animation node: one closed [`NodeContent`] plus everything
 /// every kind shares — the subtree, the content axis, and the timing shell
-/// (window, rate, enable) in this node's parent's coordinates.
+/// (body window, declarative hold margins, rate, enable) in this node's
+/// parent's coordinates.
 pub struct AnimNode {
     pub(in crate::animation) content: NodeContent,
     /// Length of this node's content time axis, in seconds: the sequence
-    /// cursor or stack extent for containers, a sound's play window, `1.0`
-    /// for bare visual leaves, `0.0` for captured constant batches.
+    /// cursor or stack/scoped extent for containers, a sound's play window, or
+    /// `1.0` for bare visual leaves.
     pub(in crate::animation) internal_time_secs: f64,
     pub(in crate::animation) rate_func: Option<fn(f64) -> f64>,
+    /// Playback window of the animation body itself (`play_start..play_end`).
     pub(in crate::animation) time_range: Range<f64>,
+    /// Leading hold duration before `time_range.start`, clamping evaluation to
+    /// `time_range.start` (`alpha = rate(0.0)`).
+    pub(in crate::animation) hold_before: f64,
+    /// Trailing hold duration after `time_range.end`, clamping evaluation to
+    /// `time_range.end` (`alpha = rate(1.0)`).
+    pub(in crate::animation) hold_after: f64,
     /// Whether the final parent boundary may include this node's right endpoint.
     /// Sequence lowering closes it when a later point animation wins.
     pub(in crate::animation) end_inclusive: bool,
@@ -96,7 +122,7 @@ impl AnimNode {
     pub fn from_eval<E>(eval: E, duration_secs: f64) -> Self
     where
         E: Eval + 'static,
-        E::Output: Lower + Clone + Send + Sync + 'static,
+        E::Output: Lower,
     {
         assert!(
             duration_secs.is_finite() && duration_secs >= 0.0,
@@ -107,38 +133,65 @@ impl AnimNode {
             internal_time_secs: 1.0,
             rate_func: None,
             time_range: 0.0..duration_secs,
+            hold_before: 0.0,
+            hold_after: 0.0,
             end_inclusive: true,
             enabled: true,
             anim_name: std::any::type_name::<E>(),
         }
     }
 
-    /// This node's children — only the container kinds have any; leaves
-    /// read as the empty slice, so traversals stay uniform without storing
-    /// an impossible empty `Vec` per leaf.
+    /// This node's children — `Stack` and `Sequence` return their child slice,
+    /// `Scoped` returns a 1-element slice of its wrapped child, and leaves read
+    /// as empty.
     pub fn children(&self) -> &[AnimNode] {
         match &self.content {
-            NodeContent::Children(children) => children,
-            _ => &[],
+            NodeContent::Stack(children) | NodeContent::Sequence(children) => children,
+            NodeContent::Scoped { child, .. } => std::slice::from_ref(child.as_ref()),
+            NodeContent::Leaf(_) => &[],
         }
     }
 
-    /// Mutable access to placed children; leaves return an empty slice.
+    /// Mutable access to child nodes; leaves return an empty slice.
     pub fn children_mut(&mut self) -> &mut [AnimNode] {
         match &mut self.content {
-            NodeContent::Children(children) => children,
-            _ => &mut [],
+            NodeContent::Stack(children) | NodeContent::Sequence(children) => children,
+            NodeContent::Scoped { child, .. } => std::slice::from_mut(child.as_mut()),
+            NodeContent::Leaf(_) => &mut [],
         }
     }
 
-    /// Global or parent-relative time range, depending on its containing plan.
+    /// Playback window of the animation body itself (`play_start..play_end`),
+    /// excluding `hold_before` and `hold_after`.
     pub fn time_range(&self) -> Range<f64> {
         self.time_range.clone()
     }
 
-    /// Duration in seconds.
+    /// Leading hold duration before [`Self::time_range`], in seconds.
+    pub fn hold_before(&self) -> f64 {
+        self.hold_before
+    }
+
+    /// Trailing hold duration after [`Self::time_range`], in seconds.
+    pub fn hold_after(&self) -> f64 {
+        self.hold_after
+    }
+
+    /// Total active window including holds:
+    /// `(time_range.start - hold_before)..(time_range.end + hold_after)`.
+    pub fn active_range(&self) -> Range<f64> {
+        (self.time_range.start - self.hold_before)..(self.time_range.end + self.hold_after)
+    }
+
+    /// Duration of the animation body itself, in seconds.
     pub fn duration_secs(&self) -> f64 {
         self.time_range.end - self.time_range.start
+    }
+
+    /// Total active duration including `hold_before` and `hold_after`, in seconds.
+    pub fn active_duration_secs(&self) -> f64 {
+        let active = self.active_range();
+        active.end - active.start
     }
 
     /// Whether this clip contributes a value.
@@ -151,57 +204,73 @@ impl AnimNode {
         self.anim_name
     }
 
-    /// Whether the given scene time is inside this clip's window, including
-    /// the right endpoint unless it was excluded during sequence lowering.
+    /// Whether the given scene time is inside this clip's active window
+    /// (including holds and the right endpoint unless excluded during sequence
+    /// lowering).
     pub fn active_at(&self, sec: f64) -> bool {
-        sec >= self.time_range.start
-            && (sec < self.time_range.end || (self.end_inclusive && sec == self.time_range.end))
+        let active = self.active_range();
+        sec >= active.start && (sec < active.end || (self.end_inclusive && sec == active.end))
     }
 
     /// Compute the rate-warped progress in this cell's local coordinates.
     ///
-    /// The cell owns the time configuration (start, duration, rate function)
-    /// and turns it into a reading; evaluators never see the configuration
-    /// itself. A zero-duration cell reports `alpha == 1.0`.
+    /// `sec` is clamped to `[time_range.start, time_range.end]` before
+    /// normalization and rate warping so `hold_before` freezes at the start
+    /// state and `hold_after` freezes at the end state. A zero-duration cell
+    /// reports `alpha == 1.0`.
     fn local_alpha(&self, sec: f64) -> f64 {
+        let clamped = sec.clamp(self.time_range.start, self.time_range.end);
         let duration = self.duration_secs();
         let raw = if duration == 0.0 {
             1.0
         } else {
-            (sec - self.time_range.start) / duration
+            (clamped - self.time_range.start) / duration
         };
         self.rate_func.map_or(raw, |rate| rate(raw))
     }
 
-    /// Evaluate this node at a time point — the ONLY time-management entry.
+    /// Evaluate this node at `sec` directly into `ctx` — the ONLY visual
+    /// evaluation entry.
     ///
-    /// Remaps the scene time to this node's local `alpha` (via its rate
-    /// function), then evaluates the content at that progress (a pure query
-    /// on `&self`). Direction management (forward vs backward reset+replay,
-    /// how many `sim_step`s to integrate) is INTERNAL to each stateful node.
-    /// Audio nodes evaluate to nothing here: their content resolves through
-    /// the seal-time audio bake ([`bake_audio`]) instead of the frame
-    /// pipeline.
-    pub(crate) fn eval_at(&self, sec: f64, output: &mut OutputContext<'_>) {
-        self.eval_at_with(sec, &mut |eval, alpha| eval.eval_frame(alpha, output));
-    }
-
-    /// Capture complete raw leaf values for a hold.
-    pub(in crate::animation) fn capture_at(&self, sec: f64, output: &mut Vec<DynOutput>) {
-        self.eval_at_with(sec, &mut |eval, alpha| eval.eval_capture(alpha, output));
-    }
-
-    fn eval_at_with(&self, sec: f64, eval_leaf: &mut impl FnMut(&dyn EvalDyn, f64)) {
+    /// Remaps `sec` to this node's clamped local `alpha` (via its rate
+    /// function), then evaluates the content:
+    ///
+    /// - `Stack` scopes each active child under `ctx.with_id(idx, ...)`;
+    /// - `Sequence` passes the parent `FrameItemId` straight through;
+    /// - `Scoped` evaluates its [`ScopeTrack`] and applies it around `child`;
+    /// - `Leaf::Anim` lowers directly into `ctx`;
+    /// - `Leaf::Audio` is a no-op (audio resolves through [`bake_audio`]).
+    pub(crate) fn eval_at(&self, sec: f64, ctx: &mut LowerContext<'_>) {
         if !self.enabled || !self.active_at(sec) {
             return;
         }
         let alpha = self.local_alpha(sec);
         match &self.content {
-            NodeContent::Children(children) => {
+            NodeContent::Stack(children) => {
                 let content = self.internal_time_secs * alpha;
-                eval_children(children, content, self.internal_time_secs, eval_leaf)
+                for (idx, child) in children.iter().enumerate() {
+                    if child.contains_sec(content, self.internal_time_secs) {
+                        ctx.with_id(idx, |ctx| child.eval_at(content, ctx));
+                    }
+                }
             }
-            NodeContent::Leaf(LeafContent::Anim(eval)) => eval_leaf(eval.as_ref(), alpha),
+            NodeContent::Sequence(children) => {
+                let content = self.internal_time_secs * alpha;
+                for child in children {
+                    if child.contains_sec(content, self.internal_time_secs) {
+                        child.eval_at(content, ctx);
+                    }
+                }
+            }
+            NodeContent::Scoped { scope, child } => {
+                let content = self.internal_time_secs * alpha;
+                if child.contains_sec(content, self.internal_time_secs) {
+                    scope.eval_with(content, self.internal_time_secs, ctx, &mut |ctx| {
+                        child.eval_at(content, ctx);
+                    });
+                }
+            }
+            NodeContent::Leaf(LeafContent::Anim(eval)) => eval.eval_frame(alpha, ctx),
             NodeContent::Leaf(LeafContent::Audio(_)) => {}
         }
     }
@@ -210,12 +279,10 @@ impl AnimNode {
     /// stereo buffer, absolute frame indices), collecting what cannot be
     /// pre-mixed.
     ///
-    /// The descent composes the affine global→content map (`aff`) while
-    /// every rate along the path is linear; a linear sound leaf then knows
-    /// its exact audible frame range and mixes it in one tight loop
-    /// ([`AudioTrack::mix_span_into`]). A leaf behind any non-linear rate has
-    /// no such map — its root-to-leaf path is pushed to `warp_paths` for the
-    /// residual pass instead. The tree is never mutated.
+    /// Audio baking strictly uses the animation body's [`Self::time_range`]
+    /// (never `hold_before` / `hold_after`), so held frames never replay or
+    /// stretch audio. `Scoped` nodes are traversed transparently via
+    /// [`Self::children`], preserving their timing remaps.
     pub(crate) fn bake_into<'a>(
         &'a self,
         span: (f64, f64),
@@ -275,7 +342,7 @@ impl AnimNode {
                     warp_paths.push(path.clone());
                 }
             }
-            // Containers recurse; leaves read as no children.
+            // Stack, Sequence, and Scoped recurse via `children()`; visual leaves have none.
             _ => {
                 let new_aff = if linear {
                     aff.map(|aff| aff.then(m_a, m_b))
@@ -299,8 +366,8 @@ impl AnimNode {
     }
 
     pub(in crate::animation) fn contains_sec(&self, sec: f64, parent_duration: f64) -> bool {
-        self.time_range.contains(&sec)
-            || (self.end_inclusive && sec == parent_duration && sec == self.time_range.end)
+        let active = self.active_range();
+        active.contains(&sec) || (self.end_inclusive && sec == parent_duration && sec == active.end)
     }
 
     /// The content step declared by an iterative visual leaf.
@@ -312,30 +379,16 @@ impl AnimNode {
     }
 }
 
-/// Evaluate every child containing the content time, preserving output order.
-fn eval_children(
-    children: &[AnimNode],
-    content_sec: f64,
-    extent: f64,
-    eval_leaf: &mut impl FnMut(&dyn EvalDyn, f64),
-) {
-    for child in children {
-        if child.contains_sec(content_sec, extent) {
-            child.eval_at_with(content_sec, eval_leaf);
-        }
-    }
-}
-
 /// The non-linear remainder of the audio plane, as a compact tree.
 ///
 /// Built at bake time from the collected root-to-leaf paths of sound leaves
 /// behind non-linear rates, sharing common prefixes so ancestors evaluate
 /// once per sample. Every node carries only what the per-sample walk reads
-/// — the timing shell and the track reference, ~40 bytes — because sibling
-/// scanning is cache-bound: a warp container forces its children to be
-/// window-checked per sample, and fat nodes would stream ~2× the bytes.
-/// (Every residual node is enabled by construction — the bake skips
-/// disabled subtrees.)
+/// — the timing shell (body `window`, never holds) and the track reference,
+/// ~40 bytes — because sibling scanning is cache-bound: a warp container
+/// forces its children to be window-checked per sample, and fat nodes would
+/// stream ~2× the bytes. (Every residual node is enabled by construction — the
+/// bake skips disabled subtrees.)
 enum Residual<'a> {
     Leaf {
         window: Range<f64>,
@@ -511,20 +564,4 @@ pub(crate) fn bake_audio(animations: &[AnimNode], total_secs: f64, sample_rate: 
         }
     }
     pcm
-}
-
-/// Build a constant animation replaying sampled items over `time_range`.
-pub(in crate::animation) fn constant_node(
-    state: Vec<DynOutput>,
-    time_range: Range<f64>,
-) -> AnimNode {
-    AnimNode {
-        content: NodeContent::Leaf(LeafContent::Anim(Box::new(HeldOutput::new(state)))),
-        internal_time_secs: 0.0,
-        rate_func: None,
-        time_range,
-        end_inclusive: true,
-        enabled: true,
-        anim_name: std::any::type_name::<HeldOutput>(),
-    }
 }

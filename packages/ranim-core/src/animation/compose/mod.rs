@@ -54,14 +54,15 @@ mod tests {
         animation::{
             AnimRecipe,
             def_node::{AnimDef, AnimDefNodeContent},
-            eval::{OutputContext, Static},
+            eval::Static,
             node::AnimNode,
         },
         frame::EvaluatedFrame,
+        lower::LowerContext,
     };
 
     #[test]
-    fn holds_and_lagged_fills_keep_captured_snapshots_when_sources_are_edited() {
+    fn holds_and_lagged_fills_follow_edited_source_definitions_via_clamping() {
         struct Recipe;
         impl AnimRecipe<f64> for Recipe {
             fn build(&self, initial: &f64) -> AnimNode {
@@ -70,9 +71,10 @@ mod tests {
         }
         fn edit_sources(node: &mut AnimDefNode) {
             match &mut node.content {
-                AnimDefNodeContent::Children(children) => {
+                AnimDefNodeContent::Stack(children) | AnimDefNodeContent::Sequence(children) => {
                     children.iter_mut().for_each(edit_sources)
                 }
+                AnimDefNodeContent::Scoped { child, .. } => edit_sources(child),
                 AnimDefNodeContent::Leaf(leaf) => {
                     if let Some(definition) = leaf.downcast_mut::<AnimDef<f64, Recipe>>() {
                         definition.initial += 10.0;
@@ -82,7 +84,7 @@ mod tests {
         }
         fn values(node: &AnimNode, sec: f64) -> Vec<f64> {
             let mut frame = EvaluatedFrame::new();
-            node.eval_at(sec, &mut OutputContext::new(&mut frame, 0));
+            node.eval_at(sec, &mut LowerContext::new(&mut frame, 0, 0));
             frame.column::<f64>().iter().map(|(_, v)| *v).collect()
         }
 
@@ -97,11 +99,13 @@ mod tests {
         edit_sources(&mut lagged);
         let definition: AnimDefNode = crate::stack![sequence, lagged.at(5.0)].into();
 
+        // Declarative time clamping holds the edited source values automatically
+        // instead of freezing stale construction-time snapshots.
         for runtime in [definition.build(), definition.build()] {
             assert_eq!(values(&runtime, 1.0), vec![11.0]);
-            assert_eq!(values(&runtime, 2.5), vec![1.0]);
-            assert_eq!(values(&runtime, 5.5), vec![12.0, 3.0]);
-            assert_eq!(values(&runtime, 7.5), vec![2.0, 13.0]);
+            assert_eq!(values(&runtime, 2.5), vec![11.0]);
+            assert_eq!(values(&runtime, 5.5), vec![12.0, 13.0]);
+            assert_eq!(values(&runtime, 7.5), vec![12.0, 13.0]);
         }
     }
 }

@@ -189,4 +189,60 @@ mod typography_anim_tests {
             assert!(!frame.column::<VPath>().is_empty());
         }
     }
+
+    #[cfg(all(feature = "typst", feature = "render"))]
+    #[test]
+    fn typst_and_text_items_resolve_billboard_mode_scope_through_post_extract() {
+        use crate::{
+            core::glam::dvec3,
+            items::{
+                billboard::{BillboardPlugin, BillboardState},
+                vitem::{text::TextItem, typst::TypstItem},
+            },
+            render::{extract::ExtractPlugin, schedule::RenderSchedule, world::RenderTransform},
+        };
+        use bevy_app::SubApp;
+
+        let cam =
+            CameraFrame::from_spherical(50.0f64.to_radians(), -std::f64::consts::FRAC_PI_2, 30.0);
+        let anchor = dvec3(4.0, 5.0, 2.0);
+        let mut scene = RanimScene::new();
+        scene.play(cam.show().with_duration(2.0));
+        scene.play(
+            stack![
+                TypstItem::math("x^2").show().with_duration(2.0),
+                TextItem::new("label", 0.5).show().with_duration(2.0),
+            ]
+            .with_scope(BillboardMode::ViewPlane)
+            .with_scope(scope::transform(Translation(anchor))),
+        );
+        let sealed = scene.seal();
+        let mut frame = EvaluatedFrame::new();
+        sealed.eval_at_sec(1.0, &mut frame);
+        assert!(!frame.column::<BillboardState>().is_empty());
+
+        let mut render_app = SubApp::new();
+        render_app.insert_resource(frame);
+        render_app.add_plugins((
+            ExtractPlugin::<CameraFrame>::default(),
+            ExtractPlugin::<WorldTransform>::default(),
+            BillboardPlugin,
+        ));
+        render_app.world_mut().run_schedule(RenderSchedule::Extract);
+
+        let world = render_app.world_mut();
+        let mut q = world.query::<(&crate::items::billboard::RenderBillboard, &RenderTransform)>();
+        let count = q.iter(world).count();
+        assert!(
+            count >= 2,
+            "expected typst + text billboard entities, got {count}"
+        );
+        for (_, tf) in q.iter(world) {
+            let pos = tf.0.transform_point3(crate::glam::Vec3::ZERO);
+            assert!(
+                pos.abs_diff_eq(anchor.as_vec3(), 1e-4),
+                "resolved billboard anchor {pos:?} != {anchor:?}"
+            );
+        }
+    }
 }

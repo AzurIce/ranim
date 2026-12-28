@@ -28,6 +28,8 @@ pub mod def_node;
 pub mod eval;
 /// Runtime animation nodes and their interpreters.
 pub mod node;
+/// Scoped timeline modifiers (`Scoped` nodes).
+pub mod scope;
 /// Audio leaf animation: a sound placed and composed like any animation.
 pub mod sound;
 
@@ -49,7 +51,7 @@ pub trait AnimRecipe<T> {
 ///
 /// Any `R: EvalRecipe<T>` automatically implements [`AnimRecipe<T>`] whenever
 /// its prepared evaluator is `'static` and its output satisfies
-/// [`Lower`](crate::lower::Lower) + `Clone + Send + Sync + 'static`.
+/// [`Lower`](crate::lower::Lower).
 pub trait EvalRecipe<T> {
     /// Concrete evaluator produced by this recipe.
     type Eval: eval::Eval;
@@ -67,7 +69,7 @@ impl<T, R> AnimRecipe<T> for R
 where
     R: EvalRecipe<T>,
     R::Eval: 'static,
-    <R::Eval as eval::Eval>::Output: crate::lower::Lower + Clone + Send + Sync + 'static,
+    <R::Eval as eval::Eval>::Output: crate::lower::Lower,
 {
     fn build(&self, input: &T) -> AnimNode {
         AnimNode::from_eval(self.prepare(input), self.duration_secs())
@@ -90,10 +92,10 @@ mod tests {
         build::{PlaybackExt, Unplaced},
         compose::{AnimIterExt, lagged::LaggedFill, sequence::AnimSequence, stack::AnimStack},
         def_node::AnimDefNode,
-        eval::{DynOutput, Eval, EvalExt, OutputContext, Static, StaticAnim, pure::Pure},
+        eval::{Eval, EvalExt, Static, StaticAnim, pure::Pure},
         node::{AnimNode, LeafContent, NodeContent},
     };
-    use crate::{frame::EvaluatedFrame, lagged, seq, stack};
+    use crate::{frame::EvaluatedFrame, lagged, lower::LowerContext, seq, stack};
 
     #[derive(Clone, Default, ranim_macros::Lower)]
     #[lower(leaf)]
@@ -135,22 +137,9 @@ mod tests {
         definition.into().build()
     }
 
-    fn evaluated_xs(items: Vec<DynOutput>) -> Vec<f32> {
-        let mut frame = EvaluatedFrame::new();
-        let mut output = OutputContext::new(&mut frame, 0);
-        for value in items {
-            value.write(&mut output);
-        }
-        frame
-            .column::<PositionX>()
-            .iter()
-            .map(|(_, value)| value.0)
-            .collect()
-    }
-
     fn sampled_xs(animation: &AnimNode, sec: f64) -> Vec<f32> {
         let mut frame = EvaluatedFrame::new();
-        animation.eval_at(sec, &mut OutputContext::new(&mut frame, 0));
+        animation.eval_at(sec, &mut LowerContext::new(&mut frame, 0, 0));
         frame
             .column::<PositionX>()
             .iter()
@@ -178,24 +167,21 @@ mod tests {
         let lagged = [leaf(1.0, 1.0), leaf(2.0, 1.0)]
             .into_iter()
             .into_lagged(0.5);
-        for (node, second_range) in [
-            (runtime(sequence), 1.0..3.0),
-            (runtime(stack), 0.0..2.0),
-            (
-                runtime(
-                    lagged
-                        .with_leading(LaggedFill::Empty)
-                        .with_trailing(LaggedFill::Empty),
-                ),
-                0.5..1.5,
-            ),
-        ] {
-            assert!(matches!(node.content, NodeContent::Children(_)));
-            // Lagged adds one container per child's track.
-            let child = &node.children()[1];
-            let range = child.children().first().unwrap_or(child).time_range();
-            assert_eq!(range, second_range);
-        }
+        let seq_node = runtime(sequence);
+        assert!(matches!(seq_node.content, NodeContent::Sequence(_)));
+        assert_eq!(seq_node.children()[1].time_range(), 1.0..3.0);
+
+        let stack_node = runtime(stack);
+        assert!(matches!(stack_node.content, NodeContent::Stack(_)));
+        assert_eq!(stack_node.children()[1].time_range(), 0.0..2.0);
+
+        let lagged_node = runtime(
+            lagged
+                .with_leading(LaggedFill::Empty)
+                .with_trailing(LaggedFill::Empty),
+        );
+        assert!(matches!(lagged_node.content, NodeContent::Stack(_)));
+        assert_eq!(lagged_node.children()[1].time_range(), 0.5..1.5);
         assert!(runtime(seq![]).children().is_empty());
         assert!(runtime(stack![]).children().is_empty());
     }
@@ -207,13 +193,13 @@ mod tests {
             progress_leaf(10.0).with_duration(2.0).at(1.0),
             leaf(100.0, 3.0).with_enabled(false),
         ]);
-        assert!(matches!(animation.content, NodeContent::Children(_)));
+        assert!(matches!(animation.content, NodeContent::Stack(_)));
         assert_eq!(sampled_xs(&animation, 1.5), vec![0.75, 10.25]);
         assert_eq!(sampled_xs(&animation, 2.0), vec![10.5]);
         assert_eq!(sampled_xs(&animation, 3.0), vec![11.0]);
         assert_eq!(sampled_xs(&animation, 3.1), vec![]);
         let sequential = runtime(seq![leaf(1.0, 1.0), leaf(2.0, 1.0)]);
-        assert!(matches!(sequential.content, NodeContent::Children(_)));
+        assert!(matches!(sequential.content, NodeContent::Sequence(_)));
         assert_eq!(sampled_xs(&sequential, 1.0), vec![2.0]);
     }
 
@@ -259,10 +245,12 @@ mod tests {
         let mut sequence = AnimSequence::new();
         sequence.push(leaf(1.0, 2.0)).extend(source);
         assert_eq!(sequence.cursor_sec(), 7.0);
-        assert_eq!(sequence.definitions().len(), 4);
+        assert_eq!(sequence.definitions().len(), 3);
         assert_eq!(sequence.definitions()[0].time_range(), 0.0..2.0);
         assert_eq!(sequence.definitions()[1].time_range(), 2.0..3.0);
         assert_eq!(sequence.definitions()[2].time_range(), 5.0..6.0);
+        assert_eq!(sequence.definitions()[2].hold_after(), 1.0);
+        assert_eq!(sequence.definitions()[2].active_range(), 5.0..7.0);
         assert_eq!(sampled_xs(&runtime(sequence), 6.5), vec![3.0]);
 
         let source = stack![leaf(2.0, 1.0), leaf(3.0, 2.0).at(1.0)];
@@ -283,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn holds_sample_active_items_and_repeat_without_nesting() {
+    fn holds_extend_hold_after_and_repeat_without_extra_nodes() {
         let mut sequence = AnimSequence::new();
         sequence
             .push(stack![leaf(1.0, 1.0), leaf(2.0, 2.0), leaf(3.0, 2.0)])
@@ -291,17 +279,13 @@ mod tests {
             .hold(2.0);
         assert_eq!(sequence.cursor_sec(), 5.0);
         let built = runtime(sequence);
-        for (index, sec) in [(1, 2.5), (2, 4.0)] {
-            let held = &built.children()[index];
-            let mut items = Vec::new();
-            held.capture_at(sec, &mut items);
-            // Finished children disappear; consecutive holds keep a flat batch.
-            assert_eq!(items.len(), 2);
-            assert_eq!(evaluated_xs(items), vec![2.0, 3.0]);
-            assert!(matches!(
-                held.content,
-                NodeContent::Leaf(LeafContent::Anim(_))
-            ));
+        assert_eq!(built.children().len(), 1);
+        assert_eq!(built.children()[0].time_range(), 0.0..2.0);
+        assert_eq!(built.children()[0].hold_after(), 3.0);
+        assert_eq!(built.children()[0].active_range(), 0.0..5.0);
+        // Finished children disappear during hold; consecutive holds accumulate on hold_after.
+        for sec in [2.5, 4.0, 5.0] {
+            assert_eq!(sampled_xs(&built, sec), vec![2.0, 3.0]);
         }
     }
 
@@ -380,28 +364,22 @@ mod tests {
         assert_eq!(as_stack.definitions()[1].time_range(), 0.0..2.0);
         assert_eq!(as_stack.duration_secs(), 2.0);
 
-        // Default leading/trailing fills hold the edge states.
+        // Default leading/trailing fills attach declarative hold_before/hold_after on Stack children.
         let animation = runtime(lagged![
             0.5;
             progress_leaf(0.0).with_duration(1.0),
             progress_leaf(10.0).with_duration(1.0)
         ]);
-        assert!(matches!(animation.content, NodeContent::Children(_)));
-        let track_ranges: Vec<_> = animation
-            .children()
-            .iter()
-            .map(|track| {
-                track
-                    .children()
-                    .iter()
-                    .map(AnimNode::time_range)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        assert_eq!(
-            track_ranges,
-            [vec![0.0..1.0, 1.0..1.5], vec![0.0..0.5, 0.5..1.5]]
-        );
+        assert!(matches!(animation.content, NodeContent::Stack(_)));
+        assert_eq!(animation.children().len(), 2);
+        assert_eq!(animation.children()[0].time_range(), 0.0..1.0);
+        assert_eq!(animation.children()[0].hold_before(), 0.0);
+        assert_eq!(animation.children()[0].hold_after(), 0.5);
+        assert_eq!(animation.children()[0].active_range(), 0.0..1.5);
+        assert_eq!(animation.children()[1].time_range(), 0.5..1.5);
+        assert_eq!(animation.children()[1].hold_before(), 0.5);
+        assert_eq!(animation.children()[1].hold_after(), 0.0);
+        assert_eq!(animation.children()[1].active_range(), 0.0..1.5);
         assert_eq!(sampled_xs(&animation, 0.25), vec![0.25, 10.0]);
         assert_eq!(sampled_xs(&animation, 1.0), vec![1.0, 10.5]);
         assert_eq!(sampled_xs(&animation, 1.5), vec![1.0, 11.0]);

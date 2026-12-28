@@ -66,8 +66,12 @@ fn short_name(name: &str) -> &str {
 }
 
 fn kind_name(node: &AnimDefNode) -> &'static str {
-    if node.is_container() {
-        "Container"
+    if node.is_stack() {
+        "Stack"
+    } else if node.is_sequence() {
+        "Sequence"
+    } else if node.is_scoped() {
+        "Scoped"
     } else if node.is_audio() {
         "Audio"
     } else {
@@ -271,11 +275,22 @@ fn show_tree(
     for (index, node) in nodes.iter().enumerate() {
         path.push(index);
         let range = node.time_range();
+        let hold_suffix = match (node.hold_before() > 0.0, node.hold_after() > 0.0) {
+            (true, true) => format!(
+                " (+{:.2}s / +{:.2}s hold)",
+                node.hold_before(),
+                node.hold_after()
+            ),
+            (true, false) => format!(" (+{:.2}s before)", node.hold_before()),
+            (false, true) => format!(" (+{:.2}s hold)", node.hold_after()),
+            (false, false) => String::new(),
+        };
         let label = format!(
-            "{}  [{:.3} … {:.3}]{}",
+            "{}  [{:.3} … {:.3}]{}{}",
             short_name(node.anim_name()),
             range.start,
             range.end,
+            hold_suffix,
             if node.enabled() { "" } else { " · disabled" }
         );
         if node.definitions().is_empty() {
@@ -338,6 +353,7 @@ fn property(ui: &mut egui::Ui, label: &str, value: impl Into<String>) {
 
 fn show_node_details(ui: &mut egui::Ui, node: &AnimDefNode, path: &[usize]) {
     let range = node.time_range();
+    let active = node.active_range();
     ui.heading(short_name(node.anim_name()));
     ui.label(egui::RichText::new(node.anim_name()).monospace().small());
     ui.separator();
@@ -355,14 +371,34 @@ fn show_node_details(ui: &mut egui::Ui, node: &AnimDefNode, path: &[usize]) {
             );
             property(ui, "Kind", kind_name(node));
             property(ui, "Enabled", node.enabled().to_string());
-            property(ui, "Start (parent s)", format!("{:.6}", range.start));
-            property(ui, "End (parent s)", format!("{:.6}", range.end));
-            property(ui, "Duration (s)", format!("{:.6}", node.duration_secs()));
+            property(ui, "Body start (parent s)", format!("{:.6}", range.start));
+            property(ui, "Body end (parent s)", format!("{:.6}", range.end));
+            property(
+                ui,
+                "Body duration (s)",
+                format!("{:.6}", node.duration_secs()),
+            );
+            property(ui, "Hold before (s)", format!("{:.6}", node.hold_before()));
+            property(ui, "Hold after (s)", format!("{:.6}", node.hold_after()));
+            property(
+                ui,
+                "Active range (parent s)",
+                format!("{:.6} … {:.6}", active.start, active.end),
+            );
             property(
                 ui,
                 "Content duration (s)",
                 format!("{:.6}", node.content_duration_secs()),
             );
+            if let Some(scope) = node.scope_def() {
+                property(ui, "Scope", short_name(scope.scope_name()));
+                let window_desc = match scope.resolved_window(node.content_duration_secs()) {
+                    Some(w) => format!("{:.6} … {:.6}", w.start, w.end),
+                    None => "static (entire span)".to_string(),
+                };
+                property(ui, "Scope window (content s)", window_desc);
+                property(ui, "Scope hold after", scope.hold_after().to_string());
+            }
             property(ui, "Children", node.definitions().len().to_string());
             property(
                 ui,

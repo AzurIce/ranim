@@ -1,7 +1,8 @@
 //! A composition-focused animation example.
 //!
-//! The scene deliberately uses reusable animation factories and nested
-//! `AnimSequence` / `AnimStack` containers so its structure is visible in the
+//! The scene deliberately uses reusable animation factories, nested
+//! `AnimSequence` / `AnimStack` containers, declarative `hold` segments, and
+//! `Scoped` group transforms so the full node vocabulary is visible in the
 //! preview Timeline.
 
 use ranim::{
@@ -112,11 +113,24 @@ fn composable_choreography(r: &mut RanimScene) {
         wave(tile_row(1.45), DVec3::NEG_X * 0.85, 0.3).at(0.45),
     ];
 
-    // Reuse the same `wave` factory for a denser finale.
+    // Reuse the same `wave` factory for a denser finale wrapped in nested
+    // `Scoped` group transforms (gentle zoom + tilt over the middle window).
     let finale = stack![
         wave(tile_row(0.0), DVec3::Y * 1.15, 0.48),
         wave(tile_row(0.0), DVec3::NEG_Y * 1.15, -0.48).at(0.32),
-    ];
+    ]
+    .with_scope(
+        scope::scale_uniform(1.12, DVec3::ZERO)
+            .at(0.35)
+            .with_duration(1.4)
+            .with_rate_func(smooth),
+    )
+    .with_scope(
+        scope::rotate(0.12, DVec3::Z, DVec3::ZERO)
+            .at(0.5)
+            .with_duration(1.2)
+            .with_rate_func(smooth),
+    );
 
     let mut show = seq![opening, duet];
     show.hold(0.4).push(finale);

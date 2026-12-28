@@ -9,7 +9,6 @@ repository.workspace = true
 [dependencies]
 ranim-macros.workspace = true
 approx = "0.5.1"
-dyn-clone = "1.0.20"
 itertools.workspace = true
 num = "0.4.3"
 glam = { workspace = true, features = ["approx-05", "bytemuck"] }
