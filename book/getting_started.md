@@ -46,8 +46,8 @@ Ranim 引擎的扩展与资源组织基于 Bevy 的 App，并通过 `AppExt` tra
 一般的方法是通过 `cmd::run_cli` 来支持在 `cargo run` 时提供参数已执行不同的能力：
 - `preview`：启动 egui 预览应用
   如果为 ranim 启用了 `subsecond` feature，那么可以配合 `dioxus-cli` 通过 `dx serve --desktop --args preview` 实现热重载预览
-- `render <scene>`：渲染场景
-- `inspect`：// TODO: 补全
+- `render <scene>`：按默认设置导出视频，或配合 `--at` / `--frame` / `--marks` 批量导出 PNG 静帧
+- `inspect`：纯 CPU 检查注册场景（`scenes`）、动画定义树（`tree`）或指定时刻的求值实体（`frame`），不初始化 GPU
 
 几何原语（如 `Square`、`Circle`）本身只存纯几何参数；调用 prelude 中的 `.vstyled()`
 为其套上样式包装 `VStyled<T>` 后，即可链式调用 `.with_color(...)` / `.with_fill_color(...)` /
@@ -128,7 +128,7 @@ fn hello_ranim(r: &mut RanimScene) {
 
 `insert_time_mark` 在场景的指定秒数处添加标记，不推进游标或改变场景时长。
 这里的 `TimeMark::Capture` 声明在第 3.7 秒保存 `preview.png`。
-`output` 命令会在成片渲染完成后采样该时刻并保存截图；`render` 命令不处理截图标记。
+`output` 命令会在成片渲染完成后保存截图；快速迭代时也可以用 `render <scene> --marks` 直接批量导出这些截图标记（而默认视频模式的 `render <scene>` 不处理截图标记）。
 
 ## 准备项目与 Prelude
 
@@ -147,10 +147,13 @@ ranim = "0.3"
 
 ### Prelude 覆盖什么
 
-`ranim::prelude::*` 覆盖日常作者 API：`AnimDef` / `AnimDefNode`、`AnimRecipe` /
-`AnimWriteBack`、`Eval` / `Unplaced` / `PlaybackExt`，`AnimSequence` / `AnimStack` / `AnimLagged` 与
-`seq!` / `stack!` / `lagged!`，`Pure` / `Iterative` / `Static`，`Sound` /
-`AudioClip`，`VStyle` / `VStyled` / `VStyledExt` 与 `MStyle` / `MStyled` / `MStyledExt`，以及 `RanimScene` / `TimeMark` / `App` / `AppExt` / `Plugin`。
+`ranim::prelude::*` 覆盖日常编写动画与项目装配的核心 API：
+
+- **动画定义与求值**：`AnimDef` / `AnimDefNode` / `AnimDefNodeContent`、`ItemAnimExt`、`EvalRecipe` / `AnimRecipe` / `AnimWriteBack`、`Eval` / `EvalExt` / `Unplaced` / `PlaybackExt`、`Pure` / `Iterative` / `IterativeEval` / `IterativeFn` / `Static` / `StaticAnim`；
+- **时间容器与作用域**：`AnimSequence` / `AnimStack` / `AnimLagged` / `LaggedFill` / `AnimIterExt`、`seq!` / `stack!` / `lagged!`、`scope`（`scope::*` 构造器）/ `ScopeDef` / `IntoScopeDef` / `StaticScope`；
+- **拍平与空间变换**：`Lower`（含 `#[derive(Lower)]`）/ `LowerContext` / `LowerScope` / `ApplyScope` / `LeafEmitter` / `WorldTransform`、`Transformed` / `TransformedExt`；
+- **样式、颜色与内置修饰器**：`ClearColor`、`color` / `rgb8` / `rgba8` 等颜色函数、`StrokeWidthUnit`、`VStyle` / `VStyled` / `VStyledExt` / `StrokeDash` / `DashCap`、`MStyle` / `MStyled` / `MStyledExt`、`Billboard` / `BillboardExt` / `BillboardMode`、`CameraFrame`；
+- **音频、场景与项目装配**：`Sound` / `AudioClip` / `AudioTrack`、`RanimScene` / `TimeMark`、`App` / `AppExt` / `Plugin`、`#[scene]` / `#[output]` / `#[wasm_demo_doc]`。
 
 以下类型有意**不**放进 prelude，需要时显式导入：
 
@@ -234,16 +237,11 @@ RenderSetup::new(|render_app| {
 })
 ```
 
-`ranim_items::RanimItemsPlugin` 捆绑三个内置物件插件（`CameraFramePlugin`、
-`VItemPlugin`、`MeshItemPlugin`），覆盖裸内置类型与 `Vec<VItem>`。它与三个单件
-插件互斥：Bevy 插件在 App 内唯一，重复安装会 panic。
+`ranim_items::RanimItemsPlugin` 捆绑四个内置插件（`CameraFramePlugin`、`BillboardPlugin`、`VItemPlugin`、`MeshItemPlugin`），渲染底座自身还自动安装了 `WorldTransform` 与 `ClearColorPlugin`。`RanimItemsPlugin` 与这四个单件插件互斥：Bevy 插件在 App 内唯一，重复安装会 panic。
 
-关闭 `items` 时默认配置为空，通用 `render` 不会引入内置物件；自定义渲染项目
-通过 `RenderSetup` 安装自己的插件。
+关闭 `items` 时默认配置为空，通用 `render` 不会引入内置物件；自定义渲染项目通过 `RenderSetup` 安装自己的插件。
 
-若完整输出是默认配置未覆盖的类型——如 `Vec<Circle>`、`Transformed<T, G>` 或
-自定义类型——在插件中注册自己的 `RenderSetup`，为实际完整类型加入
-`ExtractPlugin<T>`（只注册 `T` 不会读取这些组合）：
+所有标准容器（如 `Vec<Circle>`、元组、`Node`）、内置修改器（`Transformed<T, G>`、`VStyled`、`MStyled`、`Billboard`）以及派生了 `#[derive(Lower)]` 或手写纯 CPU `impl Lower` 的复合结构体，都会在求值时自动拍平到内置组件列中，**无需注册任何 `RenderSetup` 或 `ExtractPlugin`**。只有在你发明了全新的 GPU 叶子类型（`#[lower(leaf)]` + `ExtractComponent`）或需要插入自定义渲染 Pass / WESL 着色器时，才在插件中提供 `RenderSetup`：
 
 ```rust
 use ranim::{
@@ -254,12 +252,12 @@ use ranim::{
 pub struct ProjectPlugin;
 
 impl Plugin for ProjectPlugin {
-    fn build(&self, app: &mut bevy_app::App) {
+    fn build(&self, app: &mut App) {
         app.add_scenes([hello::scene()]);
         app.insert_resource(RenderSetup::new(|render_app| {
             render_app.add_plugins((
                 RanimItemsPlugin,
-                ExtractPlugin::<MyOutput>::default(),
+                ExtractPlugin::<MyCustomLeaf>::default(),
             ));
         }));
     }
@@ -299,17 +297,19 @@ r.play(content);
 
 最小完整项目是仓库中的独立示例 `examples/getting_started.rs`；Sequence 的状态切换见下文。
 
-### `hold` 与 `forward`
+### `hold`、`forward` 与 `.with_scope(...)`
 
-`forward` 表示明确的空白时间；`hold` 表示把当前状态延长一段时间。新模型不会隐式认为一个动画结束后物件仍然存在。
+`forward` 表示明确的空白时间；`hold` 通过声明式延长上一个片段的 `hold_after` 区间来保持终态（不会拷贝快照，也不打断实体身份）。Ranim 不会隐式认为一个动画结束后物件仍然存在。
 
 ```rust
 sequence
     .push(square.anim_ref(FadeIn))
-    .hold(1.0)    // 保持淡入后的状态
+    .hold(1.0)    // 保持淡入后的终态
     .forward(0.5) // 接下来 0.5 秒没有该 Sequence 的输出
     .push(circle.anim_ref(FadeIn));
 ```
+
+除了在物件上套用修改器，你还可以直接在任意动画或整条轨道外层追加 `.with_scope(...)`（如 `scope::rotate(...)`、`scope::shift(...)`、`VStyle` 或 `BillboardMode`），在不改动内部几何的情况下对整棵动画子树施加静态或随时间变化的变换与样式；详见 [Anim：定义、编排与时空作用域](./understand/anim.md)。
 
 ### `show` 与 `hide`
 
@@ -389,7 +389,7 @@ r.play(circle_track);
 `#[scene]` 支持：
 
 - `name = "..."`：设置注册的场景名称，默认使用函数名。
-- `clear_color = "..."`：设置 CSS 格式的清屏颜色，默认 `#333333ff`。
+- `clear_color = "..."`：设置 CSS 格式的静态默认清屏颜色，默认 `#333333ff`。若需要在播放过程中动态渐变、切换或叠加透明背景色，可直接把 [`ClearColor`](./items/modifiers.md) 当作普通物件放进时间线。
 
 每个 `#[output]` 定义一个输出；一个 Scene 可以声明多个 output：
 
@@ -564,6 +564,8 @@ cargo run -- preview
 cargo run -- output
 cargo run -- output hello
 cargo run -- render hello
+cargo run -- render hello --at 0.5,1.5 -o shots/
+cargo run -- render hello --marks -o captures/
 ```
 
 不渲染、只查询场景信息时使用 `inspect`：
@@ -576,7 +578,7 @@ cargo run -- inspect frame hello --at 1.0
 
 `tree` 的 Scene 名称在只有一个 Scene 时可以省略；`frame` 必须指定 Scene 名称，`--at` 为采样时间（秒）。需要完整几何数据时给 `frame` 加 `--verbose`，机器可读输出加 `--format json`。
 
-`preview` 可以接收一个可选 Scene 名称；`output` 可以接收零个或多个 Scene 名称，并渲染它们声明的所有 `#[output(...)]`；`render` 接收恰好一个 Scene 名称，使用默认输出设置（`1920x1080`、60 fps、mp4）做一次临时渲染，不读取 `#[output(...)]`。完整说明见[命令行入口](./cli.md)。
+`preview` 可以接收一个可选 Scene 名称；`output` 可以接收零个或多个 Scene 名称，并渲染它们声明的所有 `#[output(...)]`；`render` 接收恰好一个 Scene 名称，默认使用固定参数（`1920x1080`、60 fps、mp4）快速渲染视频，传入可重复/逗号分隔的 `--at`、`--frame` 或 `--marks` 时则在单次 GPU 流程内批量导出 PNG 静帧。完整说明见[命令行入口](./cli.md)。
 
 在本仓库中运行示例：
 

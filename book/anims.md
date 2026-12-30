@@ -3,7 +3,7 @@
 
 `ranim-anims`（默认随 `ranim` 的 `anims` feature 启用，重导出于 `ranim::anims`）提供常用的具名动画配方。
 
-所有内置配方均实现了 [`AnimRecipe<T>`](./understand/anim.md) 与 [`AnimWriteBack<T>`](./understand/anim.md#输入绑定)，因此统一通过 prelude 中的 **`item.anim(recipe)`**、**`item.anim_ref(recipe)`** 或 **`item.anim_mut(recipe)`** 绑定输入，**默认时长均为 `1.0` 秒、默认速率函数均为 `linear`**（可通过 `.with_duration(...)` 与 `.with_rate_func(...)` 覆盖）。
+所有内置配方均实现了 [`EvalRecipe<T>`](./understand/anim.md)（自动桥接到 `AnimRecipe<T>`）与 [`AnimWriteBack<T>`](./understand/anim.md#输入绑定)，因此统一通过 prelude 中的 **`item.anim(recipe)`**、**`item.anim_ref(recipe)`** 或 **`item.anim_mut(recipe)`** 绑定输入，**默认时长均为 `1.0` 秒、默认速率函数均为 `linear`**（可通过 `.with_duration(...)` 与 `.with_rate_func(...)` 覆盖）。
 
 ## 配方速查总表
 
@@ -22,8 +22,6 @@
 下面的交互预览依次演示了左列 `Create → Rotate`、中列 `Write → Morph`（正六边形变形为圆）与右列 `FadeIn → UnCreate`：
 
 #ranim.example("doc_anim", "recipes")
-
----
 
 ## 各家族行为细节
 
@@ -49,4 +47,7 @@
 ### 4. 定点弧线旋转与相机环绕：`Rotate` / `Orbit`
 
 - **为什么不直接用 `Morph` 做旋转？** 对点集类型（如裸 `VItem`）使用 `Morph` 旋转 $pi$ 弧度时，控制点会沿弦线走直线穿过中心缩成一点再展开；而 `Rotate` 在每一帧按 `angle * alpha` 实时绕锚点做真正的圆弧旋转（默认锚点为 `AabbPoint::CENTER`，可通过 `Rotate::at(angle, axis, Origin)` 或任意 `DVec3` 指定旋转中心）。
+- **`Rotate` 配方 vs 时间线 `.with_scope(scope::rotate(...))` 如何选用？**
+  - 需要把旋转后的几何状态经 `anim_mut` 写回变量（例如旋转完紧接着对同一变量做局部点集 `Morph`），且对象实现了 `RotateTransform` 时，用 **`Rotate`** 配方；
+  - 想让一整条 `seq!` / `stack!` 轨道、裸规范原语（如 `Circle` / `Sphere`）、`Node<MeshItem>` 场景树或带 `Billboard` 标签的异构编组一起公转/自转，且零顶点改写时，优先在外层时间线挂 **`.with_scope(scope::rotate(angle, axis, pivot))`**（同时支持叠加 `scope::shift`、`scope::scale` 与独立时间窗口，见 [Anim：定义、编排与时空作用域](./understand/anim.md)）。
 - **`Orbit::new(target, angle)`**：读取 `CameraFrame` 当前相对于 `target` 的球坐标极角 `phi`、距离 `distance` 与初始方位角 `theta0`，在保持仰角和距离不变的前提下将方位角推进 `angle` 弧度。

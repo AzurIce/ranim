@@ -24,6 +24,7 @@
 
 - [内置物件（ranim-items）](./items/README.md)
     - [CameraFrame](./items/camera.md)
+    - [Billboard 与动态清屏色](./items/modifiers.md)
     - [VItem 矢量族](./items/vitem/README.md)
         - [VItem](./items/vitem/vitem.md)
         - [几何原语与锚点](./items/vitem/geometry.md)

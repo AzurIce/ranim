@@ -21,17 +21,39 @@
 | **`Line`** | `Line::new(start, end)` | 两端点线段，附加两端外延/内缩量 `pub extrude: [f64; 2]`；`invert()` / `points_with_extrude()` | **`DAffine3`**（自动按方向拉伸率同步缩放 `extrude`） | `Line → VItem` |
 
 > [!TIP]
-> 全部 11 个矢量原语均已实现 `Alignable` 与 `From<Shape> for VPath` / `VItem`（以及 `From<VStyled<Shape>> for VItem`）。需要修改颜色、透明度或线宽时，使用 prelude 中的 `.vstyled()`（或 `.with_vstyle(style)`）包装，例如 `Circle::new(1.0).vstyled().with_fill_color(manim::BLUE_C).with_stroke_width(0.04)`；且 `.vstyled()` 与 `.transformed(...)` 的嵌套顺序完全等价。
+> 全部 11 个矢量原语均已实现 `Alignable` 与 `From<Shape> for VPath` / `VItem`（以及 `From<VStyled<Shape>> for VItem`）。需要修改颜色、透明度、线宽或虚线时，使用 prelude 中的 `.vstyled()`（或 `.with_vstyle(style)`）包装，例如 `Circle::new(1.0).vstyled().with_fill_color(manim::BLUE_C).with_stroke_width(0.04)`；且 `.vstyled()` 与 `.transformed(...)` 的嵌套顺序完全等价。
 
-## 2. 语义锚点（`Locate<T>`）
+## 2. 包围盒安全契约与语义锚点（`Aabb`、`Locate<T>` 与 `AabbPoint`）
 
-除了全通用的三维点 `DVec3`、质心 `Centroid` 与包围盒相对锚点 `AabbPoint(dvec3(x, y, z))`（如 `AabbPoint::CENTER`、`AabbPoint(DVec3::X)` 表示包围盒右边缘中点）外，`geometry` 模块还提供了三类几何专属锚点：
+### 空几何安全契约
+
+动画中随时会出现空几何（如 `VPath::empty()`、空 `Vec` 或 `Create` 的起始帧）。因此 `Aabb::aabb()`、`aabb_size()`、`aabb_center()` 以及 `Locate::locate(&self, target)` 全部返回 `Option`：
+
+- 空几何返回 `None`，不会伪造 `[0, 0, 0]` 污染合并包围盒，也不会 panic；
+- 对切片或 `Vec` 求包围盒时，空元素自动跳过；
+- `move_anchor_to`、`scale_to` 等高层定位辅助方法遇到空几何时安全地什么都不做（no-op）。
+
+### `AabbPoint` 方向常量
+
+`AabbPoint(DVec3)` 按包围盒半尺寸比例定位点，内置中心与 **8 个平面方向常量**：
+
+| 常量 | 归一化偏移 | 位置 |
+|---|---|---|
+| `AabbPoint::CENTER` | `(0, 0, 0)` | 包围盒中心 |
+| `AabbPoint::LEFT` / `AabbPoint::RIGHT` | `(-1, 0, 0)` / `(+1, 0, 0)` | 左边中点 / 右边中点 |
+| `AabbPoint::TOP` / `AabbPoint::BOTTOM` | `(0, +1, 0)` / `(0, -1, 0)` | 上边中点 / 下边中点 |
+| `AabbPoint::TOP_LEFT` / `AabbPoint::TOP_RIGHT` | `(-1, +1, 0)` / `(+1, +1, 0)` | 左上角 / 右上角 |
+| `AabbPoint::BOTTOM_LEFT` / `AabbPoint::BOTTOM_RIGHT` | `(-1, -1, 0)` / `(+1, -1, 0)` | 左下角 / 右下角 |
+
+### 几何专属锚点
+
+除通用的 `DVec3`、`Centroid` 与 `AabbPoint` 外，`geometry` 模块还提供三类专用锚点：
 
 - **`geometry::anchor::Origin`**：定位圆心或局部基准原点（支持 `Circle`、`Arc`、`ArcBetweenPoints`——返回推导圆心 `center()`、`Ellipse`、`EllipticArc`、`TextItem`）；
 - **`geometry::anchor::Focus::{Pos, Neg}`**：定位椭圆或椭圆弧在长半轴正/负方向上的焦点 $plus.minus sqrt(|r_x^2 - r_y^2|)$（对圆与圆弧退化为圆心）；
 - **线段比例锚点 `f64`**：`f64` 实现了 `Locate<Line>`，例如 `0.0.locate(&line)` 为起点、`0.5.locate(&line)` 为中点、`1.0.locate(&line)` 为终点。
 
-其中 `Centroid`、`Origin` 与 `Focus` 均已对 `Transformed<T, G>` 实现穿透转发：先在 `inner` 的局部空间算出特征点，再乘上外层位姿变换返回世界坐标：
+`Centroid`、`Origin` 与 `Focus` 均已对 `Transformed<T, G>` 实现穿透转发：先在 `inner` 的局部空间算出特征点，再乘上外层位姿变换返回世界坐标：
 
 ```rust
 use ranim::{

@@ -152,13 +152,15 @@ impl<T: Interpolatable, G: Interpolatable> Interpolatable for Transformed<T, G> 
 
 #ranim.example("doc_transformed", "pose_vs_morph")
 
-## 5. 能力转发与渲染边界
+## 5. 能力转发、`Lower` 拍平与作用域变换
 
 `Transformed<T, G>` 自动转发了日常动画与布局所需的绝大多数 Trait：
 
 - **样式与创建动画**：转发 `Opacity`、`FillColor`、`StrokeColor`、`StrokeWidth`、`Alignable`、`Partial`（在 `inner` 局部空间截取片段并原样保留外层位姿）与 `Empty`（`T::empty()` 配 `G::identity()`），因此被包裹的 `VItem` 可以直接传入 `FadeIn`、`Create`、`Write`、`Morph` 和 `Rotate`；
-- **包围盒与锚点**：`Aabb` 将 `inner.aabb()` 的八个角点变换到外部空间后重新取极值；`Centroid`、`Origin` 与椭圆 `Focus` 先在 `inner` 局部空间定位，再乘外层变换得到世界坐标；
-- **渲染提取**：求值帧原样保存 `Transformed<T, G>`。到了渲染侧，只要 `T: Extract` 且 `G: Clone + Into<DAffine3>`，提取器就会通过 `ctx.with_transform(...)` 将本层变换左乘累积进上下文，最终写入 `RenderVItem::transform` 或 `RenderMeshItem::transform`（局部顶点不发生拷贝改写）。
+- **包围盒与锚点**：`Aabb` 将 `inner.aabb()` 的八个角点变换到外部空间后重新取极值（空几何安全返回 `None`）；`Centroid`、`Origin` 与椭圆 `Focus` 先在 `inner` 局部空间定位，再乘外层变换得到世界坐标；
+- **零配置 `Lower` 与渲染提取**：`Transformed<T, G>` 实现了 `Lower`——降级时把 `WorldTransform(self.transform.into())` 压入 `LowerContext` 的作用域栈（多层嵌套自动左乘合并，退出子树时完整恢复旧值，哪怕中间出现 `scale = 0` 的奇异矩阵也不需要求逆）。渲染底座默认已安装 `ExtractPlugin::<WorldTransform>`，自动同步到共享渲染实体的 `RenderTransform` 组件上（局部顶点零改写）。因此无论套在 `Circle`、`VItem`、`MeshItem`、`CameraFrame` 还是任意 `Vec` / `Node` 外面，都**无需注册任何 `ExtractPlugin`**，详见 [Lower 与 Extract](./lower-and-extract.md)。
 
-> [!IMPORTANT]
-> 内置的 `RanimItemsPlugin` 默认只注册裸内置物件类型（如 `Circle`、`VItem`、`MeshItem`）。若你的动画叶子直接将 `Transformed<Circle, Rigid>` 作为最终输出写入帧，需在项目的 `RenderSetup` 中注册该精确类型的提取插件：`ExtractPlugin::<Transformed<Circle, Rigid>>::default()`。详见 [Lower 与 Extract](./lower-and-extract.md)。
+### 与 `Billboard` 及时间线 `.with_scope(...)` 的配合
+
+- **与 `Billboard` 的内外边界**：包在 `Billboard` 外面的 `Transformed` 决定广告牌在世界空间中的锚点位置与缩放（其旋转分量由相机朝向替代）；包在 `Billboard` 里面的 `Transformed` 则留在面向相机之后的局部平面内生效，详见 [Billboard 与动态清屏色](../items/modifiers.md)。
+- **时间线级作用域变换**：不想把位姿包进每个物件类型里，或者想让一整条 `seq!` / `stack!` 轨道一起移动、缩放、公转时，直接在动画节点外层调用 `.with_scope(...)` 配合 `scope::transform(tf)`、`scope::shift(delta)`、`scope::scale(factor, pivot)` / `scope::scale_uniform(f, pivot)`、`scope::rotate(angle, axis, pivot)`、`scope::transform_lerp(from, to)` 或 `scope::transform_eval(e)` 即可，详见 [Anim：定义、编排与时空作用域](./anim.md)。

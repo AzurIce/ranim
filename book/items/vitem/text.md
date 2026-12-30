@@ -7,6 +7,12 @@
 ranim = { version = "0.3", features = ["typst"] }
 ```
 
+底层由纯内存级 **`ranim-typst`** 引擎驱动：
+
+- **零外部进程依赖**：不调用外部 `typst` 命令行工具，也不经 SVG 字符串中转，直接在内存中把 Typst 排版结果收集为二次贝塞尔矢量路径，同时保留物理 `pt` 坐标、真实基线与 `<label>` 分组；
+- **内置多层缓存**：跨次编译共享 `Library` 与字体表，按 `(FontInstance, GlyphId)` 缓存归一化（`1em`）字形轮廓，并用 LRU 缓存编译结果，逐帧更新计数器或公式片段时开销极低；
+- **WASM 与自定义字体注入**：默认内置嵌入式字体；在没有系统字体的环境（如浏览器 WASM）或需要加载项目自定义字体时，可调用 `ranim::typst::register_font_bytes(bytes)`（即 `ranim_typst::register_font_bytes`）将 `.ttf` / `.otf` 字节注册进全局字体表。
+
 ## 1. `TextItem`：纯文本单字体原语
 
 定义于 `ranim_items::vitem::text`，以基线起点为局部原点 `(0, 0, 0)`、按给定的 `em_size` 惰性生成字形矢量轮廓。输入内容始终作为字面纯文本渲染，`_`、`$`、`#`、`%`、`<`、`>`、`*` 等符号不会触发任何标记语法：
@@ -95,4 +101,6 @@ let derivation = seq![
 ];
 ```
 
-`TypstItem` 与 `TextItem`（包括包裹在 `Transformed` 或 `VStyled` 中）均通过 `VItemPlugin` 自动渲染，无需额外注册提取器。
+### 在三维场景中制作朝向相机标签
+
+三维镜头环绕运动时，如果想让 `TextItem` 或 `TypstItem` 标签始终正对屏幕保持可读，只需外包一层 `.billboard()` 或在时间线轨道上挂 `.with_scope(BillboardMode::ViewPlane)`（详用法见 [Billboard 与动态清屏色](../modifiers.md)）。`TypstItem` 与 `TextItem`（含任意外层修改器）均通过默认 `RanimItemsPlugin` 开箱即用渲染。

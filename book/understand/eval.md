@@ -32,7 +32,7 @@ pub trait Eval {
    ```
    求值器看不到全局场景秒数、渲染帧率（30 fps 或 60 fps）、起始时间或缓动函数。外层的运行节点 [`AnimNode`](./anim.md) 负责先将全局时间通过时间窗口与 `rate_func` 映射成局部 `alpha`，再调用 `eval_alpha(alpha)`。
 
-因此，**内容定义与播放配置完全正交**：把一段动画从 `.with_duration(2.0)` 改成 `.with_duration(4.0).with_rate_func(smooth)`，只是改变了“哪个 `alpha` 在哪一秒被采样”，动画轨迹本身不会发生任何改变或数值漂移。
+因此，**内容定义与播放配置完全独立**：把一段动画从 `.with_duration(2.0)` 改成 `.with_duration(4.0).with_rate_func(smooth)`，只是改变了“哪个 `alpha` 在哪一秒被采样”，动画轨迹本身不会发生任何改变或数值漂移。
 
 ## 2. 构造求值器的四种方式
 
@@ -118,7 +118,7 @@ let spring = Iterative::from_fn(
 ```
 
 - **复杂模拟实现命名 `IterativeEval` 结构体**：当存在重力常数、网格连接表等较多参数时，将参数作为结构体字段。所有可变演化数据都放在 `Output` 中，保证重置回放100%确定性。
-- **状态与几何分离**：上面的 `SpringState` 并不包含 `Circle` 或 `Line`。只需在纯 CPU 侧为 `SpringState` 实现 [`Lower`](./lower-and-extract.md)（把 `state.x` 展开成方块和弹簧折线），就能将物理计算与视觉表现干净地分开（参考仓库的 `nbody` 与 `cloth_wrap` 示例）。
+- **状态与几何分离**：上面的 `SpringState` 并不包含 `Circle` 或 `Line`。只需在纯 CPU 侧为 `SpringState` 实现 [`Lower`](./lower-and-extract.md)（把 `state.x` 展开成方块和弹簧折线，不需要任何渲染插件注册），就能将物理计算与视觉表现干净地分开（参考仓库的 `nbody` 与 `cloth_wrap` 示例）。
 
 下面的交互演示同屏对比了左侧闭式解 `Pure`（李萨如轨迹）与右侧步进积分 `Iterative`（非线性阻尼单摆，随意拖拽进度条即可触发快照重置回放）：
 
@@ -142,12 +142,14 @@ impl Eval for Ramp {
 let _ = Ramp.with_duration(2.0);
 ```
 
-将 `Eval` 接入时间编排有两条明确路径：
+将 `Eval` 接入时间编排有三条明确路径：
 
 1. **直接作为独立动画播放：`.into_animation()`（`EvalExt`）**
-   要求求值器满足 `E: Eval + Clone + 'static`（以便保留式定义每次 `build` 时能克隆出全新的运行实例，重置 `Iterative` 的积分缓存），将其包装为默认窗口 **1.0 秒**的 `EvalAnim<E>`，随后便可自由链式调用 `.with_duration(...)`、`.with_rate_func(...)`、`.at(...)` 或放入 `seq!` / `stack!`。
-2. **封装在可复用动画配方内部：`AnimNode::from_eval(eval, default_secs)`**
-   编写自定义 [`AnimRecipe<T>`](./anim.md)（如 `FadeIn`、`Morph`）时，在 `build(&self, input: &T) -> AnimNode` 方法内准备具体的求值器，并用 `AnimNode::from_eval(eval, 1.0)` 直接指定该配方的自然时长（此时求值器无需实现 `Clone`）。
+   要求求值器满足 `E: Eval + Clone + 'static` 且 `E::Output: Lower`（每次 `build` 会克隆出独立的运行实例并重置 `Iterative` 的积分缓存），将其包装为默认窗口 **1.0 秒**的 `EvalAnim<E>`，随后便可自由链式调用 `.with_duration(...)`、`.with_rate_func(...)`、`.with_scope(...)`、`.at(...)` 或放入 `seq!` / `stack!`。
+2. **直接作为动态时间线修饰器：`.into_scope()`（`EvalExt`）**
+   当求值器输出实现 [`ApplyScope`](./lower-and-extract.md)（如 `WorldTransform`、`VStyle`、`MStyle`、`BillboardMode`）且满足 `E: Eval + Clone + 'static` 时，调用 `.into_scope()` 会包装为动态 `ScopeDef`，可直接配置 `.at(...)` / `.with_duration(...)` / `.with_rate_func(...)` 并传给 `.with_scope(...)`。
+3. **封装在可复用动画配方内部：`EvalRecipe<T>` 与 `AnimNode::from_eval`**
+   编写自定义动画配方（如 `FadeIn`、`Morph`）时，单叶子配方优先实现 [`EvalRecipe<T>`](./anim.md)（提供 `prepare(&self, input: &T) -> Self::Eval` 与 `duration_secs`），只要输出满足 `Lower` 就会自动桥接到 `AnimRecipe<T>`；若需要直接构造复合子树或自定义时间壳，再实现 `AnimRecipe<T>` 并调用 `AnimNode::from_eval(eval, default_secs)`（此时求值器无需实现 `Clone`，且因为 `hold` 采用声明式时间钳位，叶子输出也不需要额外实现 `Clone`）。
 
 此外，`EvalExt` 还为手写求值器提供了两个立即采样辅助方法：
 - `eval.apply_alpha_to(&mut item, alpha)`：将进度 `alpha` 处的求值结果写入变量 `item` 并返回 `eval` 本身；

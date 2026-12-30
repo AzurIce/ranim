@@ -14,14 +14,8 @@ ranim = { version = "0.3", features = ["gltf"] }
 ```rust
 use ranim::{
     color::palettes::manim,
-    glam::DAffine3,
-    items::{
-        RanimItemsPlugin,
-        hierarchy::Node,
-        mesh::{MeshItem, gltf::{gltf, node_tree_from_gltf, node_tree_from_path}},
-    },
+    items::mesh::gltf::{gltf, node_tree_from_gltf, node_tree_from_path},
     prelude::*,
-    render::{RenderSetup, extract::ExtractPlugin},
 };
 
 // 方式 A：从文件路径加载 .glb / .gltf
@@ -48,19 +42,24 @@ let mut imported = node_tree_from_gltf(&parsed.document, |buf| match buf.source(
   ```
 - **按文档节点索引（`GltfTree::node(idx)` / `node_mut(idx)`）**：glTF 规范中的动画通道与骨骼关节通过节点数组下标引用目标，`imported.node_mut(3)` 可精确取得第 3 号节点对应的 `&mut Transformed<Node<MeshItem>, DAffine3>`。
 
-## 2. 坐标系转换与渲染注册
+## 2. 坐标系转换与动画驱动
 
 - **自动 Y-up 转 Z-up**：glTF 2.0 规范强制使用右手 Y-up 坐标系，而 Ranim 3D 场景采用右手 Z-up。导入器会自动把绕 X 轴旋转 $+pi / 2$ 组合进场景根节点的外层变换中，使导入的模型默认正立且无需改写任何顶点坐标。
-- **注册渲染插件**：因为导入结果是 `Node<MeshItem>`（通常还会外包一层 `Transformed<Node<MeshItem>, DAffine3>` 做整体摆放），需在项目的 `RenderSetup` 中显式注册该完整类型的 `ExtractPlugin`（完整示例见 `examples/gltf_showcase`）：
+- **零注册开箱渲染**：`Node<MeshItem>` 与 `Transformed<Node<MeshItem>, DAffine3>` 在 `Lower` 阶段会自动递归展开为 `Mesh`、`MStyle`、`WorldTransform` 列，由默认 `RanimItemsPlugin` 直接渲染，不需要在 `RenderSetup` 中手动注册任何 `ExtractPlugin`。
+- **用 `.with_scope(...)` 驱动整棵模型旋转与摆放**：对导入的 `Node<MeshItem>` 做展示动画时，可以让模型自身只执行淡入和 `hold`，再在外层时间线上嵌套 `scope::rotate` 和 `scope::transform`，全程零顶点改写（完整示例见 `examples/gltf_showcase`）：
 
 ```rust
-app.insert_resource(RenderSetup::new(|render_app| {
-    render_app.add_plugins((
-        RanimItemsPlugin,
-        ExtractPlugin::<Node<MeshItem>>::default(),
-        ExtractPlugin::<Transformed<Node<MeshItem>, DAffine3>>::default(),
-    ));
-}));
+use std::f64::consts::TAU;
+use ranim::anims::fading::FadeIn;
+
+let mut track = seq![model.anim_mut(FadeIn).with_duration(1.0)];
+track.hold_to(10.0);
+
+r.play(
+    track
+        .with_scope(scope::rotate(TAU * 2.0, DVec3::Z, DVec3::ZERO))
+        .with_scope(scope::transform(Translation(DVec3::X * 3.6))),
+);
 ```
 
 ## 3. 属性映射与当前边界
