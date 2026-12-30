@@ -515,7 +515,7 @@ description = "基于 Iterative 的无重力弹簧布料球体碰撞模拟"
 [package.metadata.example.solar_system]
 category = "simulation"
 title = "Solar System"
-description = "三维太阳系轨道运行与统一轨道求值器"
+description = "三维太阳系公转与嵌套 Scoped 变换、Billboard 行星标签"
 
 # 5. 算法可视化 (algorithms)
 [package.metadata.example.bubble_sort]

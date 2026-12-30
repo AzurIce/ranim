@@ -21,8 +21,10 @@ struct RenderGraph;
 /// The schedules of the render world, in execution order.
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RenderSchedule {
-    /// Extract the current [`EvaluatedFrame`](ranim_core::frame::EvaluatedFrame).
-    /// Systems read complete typed batches and update render components or resources.
+    /// Extract the current [`EvaluatedFrame`](ranim_core::frame::EvaluatedFrame)
+    /// in three ordered [`ExtractPhase`](crate::extract::ExtractPhase) stages
+    /// (`SyncEntities`, `ExtractComponents`, `PostExtract`), synchronizing SoA
+    /// entities and component columns into the render world.
     Extract,
     /// Prepare and upload render resources after extraction and scene ordering.
     Prepare,

@@ -2,7 +2,7 @@
 
 `src/lib.rs` defines `hello_ranim` and its scene-only `ScenesPlugin`.
 This scene emits bare `CameraFrame`, `Square`, and `VItem` values, which the
-built-in `RanimItemsPlugin` (camera frame, vector, and mesh plugins) already
+built-in `RanimItemsPlugin` (camera frame, billboard, vector, and mesh plugins) already
 covers, so the project stores no custom `ranim::render::RenderSetup`: projects
 without one fall back to those built-in plugins for each new GPU renderer,
 including resolution changes.
