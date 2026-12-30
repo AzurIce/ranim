@@ -4,15 +4,17 @@
 //! container children plus visual and audio leaf forms. This
 //! module is split by layer:
 //!
-//! - [`node`] — the closed runtime core and all structural interpreters;
+//! - [`node`] — the closed runtime core (`Stack`, `Sequence`, `Scoped`, `Leaf`) and all structural interpreters;
 //! - [`eval`] — the open, typed visual-leaf protocol;
+//! - [`scope`] — scoped timeline modifiers (`ScopeDef`, `Scoped` nodes, and `scope::*` constructors);
 //! - [`build`] — definition-layer playback configuration and placement;
 //! - [`def_node`] — retained definitions and their compilation to [`AnimNode`];
 //! - [`compose`] — authoring sugar (`AnimSequence`, `AnimStack`, `AnimLagged`)
 //!   that lowers to the core vocabulary.
 //!
-//! Authoring is open above the core: recipes build runtime nodes, visual leaves
-//! implement [`Eval`](crate::animation::eval::Eval), and combinators expressible as
+//! Authoring is open above the core: leaf recipes implement [`EvalRecipe`]
+//! (bridged automatically to [`AnimRecipe`]), visual leaves implement
+//! [`Eval`](crate::animation::eval::Eval), and combinators expressible as
 //! placements (e.g. [`AnimLagged`](crate::animation::compose::lagged::AnimLagged))
 //! construct [`AnimDefNode`](crate::animation::def_node::AnimDefNode) trees.
 

@@ -8,7 +8,7 @@ pub struct Mesh {
     pub points: PointVec<DVec3>,
     /// 三角形索引（每 3 个下标构成一个面片）
     pub triangle_indices: Vec<u32>,
-    /// 逐顶点平滑法线；全零时自动回退为 flat shading
+    /// 逐顶点平滑法线；全零时自动回退为面法线（flat shading）
     pub vertex_normals: PointVec<DVec3>,
     /// 逐顶点纹理坐标（[0, 1] x [0, 1] 约定；Surface 与 glTF 导入会自动填充）
     pub vertex_uvs: PointVec<DVec2>,
@@ -17,6 +17,8 @@ pub struct Mesh {
 pub struct MStyle {
     /// 统一（len == 1 内联）或逐顶点 RGBA 颜色
     pub colors: PointVec<Rgba>,
+    /// 为 true 时忽略顶点法线，强制使用每三角形面法线着色（默认 false）
+    pub flat_shading: bool,
 }
 
 pub struct MStyled<T> {
@@ -26,6 +28,8 @@ pub struct MStyled<T> {
 
 pub type MeshItem = MStyled<Mesh>;
 ```
+
+`MStyle` 与 `MStyled<T>` 提供链式样式方法：`.with_color(...)` / `.with_fill_color(...)`、`.with_vertex_colors(...)`、`.with_opacity(...)` / `.with_fill_opacity(...)` 以及 `.with_flat_shading(bool)` / `.set_flat_shading(bool)`。
 
 ## 1. 构造与网格辅助函数
 
@@ -58,8 +62,8 @@ let tetra = MeshItem::from_indexed_vertices(
 
 `MeshItem` 自身不嵌变换矩阵，提供两种明确的空间操作方式：
 
-1. **刚体运动与缩放：优先使用 `Transformed<MeshItem, G>`**
-   移动或旋转高分辨率网格时，用 `tetra.transformed(Rigid::IDENTITY)` 外挂位姿——动画求值期间不拷贝、不改写数万个顶点，直接由 GPU 顶点阶段乘模型矩阵（若顶层输出为 `Transformed<MeshItem, G>`，记得在 `RenderSetup` 中注册对应 `ExtractPlugin`）。
+1. **刚体运动与缩放：优先使用 `Transformed<MeshItem, G>` 或时间线 `.with_scope(...)`**
+   移动或旋转高分辨率网格时，用 `tetra.transformed(Rigid::IDENTITY)` 外挂位姿（或在时间线外层加 `.with_scope(scope::rotate(...))`）——动画求值期间不拷贝、不改写数万个顶点，`Lower` 自动把位姿写入 `WorldTransform` 列，由默认 `MeshItemPlugin` 直接在 GPU 顶点阶段乘模型矩阵，无需任何额外 `RenderSetup`。
 2. **原地烘入仿射变换或跨拓扑 `Morph`**：
    `MeshItem` 实现了 `ApplyTransform<G>`（`G: Into<DAffine3>`），直接调用 `.shift(...)` / `.rotate_on_axis(...)` / `.scale(...)` 会原地变换所有顶点，并自动按线性部分的**逆转置矩阵**重算法线向量。
    当对两个 `MeshItem` 执行 `Morph` 时，`PointVec` 会先将顶点、颜色与法线补齐到相同长度做线性插值，而离散的 `triangle_indices` 在进度 `t = 0.5` 处从源拓扑切换到目标拓扑（参考 `examples/mesh_morph`）。

@@ -14,19 +14,19 @@ pub struct CameraFrame {
     pub facing: DVec3,           // 视线朝向单位向量
     pub near: f64,               // 近裁剪面
     pub far: f64,                // 远裁剪面
-    pub perspective_blend: f64,  // 正交 (0.0) ↔ 透视 (1.0) 连续混合系数
-    pub frame_height: f64,       // 正交模式下的视口世界高度
-    pub scale: f64,              // 正交模式下的视野缩放倍率
+    pub perspective_blend: f64,  // 平行投影 (0.0) ↔ 透视投影 (1.0) 连续混合系数
+    pub frame_height: f64,       // 平行投影模式下的视口世界高度
+    pub scale: f64,              // 平行投影模式下的视野缩放倍率
     pub fovy: f64,               // 透视模式下的纵向视场角（弧度）
 }
 ```
 
-`CameraFrame::default()` 给出标准的 **2D 正交平面视图**：
+`CameraFrame::default()` 给出标准的 **2D 平面平行视图**：
 - 位于原点 `(0, 0, 0)`，视线朝 `-Z`，上方为 `+Y`（右手系：`+X` 向右、`+Y` 向上、`+Z` 朝屏幕外）；
-- `perspective_blend = 0.0`（纯正交投影），`near = -1000.0`，`far = 1000.0`；
+- `perspective_blend = 0.0`（纯平行投影），`near = -1000.0`，`far = 1000.0`；
 - `frame_height = 8.0`（纵坐标范围为 `[-4.0, 4.0]`；在 16:9 画布下横坐标范围约为 `[-7.11, 7.11]`），与输出像素分辨率无关。
 
-## 2. 3D 球坐标定位与正交/透视平滑切换
+## 2. 3D 球坐标定位与平行/透视平滑切换
 
 进入 3D 场景时，通常采用 Z-up 球坐标定位相机：
 
@@ -44,13 +44,13 @@ cam.set_spherical(PI / 3.0, PI / 2.0, 10.0, DVec3::new(0.0, 0.0, 1.0));
 cam.look_at(DVec3::ZERO);
 ```
 
-`projection_matrix(aspect_ratio)` 在正交投影矩阵与透视投影矩阵（透视近平面下限自动钳制到 `0.1`）之间按 `perspective_blend` 线性混合。因此只需把 `perspective_blend` 从 `0.0` 插值到 `1.0`，就能做出“2D 平面图形平滑升维进入 3D 透视空间”的经典运镜（参考 `examples/perspective_blend`）。
+`projection_matrix(aspect_ratio)` 在平行投影矩阵与透视投影矩阵（透视近平面下限自动钳制到 `0.1`）之间按 `perspective_blend` 线性混合。因此只需把 `perspective_blend` 从 `0.0` 插值到 `1.0`，就能做出“2D 平面图形平滑升维进入 3D 透视空间”的经典运镜（参考 `examples/perspective_blend`）。
 
 其他实用方法：
 - `set_view_matrix(mat)` / `with_view_matrix(mat)`：直接从视图矩阵反解并设置 `pos`、`up` 与 `facing`；
 - `center_canvas_in_frame(center, width, height, up, normal, aspect_ratio)`：在透视模式下自动计算相机位置与朝向，使空间中的一块矩形画布恰好撑满屏幕。
 
-## 3. 运镜动画：`Morph` 与 `Orbit`
+## 3. 运镜动画：`Morph`、`Orbit` 与外部变换
 
 `CameraFrame` 实现了 `Interpolatable`、`Alignable` 与 `ApplyTransform<G>`（支持平移与旋转）：
 
@@ -62,7 +62,7 @@ let mut cam = CameraFrame::default();
 let mut camera_track = AnimSequence::new();
 
 camera_track
-    // 1. 从默认 2D 正交视图平滑过渡到 3D 球坐标透视视角
+    // 1. 从默认 2D 平面视图平滑过渡到 3D 球坐标透视视角
     .push(cam.anim_mut(Morph::to(CameraFrame::from_spherical(PI / 3.0, 0.0, 7.0))))
     // 2. 绕原点在水平方向匀速环绕一周（Z-up）
     .push(cam.anim_mut(Orbit::new(DVec3::ZERO, TAU)).with_duration(4.0))
@@ -72,4 +72,4 @@ camera_track
 r.play(camera_track);
 ```
 
-若将相机包裹在 `Transformed<CameraFrame, G>` 中作为完整输出写入帧，除了默认的 `CameraFramePlugin` 外，还需在 `RenderSetup` 中注册对应类型的 `ExtractPlugin`。
+将相机包裹在 `Transformed<CameraFrame, G>` 中，或者在相机时间线外层挂载 `.with_scope(scope::transform / rotate / shift(...))` 时，`Lower` 会把外层变换同步到同一实体的 `WorldTransform` 列，由默认 `CameraFramePlugin` 自动组合生效，无需在 `RenderSetup` 中额外注册任何插件。

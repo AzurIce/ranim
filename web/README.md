@@ -130,9 +130,12 @@ metadata without fetching it on each playback frame. Custom WASM hosts can call
 
 ```js
 const { duration, roots } = preview.timeline();
-// Each node: { name, kind, range: [start, end], contentDuration,
-//              enabled, simStep, children }
-// range is in parent-local seconds; kind is "anim", "children", or "audio".
+// Each node: { name, kind, range: [start, end], holdBefore, holdAfter,
+//              activeRange: [start, end], contentDuration, enabled,
+//              scope, simStep, children }
+// range and activeRange are in parent-local seconds;
+// kind is "stack", "sequence", "scoped", "anim", or "audio";
+// scope is null or { name, isStatic, range, holdAfter }.
 ```
 
 Snapshots remain usable after the renderer is disposed and need no `free()`.

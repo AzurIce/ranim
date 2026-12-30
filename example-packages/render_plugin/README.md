@@ -4,7 +4,7 @@ This project demonstrates host-agnostic animation output types. `src/lib.rs`
 defines `PrivateDrawing`, a complete animation output containing both vector
 and mesh data. The type is private: nothing outside the library can name it,
 yet the scene can still play it. By deriving `ranim::prelude::Lower`,
-`PrivateDrawing` lowers directly into built-in `VItem` and `MeshItem` columns
+`PrivateDrawing` lowers directly into built-in `VPath` / `VStyle` and `Mesh` / `MStyle` columns
 in `EvaluatedFrame` without any custom `RenderSetup`.
 
 `src/main.rs` is the project binary: it assembles the App with

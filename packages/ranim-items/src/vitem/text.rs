@@ -1,3 +1,9 @@
+//! Plain-text single-font canonical local primitive ([`TextItem`]).
+//!
+//! Backed by the in-memory `ranim-typst` backend: renders literal text without
+//! markup interpretation, anchored at the baseline origin `(0, 0, 0)` with
+//! configurable [`TextFont`] fallback chains and OpenType features.
+
 use std::{collections::HashMap, ops::Range, sync::OnceLock};
 
 use ranim_core::{

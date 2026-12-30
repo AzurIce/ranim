@@ -131,23 +131,30 @@ let turn = item.anim_mut(Rotate::new(angle, axis)); // snapshot input, write bac
 let exit = item.anim(FadeOut).with_duration(2.0); // consume input
 ```
 
-`AnimDef<T, R>` retains `initial` and `recipe`; `AnimRecipe::build` constructs an
-independent runtime tree without consuming that definition. `ItemAnimExt` provides
-the input-binding methods; `anim_ref` clones rather than keeping a borrow, and
-`anim_mut` snapshots the original input before immediately writing back the
-recipe's terminal state. It additionally requires `AnimWriteBack<T>`; playback
-settings and later builds do not repeat or undo this write-back.
+`AnimDef<T, R>` retains `initial` and `recipe`; single-leaf recipes implement
+`EvalRecipe<T>` (automatically bridged to `AnimRecipe<T>` whenever `Eval::Output: Lower`),
+and `AnimRecipe::build` constructs an independent runtime tree without consuming
+that definition. `ItemAnimExt` provides the input-binding methods; `anim_ref`
+clones rather than keeping a borrow, and `anim_mut` snapshots the original input
+before immediately writing back the recipe's terminal state. It additionally
+requires `AnimWriteBack<T>`; playback settings and later builds do not repeat or
+undo this write-back.
 See [input binding](./book/understand/anim.md#输入绑定) for ownership, snapshots,
 write-back order, and sequential authoring examples.
 
 Custom cloneable `Eval` implementations use `.into_animation()` for a retained
-template, or `AnimNode::from_eval(eval, duration)` inside a recipe.
+template, `.into_scope()` for dynamic timeline scopes, or
+`AnimNode::from_eval(eval, duration)` inside a recipe.
 
-Definition and runtime trees both use `Children / Leaf`, but one recipe leaf may
-build an entire runtime subtree. Playback wrappers and composition operate on
-definitions; rebuilding borrows them without replacing their inputs or recipes.
+Definition and runtime trees both use `Stack / Sequence / Scoped / Leaf`: `Stack`
+isolates parallel sibling identities, `Sequence` preserves continuous entity
+identity across segments and declarative `hold_before` / `hold_after` margins,
+and `Scoped` (`.with_scope(...)`) attaches static or time-varying modifiers
+(transforms, styles, billboards) to any animation subtree. Playback wrappers and
+composition operate on definitions; rebuilding borrows them without replacing
+their inputs or recipes.
 See [animation architecture](./book/understand/anim.md) for type erasure,
-playback overrides, snapshot sampling, and the inspection/persistence boundary.
+scoped modifiers, declarative holds, and the inspection/persistence boundary.
 
 #### Scene browser and animation inspector
 
@@ -193,10 +200,14 @@ that CLI/runtime combination awaits end-to-end validation. See
 
 #### Custom render setup
 
-Built-in camera, vector, and mesh rendering needs no setup when `items` is
-enabled. For custom types or composite outputs, register a `RenderSetup` with
-an `ExtractPlugin<T>` matching the complete frame type. See
-[render extraction](./book/understand/render/extract.md).
+Built-in camera, billboard, vector, mesh, and dynamic `ClearColor` rendering
+needs no setup when `items` is enabled. Standard containers (`Vec`, tuples,
+`Node`), modifiers (`Transformed`, `VStyled`, `MStyled`, `Billboard`), and
+composite structs deriving `#[derive(Lower)]` (or implementing pure-CPU `Lower`)
+flatten automatically into built-in `EvaluatedFrame` columns with zero
+`RenderSetup`. Only custom GPU leaf types (`#[lower(leaf)]` + `ExtractComponent`
++ `ExtractPlugin<C>`), custom render passes, or WESL shader overrides need a
+custom `RenderSetup`. See [Lower and Extract](./book/understand/lower-and-extract.md).
 
 ### Web examples
 
@@ -218,7 +229,7 @@ and select **App**. See [examples](./examples/README.md) for layout and commands
 | --- | --- |
 | `preview [SCENE]` | Interactive native preview; defaults to the first scene |
 | `output [SCENES...]` | Render declared outputs and capture marks; defaults to all scenes |
-| `render <SCENE>` | Export a default-settings video, or a single PNG with `--at SECONDS` or `--frame INDEX` |
+| `render <SCENE>` | Export a default-settings video, or batch-render PNG stills with repeatable/comma-separated `--at SECONDS`, `--frame INDEX`, and `--marks` (`-o` as directory for multiple stills) |
 | `app` | Read-only scene browser and retained definition tree inspector |
 | `inspect scenes\|tree\|frame` | Inspect registration, animation trees, or evaluated items |
 
@@ -246,7 +257,7 @@ Defaults are `anims`, `items`, and `cmd-preview`.
 | `cmd-render` | Native CLI (`output`, `render`, `inspect`) and offline export; enables `render` |
 | `cmd-app` | Read-only egui scene browser and definition tree inspector (`app`); enables `cmd-render` |
 | `cmd-preview` | Native egui preview and PCM playback, including the export panel; enables `cmd-app` and `cmd-render` |
-| `typst` | Typst text support; enables `items` |
+| `typst` | Native in-memory `ranim-typst` text and math rendering (no external Typst CLI required); enables `items` |
 | `gltf` | glTF import; enables `items` |
 | `audio-decode` | Audio file decoding with symphonia and resampling with rubato |
 | `subsecond` | Experimental native scene hot reload with Dioxus CLI |
@@ -255,7 +266,7 @@ Defaults are `anims`, `items`, and `cmd-preview`.
 dependencies are excluded from WASM.
 
 The native **Profiler** panel shows GPU passes, CPU spans, and upload stats.
-Expand `reconcile` in the CPU table to see extraction time by input type, slowest first.
+Expand `extract_component` in the CPU table to see extraction time by component column, slowest first.
 Enable GPU timestamps with `RANIM_PROFILE_GPU=1` (adds a per-frame device poll),
 or upload tracking with `RANIM_PROFILE_UPLOAD=1`.
 
@@ -278,7 +289,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines.
 ## Design
 
 See the [Ranim Book](./book/understand/README.md) for architectural guides on
-retained animation definitions, evaluation, typed transforms, and render extraction,
+retained animation definitions, evaluation, typed transforms, and Lower/Extract,
 as well as the [release news](./book/news/v0.3/README.md).
 
 ## Acknowledgements

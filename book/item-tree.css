@@ -1,0 +1,38 @@
+/* Progressive enhancement / no-JS fallback for Ranim Item Tree & Role Badges.
+   Once Custom Elements upgrade, Shadow DOM takes over completely. */
+
+:not(:defined)[notist-content="block"][notist-title] {
+  display: block;
+  margin: 1.25em 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line, #e3e7ed);
+  border-radius: 10px;
+  background: var(--code, #f5f7fa);
+}
+
+:not(:defined)[notist-content="block"][notist-title] > ul {
+  margin: 0;
+}
+
+:not(:defined)[notist-content="inline"][notist-role] {
+  display: inline-block;
+  padding: 0.05em 0.45em;
+  border-radius: 999px;
+  font-size: 0.9em;
+  font-weight: 550;
+}
+
+:not(:defined)[notist-content="inline"][notist-role="object"] {
+  color: light-dark(#047857, #34d399);
+  background: light-dark(rgb(16 185 129 / 10%), rgb(52 211 153 / 13%));
+}
+
+:not(:defined)[notist-content="inline"][notist-role="modifier"] {
+  color: light-dark(#4338ca, #818cf8);
+  background: light-dark(rgb(79 70 229 / 9%), rgb(129 140 248 / 14%));
+}
+
+:not(:defined)[notist-content="inline"][notist-role="container"] {
+  color: light-dark(#b45309, #fbbf24);
+  background: light-dark(rgb(217 119 6 / 10%), rgb(251 191 36 / 13%));
+}

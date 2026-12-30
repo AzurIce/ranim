@@ -206,10 +206,11 @@ impl SealedRanimScene {
         &self.time_marks
     }
 
-    /// Sample all clips active at `target_sec` into typed CPU batches.
+    /// Sample all clips active at `target_sec` into the SoA [`EvaluatedFrame`].
     ///
-    /// Replaces the whole frame while reusing its batch storage. Each active
-    /// leaf contributes its complete output under its top-level animation source.
+    /// Clears `out` while retaining its entity and column capacities, then
+    /// lowers every active leaf through [`LowerContext`] under its top-level
+    /// animation source.
     pub fn eval_at_sec(&self, target_sec: f64, out: &mut EvaluatedFrame) {
         out.clear();
         let mut ctx = LowerContext::new(out, 0, 0);

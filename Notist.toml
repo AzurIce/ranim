@@ -1,2 +1,2 @@
 [workspace]
-members = ["book", "website"]
+members = ["book", "website", "book/_components/item_tree"]

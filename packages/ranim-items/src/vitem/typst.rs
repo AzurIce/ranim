@@ -1,3 +1,9 @@
+//! Rich typography, math formulas, and code blocks ([`TypstItem`]).
+//!
+//! Compiles Typst markup directly in memory via `ranim-typst` into vector paths
+//! with physical `pt` scaling, true typographic baselines, native fill/stroke
+//! colors and [`FillRule`]s, and `<label>`-first alignment for `Morph`.
+
 use std::{collections::BTreeMap, ops::Range};
 
 use ranim_core::{
