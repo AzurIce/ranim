@@ -90,4 +90,4 @@ render world 组件、GPU 缓冲与管线归对应的 items 模块。矢量插�
 未启用 `items` 时使用空配置，项目可自行注册任意物件插件；setup 在每次安装
 渲染 SubApp 时重放。`Transformed<T, G>` 等未被内置插件覆盖的完整输出需在该
 setup 中注册精确类型。项目装配层无需依赖 renderer，纯 CPU 场景查询和求值也
-不会执行 GPU 装配。详见[EvaluatedFrame 与值级 Extract](./understand/render/extract.md)。
+不会执行 GPU 装配。详见[Lower 与 Extract](./understand/lower-and-extract.md)。

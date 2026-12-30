@@ -10,12 +10,12 @@
 # 核心架构
 
 - [架构总览：从数据到画面](./understand/README.md)
-- [Item：数据、动画能力与局部原语](./understand/item.md)
+- [Item：数据、能力与三层组织](./understand/item.md)
     - [Transformed&lt;T, G&gt;：类型化变换系统](./understand/transformed.md)
 - [Eval：归一化进度与求值器](./understand/eval.md)
-- [Anim：保留式定义、绑定与编排](./understand/anim.md)
-- [Render：求值帧、提取与 Schedule 管线](./understand/render/README.md)
-    - [EvaluatedFrame 与值级 Extract](./understand/render/extract.md)
+- [Anim：定义、编排与时空作用域](./understand/anim.md)
+- [Lower 与 Extract：拍平求值帧与同步渲染世界](./understand/lower-and-extract.md)
+- [Render：渲染世界与 Schedule 管线](./understand/render/README.md)
     - [Schedule 渲染管线与自定义扩展](./understand/render/schedule.md)
     - [内置管线剖析：RenderVPath / RenderVStyle](./understand/render/vitem.md)
     - [内置管线剖析：RenderMesh / RenderMStyle](./understand/render/mesh_item.md)
@@ -35,8 +35,6 @@
         - [Sphere 球体](./items/mesh/sphere.md)
         - [glTF 场景导入](./items/mesh/gltf.md)
 - [内置动画配方（ranim-anims）](./anims.md)
-
----
 
 # News
 

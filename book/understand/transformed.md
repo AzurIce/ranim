@@ -161,4 +161,4 @@ impl<T: Interpolatable, G: Interpolatable> Interpolatable for Transformed<T, G> 
 - **渲染提取**：求值帧原样保存 `Transformed<T, G>`。到了渲染侧，只要 `T: Extract` 且 `G: Clone + Into<DAffine3>`，提取器就会通过 `ctx.with_transform(...)` 将本层变换左乘累积进上下文，最终写入 `RenderVItem::transform` 或 `RenderMeshItem::transform`（局部顶点不发生拷贝改写）。
 
 > [!IMPORTANT]
-> 内置的 `RanimItemsPlugin` 默认只注册裸内置物件类型（如 `Circle`、`VItem`、`MeshItem`）。若你的动画叶子直接将 `Transformed<Circle, Rigid>` 作为最终输出写入帧，需在项目的 `RenderSetup` 中注册该精确类型的提取插件：`ExtractPlugin::<Transformed<Circle, Rigid>>::default()`。详见 [EvaluatedFrame 与值级 Extract](./render/extract.md)。
+> 内置的 `RanimItemsPlugin` 默认只注册裸内置物件类型（如 `Circle`、`VItem`、`MeshItem`）。若你的动画叶子直接将 `Transformed<Circle, Rigid>` 作为最终输出写入帧，需在项目的 `RenderSetup` 中注册该精确类型的提取插件：`ExtractPlugin::<Transformed<Circle, Rigid>>::default()`。详见 [Lower 与 Extract](./lower-and-extract.md)。

@@ -1,0 +1,20 @@
+// Ranim Item 类型树与三角色视觉标记模块：
+// - object    物体本体（叶子）：承载特定几何或场景元素自身的数据
+// - modifier  修改器：沿子树透传、叠加或覆盖的外层调整
+// - container 组织层：将多个物体组织成列表或层级树，并在降级时展开
+
+fn item_tree(title: String = "")[body: Block] -> Block;
+
+fn role_badge(role: String)[body: Inline] -> Inline;
+
+fn object[body: Inline] -> Inline {
+    role_badge("object")[#body]
+}
+
+fn modifier[body: Inline] -> Inline {
+    role_badge("modifier")[#body]
+}
+
+fn container[body: Inline] -> Inline {
+    role_badge("container")[#body]
+}

@@ -269,7 +269,7 @@ impl Plugin for ProjectPlugin {
 `RenderSetup` 是 bevy `Resource`，保存在项目 App 中，preview / output 从所属
 App 取得并在每次安装渲染 SubApp 时重放，分辨率变化和后台导出也使用同一项目的
 配置。保存 setup 不会初始化 GPU，纯 CPU 求值与 `inspect` 也不执行该回调。详见
-[EvaluatedFrame 与值级 Extract](./understand/render/extract.md)。
+[Lower 与 Extract](./understand/lower-and-extract.md)。
 
 ## Scene 的根是并行 Stack
 

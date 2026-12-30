@@ -67,6 +67,6 @@ render_app.render_frame(&mut render_textures, clear_color, &mut frame);
 
 ## 章节导航
 
-- **[EvaluatedFrame 与值级 Extract](./extract.md)**：帧批次存储、递归值级提取、`ExtractContext` 实体持久化与 `ExtractPlugin<T>` 的精确类型注册规则。
+- **[Lower 与 Extract：拍平求值帧与同步渲染世界](../lower-and-extract.md)**：嵌套物件与时间线的 CPU 拍平、SoA `EvaluatedFrame` 存储结构、三阶段 `ExtractPhase` 以及 `ExtractComponent` / `ExtractPlugin<C>` 契约。
 - **[Schedule 渲染管线与自定义扩展](./schedule.md)**：`RenderSchedule` 与 8 阶段 `ViewPhase` 的完整生命周期、渲染世界内置资源、`ShaderRegistry`（WESL）着色器扩展，以及光照 / 透射 / 后处理三轴扩展指南。
 - **[内置管线剖析：`RenderVPath` 与 `RenderVStyle`](./vitem.md)** 与 **[`RenderMesh` 与 `RenderMStyle`](./mesh_item.md)**：剖析内置矢量与三维网格插件是如何构建在这套 Schedule 之上的。

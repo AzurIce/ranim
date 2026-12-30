@@ -203,7 +203,7 @@ fn project() -> ranim::RanimApp {
 
 Plugin 封装的是注册和项目配置，不是新的场景编写格式。它也可以携带配置，
 或安装自定义 `RenderSetup`。启用内置 `items` 时，普通内置场景使用默认渲染配置即可；
-复合输出或自定义类型的装配见[EvaluatedFrame 与值级 Extract](./understand/render/extract.md)。
+自定义图元或修改器的渲染装配见[Lower 与 Extract](./understand/lower-and-extract.md)。
 
 ## 仓库的 example 仍然是 example
 

@@ -4,6 +4,7 @@ name = "ranim-book"
 [dependencies]
 pele = { git = "https://github.com/AzurIce/notist-components" }
 typst = { git = "https://github.com/AzurIce/notist-components" }
+item_tree = { path = "_components/item_tree" }
 
 [site]
 title = "Ranim Book"
@@ -12,7 +13,7 @@ theme = "builtins.book"
 directory_urls = true
 copy_content_assets = false
 exclude = ["**/AGENTS.md", "_components/**"]
-styles = ["version-select.css"]
+styles = ["version-select.css", "item-tree.css"]
 scripts = ["version-select.js"]
 
 [site.extensions.builtins.book]

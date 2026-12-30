@@ -196,7 +196,7 @@ that CLI/runtime combination awaits end-to-end validation. See
 Built-in camera, vector, and mesh rendering needs no setup when `items` is
 enabled. For custom types or composite outputs, register a `RenderSetup` with
 an `ExtractPlugin<T>` matching the complete frame type. See
-[render extraction](./book/understand/render/extract.md).
+[Lower and Extract](./book/understand/lower-and-extract.md).
 
 ### Web examples
 
