@@ -7,6 +7,8 @@
 //! adapts a stepping function into that protocol. `EvalDyn` is the
 //! runtime-erased leaf dispatch held by `LeafContent::Anim`.
 
+use std::any::{Any, TypeId};
+
 use crate::lower::{ApplyScope, Lower, LowerContext};
 
 use super::{
@@ -156,15 +158,94 @@ impl<T: Lower + Clone + 'static> From<Static<T>> for super::def_node::AnimDefNod
 }
 impl<T: Lower + Clone + 'static> super::def_node::DynAnimDef for Static<T> {
     fn build(&self) -> super::node::AnimNode {
-        super::node::AnimNode::from_eval(self.clone(), 1.0)
+        super::node::AnimNode::from_eval_cloneable(self.clone(), 1.0)
     }
 }
+
+/// Type-erased evaluated value paired with its lowering function(s).
+///
+/// Captured during Pass 1 for referenced items and derived nodes so downstream
+/// consumers can borrow `&T` via [`Self::downcast_ref`], while Pass 2 consumes
+/// the value once with zero cloning via [`Self::lower`]. When `clone_lower_fn`
+/// is present (for `Clone` outputs), an enclosing `NodeRef` can lower a clone
+/// into its subframe while keeping `&T` alive for sibling consumers.
+pub(crate) struct CapturedValue {
+    value: Box<dyn Any>,
+    lower_fn: fn(Box<dyn Any>, &mut LowerContext<'_>),
+    clone_lower_fn: Option<fn(&dyn Any, &mut LowerContext<'_>)>,
+}
+
+fn lower_erased<T: Lower + 'static>(value: Box<dyn Any>, ctx: &mut LowerContext<'_>) {
+    let value = *value
+        .downcast::<T>()
+        .expect("CapturedValue type must match lower_fn");
+    value.lower(ctx);
+}
+
+fn clone_lower_erased<T: Lower + Clone + 'static>(value: &dyn Any, ctx: &mut LowerContext<'_>) {
+    let value = value
+        .downcast_ref::<T>()
+        .expect("CapturedValue type must match clone_lower_fn");
+    value.clone().lower(ctx);
+}
+
+impl CapturedValue {
+    /// Capture an owned lowerable value (consumed once on lowering).
+    pub(crate) fn new<T: Lower + 'static>(value: T) -> Self {
+        Self {
+            value: Box::new(value),
+            lower_fn: lower_erased::<T>,
+            clone_lower_fn: None,
+        }
+    }
+
+    /// Capture an owned cloneable lowerable value (supports lowering a clone
+    /// without consuming `self` when an `ItemRef<T>` is nested inside a `NodeRef`).
+    pub(crate) fn new_cloneable<T: Lower + Clone + 'static>(value: T) -> Self {
+        Self {
+            value: Box::new(value),
+            lower_fn: lower_erased::<T>,
+            clone_lower_fn: Some(clone_lower_erased::<T>),
+        }
+    }
+
+    /// Borrow the concrete value if its type matches `T`.
+    pub(crate) fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+        self.value.downcast_ref::<T>()
+    }
+
+    /// Consume and lower the captured value into `ctx` (zero clone).
+    pub(crate) fn lower(self, ctx: &mut LowerContext<'_>) {
+        (self.lower_fn)(self.value, ctx);
+    }
+
+    /// Lower a clone of the captured value into `ctx` if `T: Clone` was known.
+    /// Returns `false` if no clone-lowering function is attached.
+    pub(crate) fn try_clone_lower(&self, ctx: &mut LowerContext<'_>) -> bool {
+        if let Some(f) = self.clone_lower_fn {
+            f(&*self.value, ctx);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Wrapper marking an [`Eval`] whose output is known to implement `Clone` so
+/// [`EvalDyn::eval_captured`] attaches `clone_lower_fn`.
+pub(super) struct CloneableEval<E>(pub(super) E);
 
 /// The erased visual-leaf protocol held by the runtime tree.
 ///
 /// Ordinary sampling lowers each typed output directly into [`LowerContext`].
 pub(super) trait EvalDyn {
     fn eval_frame(&self, alpha: f64, ctx: &mut LowerContext<'_>);
+
+    fn output_type_id(&self) -> TypeId;
+
+    fn output_type_name(&self) -> &'static str;
+
+    fn eval_captured(&self, alpha: f64) -> CapturedValue;
 
     /// The iterative content step, if this leaf is an iterative segment.
     fn sim_step(&self) -> Option<f64> {
@@ -174,15 +255,53 @@ pub(super) trait EvalDyn {
 
 impl<E> EvalDyn for E
 where
-    E: Eval,
+    E: Eval + 'static,
     E::Output: Lower,
 {
     fn eval_frame(&self, alpha: f64, ctx: &mut LowerContext<'_>) {
         self.eval_alpha(alpha).lower(ctx);
     }
 
+    fn output_type_id(&self) -> TypeId {
+        TypeId::of::<E::Output>()
+    }
+
+    fn output_type_name(&self) -> &'static str {
+        std::any::type_name::<E::Output>()
+    }
+
+    fn eval_captured(&self, alpha: f64) -> CapturedValue {
+        CapturedValue::new(self.eval_alpha(alpha))
+    }
+
     fn sim_step(&self) -> Option<f64> {
         Eval::sim_step(self)
+    }
+}
+
+impl<E> EvalDyn for CloneableEval<E>
+where
+    E: Eval + 'static,
+    E::Output: Lower + Clone,
+{
+    fn eval_frame(&self, alpha: f64, ctx: &mut LowerContext<'_>) {
+        self.0.eval_alpha(alpha).lower(ctx);
+    }
+
+    fn output_type_id(&self) -> TypeId {
+        TypeId::of::<E::Output>()
+    }
+
+    fn output_type_name(&self) -> &'static str {
+        std::any::type_name::<E::Output>()
+    }
+
+    fn eval_captured(&self, alpha: f64) -> CapturedValue {
+        CapturedValue::new_cloneable(self.0.eval_alpha(alpha))
+    }
+
+    fn sim_step(&self) -> Option<f64> {
+        Eval::sim_step(&self.0)
     }
 }
 

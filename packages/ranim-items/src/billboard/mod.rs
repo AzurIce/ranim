@@ -21,10 +21,13 @@ use std::{any::TypeId, ops::Range};
 
 use ranim_core::{
     anchor::{Aabb, Centroid, Locate},
+    animation::refs::{Sampled, SampledNode},
     color::{AlphaColor, Srgb},
     components::width::{StrokeWidthUnit, Width},
     glam::{DAffine3, DVec3},
-    lower::{ApplyScope, LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform},
+    lower::{
+        ApplyScope, LeafEmitter, Lower, LowerContext, LowerScope, ScopeSnapshot, WorldTransform,
+    },
     traits::{
         Alignable, ApplyTransform, Empty, FillColor, Interpolatable, Opacity, Partial, StrokeColor,
         StrokeWidth,
@@ -101,6 +104,55 @@ impl LowerScope for BillboardState {
 
     fn emit_to(&self, leaf: &mut LeafEmitter<'_>) {
         leaf.insert(*self);
+    }
+}
+
+/// Extension methods for inspecting [`BillboardState`] and outer billboard
+/// anchors on [`ScopeSnapshot`], [`Sampled`], and [`SampledNode`].
+pub trait BillboardScopeExt {
+    /// Return the active [`BillboardState`] when inside a [`Billboard`] scope.
+    fn billboard_state(&self) -> Option<&BillboardState>;
+
+    /// Return the outer world transform captured outside the enclosing
+    /// [`Billboard`], or `None` if not inside a billboard scope.
+    fn billboard_outer_transform(&self) -> Option<DAffine3> {
+        self.billboard_state().map(|state| state.outer_transform)
+    }
+
+    /// Return the effective world-space anchor transform: if inside a
+    /// [`Billboard`], returns [`BillboardState::outer_transform`]; otherwise
+    /// returns the accumulated [`WorldTransform`] (or [`DAffine3::IDENTITY`]).
+    fn effective_world_transform(&self) -> DAffine3;
+}
+
+impl BillboardScopeExt for ScopeSnapshot {
+    fn billboard_state(&self) -> Option<&BillboardState> {
+        self.get::<BillboardState>()
+    }
+
+    fn effective_world_transform(&self) -> DAffine3 {
+        self.billboard_outer_transform()
+            .unwrap_or_else(|| self.world_transform())
+    }
+}
+
+impl<T: 'static> BillboardScopeExt for Sampled<'_, T> {
+    fn billboard_state(&self) -> Option<&BillboardState> {
+        self.scopes().billboard_state()
+    }
+
+    fn effective_world_transform(&self) -> DAffine3 {
+        self.scopes().effective_world_transform()
+    }
+}
+
+impl BillboardScopeExt for SampledNode<'_> {
+    fn billboard_state(&self) -> Option<&BillboardState> {
+        self.scopes().billboard_state()
+    }
+
+    fn effective_world_transform(&self) -> DAffine3 {
+        self.scopes().effective_world_transform()
     }
 }
 

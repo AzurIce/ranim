@@ -101,7 +101,7 @@ pub use core::animation::def_node::{AnimDef, AnimDefNode, AnimDefNodeContent, It
 pub use core::animation::{AnimRecipe, AnimWriteBack, EvalRecipe};
 
 pub use core::glam;
-pub use ranim_core::{RanimScene, lagged, seq, stack};
+pub use ranim_core::{RanimScene, SealError, lagged, seq, stack};
 
 /// The preludes
 pub mod prelude {
@@ -110,7 +110,9 @@ pub mod prelude {
     pub use ranim_core::prelude::*;
     pub use ranim_core::{lagged, seq, stack};
     #[cfg(feature = "items")]
-    pub use ranim_items::billboard::{Billboard, BillboardExt, BillboardMode};
+    pub use ranim_items::SampledNodeItemsExt;
+    #[cfg(feature = "items")]
+    pub use ranim_items::billboard::{Billboard, BillboardExt, BillboardMode, BillboardScopeExt};
     #[cfg(feature = "items")]
     pub use ranim_items::camera::CameraFrame;
     #[cfg(feature = "items")]

@@ -100,7 +100,11 @@ pub(in crate::animation) struct ScopeTrack {
     /// `None` means always active (unwindowed static scope).
     /// `Some(start..end)` means windowed evaluation in the `Scoped` node's
     /// local content coordinates.
-    window: Option<Range<f64>>,
+    pub(in crate::animation) window: Option<Range<f64>>,
+    /// Whether `window.end` was auto-derived from the enclosing `Scoped` node's
+    /// content duration (so it should grow if an inner `Derived` `auto_range`
+    /// expands the wrapper at seal time).
+    pub(in crate::animation) auto_window_end: bool,
     rate_func: Option<fn(f64) -> f64>,
     hold_after: bool,
     #[allow(dead_code)]
@@ -323,6 +327,7 @@ impl ScopeDef {
     /// Build a runtime [`ScopeTrack`] resolved against `content_duration_secs`.
     pub(in crate::animation) fn build(&self, content_duration_secs: f64) -> ScopeTrack {
         let window = self.resolved_window(content_duration_secs);
+        let auto_window_end = !self.is_static && self.duration_secs.is_none();
         let rate_func = match self.rate_func {
             Some(AnimDefRate::Function(rate)) => Some(rate),
             Some(AnimDefRate::Linear) | None => None,
@@ -330,6 +335,7 @@ impl ScopeDef {
         ScopeTrack {
             eval: self.def.build().0,
             window,
+            auto_window_end,
             rate_func,
             hold_after: self.hold_after,
             scope_name: self.scope_name(),

@@ -19,9 +19,10 @@
 
 use super::{
     def_node::{AnimDef, AnimDefNode, AnimDefRate},
+    refs::{DerivedScopeDef, RefSet, TagTarget},
     scope::IntoScopeDef,
 };
-use crate::animation::AnimRecipe;
+use crate::{animation::AnimRecipe, lower::ApplyScope};
 
 /// A definition whose placement has not been fixed by an [`At`] wrapper.
 ///
@@ -74,11 +75,37 @@ pub trait PlaybackExt: Unplaced {
     }
 
     /// Wrap this definition in a [`Scoped`](super::def_node::AnimDefNodeContent::Scoped)
-    /// modifier (transform, style, billboard, or custom [`ApplyScope`](crate::lower::ApplyScope)).
+    /// modifier (transform, style, billboard, or custom [`ApplyScope`]).
     ///
     /// Multiple calls chain cleanly from inner to outer scope.
     fn with_scope(self, scope: impl IntoScopeDef) -> AnimDefNode {
         AnimDefNode::scoped(scope, self)
+    }
+
+    /// Tag this definition with a reference handle ([`ItemRef<T>`](super::refs::ItemRef)
+    /// or [`NodeRef`](super::refs::NodeRef)) so [`Derived`](super::refs::Derived)
+    /// and [`DerivedScopeDef`] nodes can sample it.
+    fn tagged(self, handle: impl TagTarget) -> AnimDefNode {
+        AnimDefNode::with_tag(handle, self)
+    }
+
+    /// Wrap this definition in a derived scope modifier computed from `refs`.
+    ///
+    /// When any referenced source is inactive, passes through as Identity
+    /// without hiding the wrapped node.
+    fn with_derived_scope<R, S, F>(self, refs: R, f: F) -> AnimDefNode
+    where
+        R: RefSet,
+        S: ApplyScope + 'static,
+        F: for<'a> Fn(R::Sampled<'a>) -> S + 'static,
+    {
+        AnimDefNode::derived_scoped(DerivedScopeDef::new(refs, f), self)
+    }
+
+    /// Wrap this definition in a configured [`DerivedScopeDef`] (e.g., with
+    /// explicit `.at(...)` / `.with_duration(...)` / `.with_hold_after(...)`).
+    fn with_derived_scope_def(self, scope: DerivedScopeDef) -> AnimDefNode {
+        AnimDefNode::derived_scoped(scope, self)
     }
 }
 impl<A: Unplaced> PlaybackExt for A {}
@@ -181,6 +208,17 @@ impl<A> At<A> {
     /// The offset to apply to the definition's local window.
     pub fn offset_sec(&self) -> f64 {
         self.offset_sec
+    }
+
+    /// Tag the placed definition while preserving its parent-time offset.
+    pub fn tagged(self, handle: impl TagTarget) -> At<AnimDefNode>
+    where
+        A: Into<AnimDefNode>,
+    {
+        At {
+            inner: AnimDefNode::with_tag(handle, self.inner),
+            offset_sec: self.offset_sec,
+        }
     }
 }
 

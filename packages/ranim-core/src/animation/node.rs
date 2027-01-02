@@ -17,16 +17,18 @@ use std::ops::Range;
 
 use crate::{
     audio::AudioTrack,
-    lower::{Lower, LowerContext},
+    lower::{ItemTags, Lower, LowerContext},
 };
 
 use super::{
-    eval::{Eval, EvalDyn},
+    eval::{CloneableEval, Eval, EvalDyn},
+    refs::{DerivedNode, DerivedScopeTrack, TagSpec},
     scope::ScopeTrack,
 };
 
 /// Runtime structure: parallel `Stack`, sequential `Sequence`, modifier
-/// `Scoped`, or a single `Leaf` payload.
+/// `Scoped`, tagged subtree `Tagged`, derived node `Derived`, derived scope
+/// `DerivedScoped`, or a single `Leaf` payload.
 pub(in crate::animation) enum NodeContent {
     /// Parallel container: evaluates active children in order, scoping each
     /// child's `FrameItemId` via `ctx.with_id(idx, ...)` so sibling tracks
@@ -40,6 +42,16 @@ pub(in crate::animation) enum NodeContent {
     /// it onto [`LowerContext`] when active, and evaluates `child` inside it.
     Scoped {
         scope: ScopeTrack,
+        child: Box<AnimNode>,
+    },
+    /// Tagged subtree exposing its typed value (`ItemRef<T>`) or lowered frame
+    /// (`NodeRef`), and pushing [`ItemTags`] onto [`LowerContext`].
+    Tagged { tag: TagSpec, child: Box<AnimNode> },
+    /// Derived visual node evaluated from referenced tags in Pass 1.
+    Derived(DerivedNode),
+    /// Derived scope modifier evaluated from referenced tags in Pass 1.
+    DerivedScoped {
+        scope: DerivedScopeTrack,
         child: Box<AnimNode>,
     },
     /// A visual or audio leaf without animation children.
@@ -80,6 +92,9 @@ pub struct AnimNode {
     /// Whether the final parent boundary may include this node's right endpoint.
     /// Sequence lowering closes it when a later point animation wins.
     pub(in crate::animation) end_inclusive: bool,
+    /// Whether this node's window was not explicitly set and may be auto-sized
+    /// during `try_seal()` (for `Derived` `auto_range` and auto-sized wrappers).
+    pub(in crate::animation) auto_range: bool,
     pub(in crate::animation) enabled: bool,
     pub(in crate::animation) anim_name: &'static str,
 }
@@ -136,28 +151,58 @@ impl AnimNode {
             hold_before: 0.0,
             hold_after: 0.0,
             end_inclusive: true,
+            auto_range: false,
+            enabled: true,
+            anim_name: std::any::type_name::<E>(),
+        }
+    }
+
+    /// Like [`Self::from_eval`], for evaluators whose output is known to
+    /// implement `Clone` so `CapturedValue` attaches `clone_lower_fn`.
+    pub(in crate::animation) fn from_eval_cloneable<E>(eval: E, duration_secs: f64) -> Self
+    where
+        E: Eval + 'static,
+        E::Output: Lower + Clone,
+    {
+        assert!(
+            duration_secs.is_finite() && duration_secs >= 0.0,
+            "animation duration must be finite and non-negative"
+        );
+        Self {
+            content: NodeContent::Leaf(LeafContent::Anim(Box::new(CloneableEval(eval)))),
+            internal_time_secs: 1.0,
+            rate_func: None,
+            time_range: 0.0..duration_secs,
+            hold_before: 0.0,
+            hold_after: 0.0,
+            end_inclusive: true,
+            auto_range: false,
             enabled: true,
             anim_name: std::any::type_name::<E>(),
         }
     }
 
     /// This node's children — `Stack` and `Sequence` return their child slice,
-    /// `Scoped` returns a 1-element slice of its wrapped child, and leaves read
-    /// as empty.
+    /// `Scoped`/`Tagged`/`DerivedScoped` return a 1-element slice of their
+    /// wrapped child, and leaves/`Derived` read as empty.
     pub fn children(&self) -> &[AnimNode] {
         match &self.content {
             NodeContent::Stack(children) | NodeContent::Sequence(children) => children,
-            NodeContent::Scoped { child, .. } => std::slice::from_ref(child.as_ref()),
-            NodeContent::Leaf(_) => &[],
+            NodeContent::Scoped { child, .. }
+            | NodeContent::Tagged { child, .. }
+            | NodeContent::DerivedScoped { child, .. } => std::slice::from_ref(child.as_ref()),
+            NodeContent::Leaf(_) | NodeContent::Derived(_) => &[],
         }
     }
 
-    /// Mutable access to child nodes; leaves return an empty slice.
+    /// Mutable access to child nodes; leaves and `Derived` return an empty slice.
     pub fn children_mut(&mut self) -> &mut [AnimNode] {
         match &mut self.content {
             NodeContent::Stack(children) | NodeContent::Sequence(children) => children,
-            NodeContent::Scoped { child, .. } => std::slice::from_mut(child.as_mut()),
-            NodeContent::Leaf(_) => &mut [],
+            NodeContent::Scoped { child, .. }
+            | NodeContent::Tagged { child, .. }
+            | NodeContent::DerivedScoped { child, .. } => std::slice::from_mut(child.as_mut()),
+            NodeContent::Leaf(_) | NodeContent::Derived(_) => &mut [],
         }
     }
 
@@ -218,7 +263,7 @@ impl AnimNode {
     /// normalization and rate warping so `hold_before` freezes at the start
     /// state and `hold_after` freezes at the end state. A zero-duration cell
     /// reports `alpha == 1.0`.
-    fn local_alpha(&self, sec: f64) -> f64 {
+    pub(in crate::animation) fn local_alpha(&self, sec: f64) -> f64 {
         let clamped = sec.clamp(self.time_range.start, self.time_range.end);
         let duration = self.duration_secs();
         let raw = if duration == 0.0 {
@@ -270,6 +315,21 @@ impl AnimNode {
                     });
                 }
             }
+            NodeContent::Tagged { tag, child } => {
+                let content = self.internal_time_secs * alpha;
+                if child.contains_sec(content, self.internal_time_secs) {
+                    ctx.with_scope(ItemTags(vec![tag.id]), |ctx| {
+                        child.eval_at(content, ctx);
+                    });
+                }
+            }
+            NodeContent::DerivedScoped { child, .. } => {
+                let content = self.internal_time_secs * alpha;
+                if child.contains_sec(content, self.internal_time_secs) {
+                    child.eval_at(content, ctx);
+                }
+            }
+            NodeContent::Derived(_) => {}
             NodeContent::Leaf(LeafContent::Anim(eval)) => eval.eval_frame(alpha, ctx),
             NodeContent::Leaf(LeafContent::Audio(_)) => {}
         }

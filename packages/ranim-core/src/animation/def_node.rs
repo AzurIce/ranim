@@ -43,6 +43,7 @@ use super::{
     AnimRecipe, AnimWriteBack,
     compose::{sequence::AnimSequence, stack::AnimStack},
     node::{AnimNode, NodeContent},
+    refs::{DerivedDef, DerivedScopeDef, TagSpec, TagTarget},
     scope::{IntoScopeDef, ScopeDef},
 };
 
@@ -167,6 +168,22 @@ pub enum AnimDefNodeContent {
         /// Wrapped child definition.
         child: Box<AnimDefNode>,
     },
+    /// Tagged subtree exposing its typed value (`ItemRef<T>`) or lowered frame (`NodeRef`).
+    Tagged {
+        /// Tag identifier and kind (`Item` or `Node`).
+        tag: TagSpec,
+        /// Wrapped child definition.
+        child: Box<AnimDefNode>,
+    },
+    /// Derived visual node computed per frame from referenced tags.
+    Derived(DerivedDef),
+    /// Derived scope modifier computed per frame from referenced tags, wrapping a child definition.
+    DerivedScoped {
+        /// Retained derived scope definition.
+        scope: DerivedScopeDef,
+        /// Wrapped child definition.
+        child: Box<AnimDefNode>,
+    },
     /// A retained input/recipe pair that may build any kind of runtime subtree.
     Leaf(Box<dyn DynAnimDef>),
 }
@@ -255,6 +272,27 @@ impl AnimDefNode {
         })
     }
 
+    /// Wrap `child` in a [`Tagged`](AnimDefNodeContent::Tagged) handle node.
+    pub fn with_tag(tag: impl TagTarget, child: impl Into<Self>) -> Self {
+        Self::new_with_content(AnimDefNodeContent::Tagged {
+            tag: tag.into_tag_spec(),
+            child: Box::new(child.into()),
+        })
+    }
+
+    /// Construct a [`Derived`](AnimDefNodeContent::Derived) node from a [`DerivedDef`].
+    pub fn derived(def: DerivedDef) -> Self {
+        Self::new_with_content(AnimDefNodeContent::Derived(def))
+    }
+
+    /// Wrap `child` in a [`DerivedScoped`](AnimDefNodeContent::DerivedScoped) modifier.
+    pub fn derived_scoped(scope: DerivedScopeDef, child: impl Into<Self>) -> Self {
+        Self::new_with_content(AnimDefNodeContent::DerivedScoped {
+            scope,
+            child: Box::new(child.into()),
+        })
+    }
+
     /// Build a fresh runtime tree, retaining inputs, recipes, and child definitions.
     ///
     /// A branch's natural content span is `0..max(child.active_range().end)`,
@@ -285,6 +323,7 @@ impl AnimDefNode {
                     hold_before: 0.0,
                     hold_after: 0.0,
                     end_inclusive: true,
+                    auto_range: self.time_range.is_none() && self.internal_time_secs.is_none(),
                     enabled: true,
                     anim_name: std::any::type_name::<AnimStack>(),
                 }
@@ -303,6 +342,7 @@ impl AnimDefNode {
                     hold_before: 0.0,
                     hold_after: 0.0,
                     end_inclusive: true,
+                    auto_range: false,
                     enabled: true,
                     anim_name: std::any::type_name::<AnimSequence>(),
                 }
@@ -327,6 +367,72 @@ impl AnimDefNode {
                     hold_before: 0.0,
                     hold_after: 0.0,
                     end_inclusive: true,
+                    auto_range: self.time_range.is_none() && self.internal_time_secs.is_none(),
+                    enabled: true,
+                    anim_name: scope.scope_name(),
+                }
+            }
+            AnimDefNodeContent::Tagged { tag, child } => {
+                let child = child.build();
+                let duration = child.active_range().end.max(0.0);
+                let content_duration = self.internal_time_secs.unwrap_or(duration);
+                assert!(
+                    content_duration.is_finite() && content_duration >= 0.0,
+                    "content duration must be finite and non-negative"
+                );
+                let child_name = child.anim_name;
+                AnimNode {
+                    content: NodeContent::Tagged {
+                        tag: *tag,
+                        child: Box::new(child),
+                    },
+                    internal_time_secs: content_duration,
+                    rate_func: None,
+                    time_range: 0.0..duration,
+                    hold_before: 0.0,
+                    hold_after: 0.0,
+                    end_inclusive: true,
+                    auto_range: self.time_range.is_none() && self.internal_time_secs.is_none(),
+                    enabled: true,
+                    anim_name: child_name,
+                }
+            }
+            AnimDefNodeContent::Derived(def) => {
+                let derived_node = def.build();
+                AnimNode {
+                    content: NodeContent::Derived(derived_node),
+                    internal_time_secs: 1.0,
+                    rate_func: None,
+                    time_range: 0.0..0.0,
+                    hold_before: 0.0,
+                    hold_after: 0.0,
+                    end_inclusive: true,
+                    auto_range: self.time_range.is_none(),
+                    enabled: true,
+                    anim_name: def.output_type_name(),
+                }
+            }
+            AnimDefNodeContent::DerivedScoped { scope, child } => {
+                let child = child.build();
+                let duration = child.active_range().end.max(0.0);
+                let content_duration = self.internal_time_secs.unwrap_or(duration);
+                assert!(
+                    content_duration.is_finite() && content_duration >= 0.0,
+                    "content duration must be finite and non-negative"
+                );
+                let scope_track = scope.build(content_duration);
+                AnimNode {
+                    content: NodeContent::DerivedScoped {
+                        scope: scope_track,
+                        child: Box::new(child),
+                    },
+                    internal_time_secs: content_duration,
+                    rate_func: None,
+                    time_range: 0.0..duration,
+                    hold_before: 0.0,
+                    hold_after: 0.0,
+                    end_inclusive: true,
+                    auto_range: self.time_range.is_none() && self.internal_time_secs.is_none(),
                     enabled: true,
                     anim_name: scope.scope_name(),
                 }
@@ -378,10 +484,13 @@ impl AnimDefNode {
                         .fold(0.0, f64::max);
                     0.0..end
                 }
-                AnimDefNodeContent::Scoped { child, .. } => {
+                AnimDefNodeContent::Scoped { child, .. }
+                | AnimDefNodeContent::Tagged { child, .. }
+                | AnimDefNodeContent::DerivedScoped { child, .. } => {
                     let end = child.active_range().end.max(0.0);
                     0.0..end
                 }
+                AnimDefNodeContent::Derived(_) => 0.0..0.0,
                 AnimDefNodeContent::Leaf(_) => self.build().time_range(),
             });
         assert_valid_window(&window);
@@ -425,14 +534,19 @@ impl AnimDefNode {
 
     /// Direct child definitions, without expanding a leaf recipe's runtime output.
     ///
-    /// `Scoped` nodes expose their wrapped child as a single-element slice.
+    /// `Scoped`, `Tagged`, and `DerivedScoped` nodes expose their wrapped child
+    /// as a single-element slice.
     pub fn definitions(&self) -> &[Self] {
         match &self.content {
             AnimDefNodeContent::Stack(children) | AnimDefNodeContent::Sequence(children) => {
                 children
             }
-            AnimDefNodeContent::Scoped { child, .. } => std::slice::from_ref(child.as_ref()),
-            AnimDefNodeContent::Leaf(_) => &[],
+            AnimDefNodeContent::Scoped { child, .. }
+            | AnimDefNodeContent::Tagged { child, .. }
+            | AnimDefNodeContent::DerivedScoped { child, .. } => {
+                std::slice::from_ref(child.as_ref())
+            }
+            AnimDefNodeContent::Leaf(_) | AnimDefNodeContent::Derived(_) => &[],
         }
     }
 
@@ -479,6 +593,9 @@ impl AnimDefNode {
             AnimDefNodeContent::Stack(_) => std::any::type_name::<AnimStack>(),
             AnimDefNodeContent::Sequence(_) => std::any::type_name::<AnimSequence>(),
             AnimDefNodeContent::Scoped { scope, .. } => scope.scope_name(),
+            AnimDefNodeContent::Tagged { child, .. } => child.anim_name(),
+            AnimDefNodeContent::Derived(def) => def.output_type_name(),
+            AnimDefNodeContent::DerivedScoped { scope, .. } => scope.scope_name(),
             AnimDefNodeContent::Leaf(leaf) => leaf.anim_name(),
         })
     }
@@ -493,7 +610,12 @@ impl AnimDefNode {
                         .map(|child| child.active_range().end)
                         .fold(0.0, f64::max)
                 }
-                AnimDefNodeContent::Scoped { child, .. } => child.active_range().end.max(0.0),
+                AnimDefNodeContent::Scoped { child, .. }
+                | AnimDefNodeContent::Tagged { child, .. }
+                | AnimDefNodeContent::DerivedScoped { child, .. } => {
+                    child.active_range().end.max(0.0)
+                }
+                AnimDefNodeContent::Derived(_) => 1.0,
                 AnimDefNodeContent::Leaf(_) => self.build().internal_time_secs,
             })
     }
@@ -503,7 +625,10 @@ impl AnimDefNode {
         self.enabled.unwrap_or_else(|| match &self.content {
             AnimDefNodeContent::Stack(_)
             | AnimDefNodeContent::Sequence(_)
-            | AnimDefNodeContent::Scoped { .. } => true,
+            | AnimDefNodeContent::Scoped { .. }
+            | AnimDefNodeContent::Tagged { .. }
+            | AnimDefNodeContent::Derived(_)
+            | AnimDefNodeContent::DerivedScoped { .. } => true,
             AnimDefNodeContent::Leaf(_) => self.build().enabled(),
         })
     }
@@ -517,7 +642,10 @@ impl AnimDefNode {
             None => match &self.content {
                 AnimDefNodeContent::Stack(_)
                 | AnimDefNodeContent::Sequence(_)
-                | AnimDefNodeContent::Scoped { .. } => linear,
+                | AnimDefNodeContent::Scoped { .. }
+                | AnimDefNodeContent::Tagged { .. }
+                | AnimDefNodeContent::Derived(_)
+                | AnimDefNodeContent::DerivedScoped { .. } => linear,
                 AnimDefNodeContent::Leaf(_) => self.build().rate_func.unwrap_or(linear),
             },
         }
@@ -528,7 +656,10 @@ impl AnimDefNode {
         match &self.content {
             AnimDefNodeContent::Stack(_)
             | AnimDefNodeContent::Sequence(_)
-            | AnimDefNodeContent::Scoped { .. } => None,
+            | AnimDefNodeContent::Scoped { .. }
+            | AnimDefNodeContent::Tagged { .. }
+            | AnimDefNodeContent::Derived(_)
+            | AnimDefNodeContent::DerivedScoped { .. } => None,
             AnimDefNodeContent::Leaf(_) => self.build().sim_step(),
         }
     }

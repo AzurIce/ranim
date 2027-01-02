@@ -16,6 +16,39 @@ pub mod hierarchy;
 pub mod mesh;
 pub mod vitem;
 
+use ranim_core::{animation::refs::SampledNode, glam::DVec3};
+
+/// Extension methods on [`SampledNode`] for computing world-space bounds across
+/// built-in `ranim-items` geometry ([`vitem::VPath`] and [`mesh::Mesh`]).
+pub trait SampledNodeItemsExt {
+    /// Merged world-space AABB across all [`vitem::VPath`] and [`mesh::Mesh`]
+    /// entities in this sampled subtree, each transformed by its own
+    /// [`WorldTransform`](ranim_core::lower::WorldTransform).
+    fn world_aabb(&self) -> Option<[DVec3; 2]>;
+
+    /// Center of [`Self::world_aabb`], or `None` when the subtree contains no
+    /// `VPath` or `Mesh` geometry.
+    fn world_center(&self) -> Option<DVec3> {
+        let [min, max] = self.world_aabb()?;
+        Some((min + max) * 0.5)
+    }
+}
+
+impl SampledNodeItemsExt for SampledNode<'_> {
+    fn world_aabb(&self) -> Option<[DVec3; 2]> {
+        let vpath_aabb = self.aabb_of::<vitem::VPath>();
+        let mesh_aabb = self.aabb_of::<mesh::Mesh>();
+        match (vpath_aabb, mesh_aabb) {
+            (Some([a_min, a_max]), Some([b_min, b_max])) => {
+                Some([a_min.min(b_min), a_max.max(b_max)])
+            }
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+}
+
 #[cfg(feature = "render")]
 pub use {
     billboard::BillboardPlugin, camera::CameraFramePlugin, mesh::MeshItemPlugin, vitem::VItemPlugin,
@@ -102,5 +135,131 @@ mod shader_tests {
         crate::mesh::render::register_shaders(&mut custom);
         let unlit_wgsl = custom.compile("ranim_items::mesh::color").unwrap();
         assert!(!unlit_wgsl.contains("0.35"));
+    }
+}
+
+#[cfg(test)]
+mod refs_tests {
+    use super::*;
+    use crate::{
+        billboard::{BillboardMode, BillboardScopeExt},
+        mesh::Sphere,
+        vitem::{VPath, VStyle, geometry::Square},
+    };
+    use ranim_core::{
+        RanimScene,
+        animation::{
+            build::PlaybackExt,
+            eval::Static,
+            refs::{Derived, ItemRef, NodeRef},
+            scope,
+        },
+        color::palettes::manim,
+        frame::EvaluatedFrame,
+        glam::{DAffine3, DVec3, dvec3},
+        stack,
+        traits::Translation,
+    };
+
+    /// Test 1 & 3 (items): NodeRef wrapping mixed VPath + Mesh Stack under multiple
+    /// Scoped transforms + VStyle; verifies SampledNodeItemsExt::world_aabb() /
+    /// world_center() and BillboardScopeExt::effective_world_transform().
+    #[test]
+    fn sampled_node_world_aabb_merges_vpath_and_mesh_with_nested_scopes() {
+        let group_ref = NodeRef::new();
+        let square_ref = ItemRef::<Square>::new();
+        let bb_ref = ItemRef::<Square>::new();
+
+        // Square(2.0): local [-1, 1] on X/Y, 0 on Z.
+        // Inner shift (+3, 0, 0) + outer shift (0, 2, 0) => world [2..4, 1..3, 0..0].
+        // Sphere(radius 1.0): local [-1, 1]^3.
+        // Inner shift (-3, 0, 0) + outer shift (0, 2, 0) => world [-4..-2, 1..3, -1..1].
+        // Merged world AABB => min(-4, 1, -1), max(4, 3, 1), center(0, 2, 0).
+        let red_style = VStyle::default().with_stroke_color(manim::RED_C);
+
+        let mut scene = RanimScene::new();
+        scene.play(
+            stack![
+                Static(Square::new(2.0))
+                    .with_duration(2.0)
+                    .with_scope(scope::transform(Translation(dvec3(3.0, 0.0, 0.0))))
+                    .with_scope(red_style.clone())
+                    .tagged(square_ref),
+                Static(Sphere::new(1.0))
+                    .with_duration(2.0)
+                    .with_scope(scope::transform(Translation(dvec3(-3.0, 0.0, 0.0)))),
+            ]
+            .with_scope(scope::transform(Translation(dvec3(0.0, 2.0, 0.0))))
+            .tagged(group_ref),
+        );
+
+        // Billboard item: outer world anchor is (5, 6, 7), inner world_transform is reset.
+        scene.play(
+            Static(Square::new(1.0))
+                .with_duration(2.0)
+                .tagged(bb_ref)
+                .with_scope(BillboardMode::ViewPlane)
+                .with_scope(scope::transform(Translation(dvec3(5.0, 6.0, 7.0)))),
+        );
+
+        #[derive(Clone, Debug, PartialEq, ranim_macros::Lower)]
+        #[lower(leaf)]
+        struct Probe {
+            min: DVec3,
+            max: DVec3,
+            center: DVec3,
+            has_red_style: bool,
+            bb_inner_tf: DAffine3,
+            bb_outer_anchor: DVec3,
+        }
+
+        scene.play(Derived::from(
+            (group_ref, square_ref, bb_ref),
+            move |(g, sq, bb)| {
+                let [min, max] = g.world_aabb().expect("group has VPath + Mesh");
+                let center = g.world_center().expect("center exists");
+                let has_red_style = sq.scope::<VStyle>() == Some(&red_style);
+                Probe {
+                    min,
+                    max,
+                    center,
+                    has_red_style,
+                    bb_inner_tf: bb.world_transform(),
+                    bb_outer_anchor: bb.effective_world_transform().translation,
+                }
+            },
+        ));
+
+        let sealed = scene.try_seal().unwrap();
+        let mut frame = EvaluatedFrame::new();
+        sealed.eval_at_sec(1.0, &mut frame);
+
+        // Verify VPath and Mesh were both emitted once (no duplication).
+        assert_eq!(frame.column::<VPath>().len(), 2); // group square + billboard square
+        assert_eq!(frame.column::<crate::mesh::Mesh>().len(), 1);
+
+        let probe = &frame.column::<Probe>()[0].1;
+        assert!(
+            probe.min.abs_diff_eq(dvec3(-4.0, 1.0, -1.0), 1e-6),
+            "min = {:?}",
+            probe.min
+        );
+        assert!(
+            probe.max.abs_diff_eq(dvec3(4.0, 3.0, 1.0), 1e-6),
+            "max = {:?}",
+            probe.max
+        );
+        assert!(
+            probe.center.abs_diff_eq(dvec3(0.0, 2.0, 0.0), 1e-6),
+            "center = {:?}",
+            probe.center
+        );
+        assert!(probe.has_red_style);
+        assert_eq!(probe.bb_inner_tf, DAffine3::IDENTITY);
+        assert!(
+            probe
+                .bb_outer_anchor
+                .abs_diff_eq(dvec3(5.0, 6.0, 7.0), 1e-9)
+        );
     }
 }

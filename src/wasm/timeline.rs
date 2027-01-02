@@ -15,6 +15,9 @@ fn nodes(definitions: &[AnimDefNode]) -> Result<JsValue, JsValue> {
             AnimDefNodeContent::Stack(_) => "stack",
             AnimDefNodeContent::Sequence(_) => "sequence",
             AnimDefNodeContent::Scoped { .. } => "scoped",
+            AnimDefNodeContent::Tagged { .. } => "tagged",
+            AnimDefNodeContent::Derived(_) => "derived",
+            AnimDefNodeContent::DerivedScoped { .. } => "derived_scoped",
             AnimDefNodeContent::Leaf(_) => {
                 if definition.is_audio() {
                     "audio"

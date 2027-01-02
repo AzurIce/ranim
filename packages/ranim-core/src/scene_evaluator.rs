@@ -9,20 +9,26 @@
 
 use crate::{
     SealedRanimScene, TimeMark,
-    animation::{compose::stack::AnimStack, node::AnimNode},
+    animation::{
+        compose::stack::AnimStack,
+        node::AnimNode,
+        refs::{FrameRefStore, RefPlan, eval_scene_at},
+    },
     audio::MASTER_SAMPLE_RATE,
     frame::EvaluatedFrame,
-    lower::{LowerContext, LowerScopeBuf},
+    lower::LowerScopeBuf,
 };
 
 /// Lightweight scene evaluation session.
 pub struct SceneEvaluator {
     definition: AnimStack,
     cells: Vec<AnimNode>,
+    ref_plan: RefPlan,
     total_secs: f64,
     audio: std::sync::Arc<[f32]>,
     time_marks: Vec<(f64, TimeMark)>,
     scope_buf: LowerScopeBuf,
+    ref_store: FrameRefStore,
     clock: f64,
 }
 
@@ -36,10 +42,12 @@ impl SceneEvaluator {
         Self {
             definition: scene.definition,
             cells: scene.animations,
+            ref_plan: scene.ref_plan,
             total_secs: scene.total_secs,
             audio: scene.audio,
             time_marks: scene.time_marks,
             scope_buf: LowerScopeBuf::default(),
+            ref_store: FrameRefStore::default(),
             clock: 0.0,
         }
     }
@@ -112,13 +120,15 @@ impl SceneEvaluator {
     /// `(animation_id, part)` identities of `SealedRanimScene::eval_at_sec`.
     /// Replaces `out` with the new sample while reusing its batch storage.
     pub fn sample_at(&mut self, render_secs: f64, out: &mut EvaluatedFrame) {
-        out.clear();
-        let mut ctx = LowerContext::with_buf(out, 0, 0, std::mem::take(&mut self.scope_buf));
-        for (source_id, cell) in self.cells.iter().enumerate() {
-            ctx.set_root(source_id, 0);
-            cell.eval_at(render_secs, &mut ctx);
-        }
-        self.scope_buf = ctx.into_buf();
+        let scope_buf = std::mem::take(&mut self.scope_buf);
+        self.scope_buf = eval_scene_at(
+            &self.cells,
+            &self.ref_plan,
+            render_secs,
+            out,
+            scope_buf,
+            &mut self.ref_store,
+        );
         self.clock = render_secs;
     }
 }
