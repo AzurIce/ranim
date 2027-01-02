@@ -48,6 +48,7 @@ trait ErasedColumn: Any + Send + Sync {
     fn clear(&mut self);
     fn len(&self) -> usize;
     fn entry_metadata(&self, index: usize) -> ColumnEntryMetadata;
+    fn append_from(&mut self, other: Box<dyn ErasedColumn>);
 }
 
 struct TypedColumn<C> {
@@ -77,6 +78,14 @@ impl<C: Send + Sync + 'static> ErasedColumn for TypedColumn<C> {
             type_id: TypeId::of::<C>(),
             type_name: std::any::type_name::<C>(),
         }
+    }
+
+    fn append_from(&mut self, other: Box<dyn ErasedColumn>) {
+        let other: Box<dyn Any> = other;
+        let mut other = other
+            .downcast::<TypedColumn<C>>()
+            .expect("frame column type must match its TypeId");
+        self.entries.append(&mut other.entries);
     }
 }
 
@@ -161,6 +170,36 @@ impl EvaluatedFrame {
             .expect("frame column type must match its TypeId")
             .entries
             .as_slice()
+    }
+
+    /// Look up the component of type `C` attached to `id`, if present.
+    pub fn get_component<C: 'static>(&self, id: FrameItemId) -> Option<&C> {
+        self.column::<C>()
+            .iter()
+            .find(|(entry_id, _)| *entry_id == id)
+            .map(|(_, value)| value)
+    }
+
+    /// Move all entities and typed columns from `other` into `self` without
+    /// cloning, advancing entity `order` indices sequentially.
+    pub fn append(&mut self, mut other: EvaluatedFrame) {
+        let base_order = self.entities.len();
+        self.entities.reserve(other.entities.len());
+        for mut entity in other.entities.drain(..) {
+            entity.order += base_order;
+            self.entities.push(entity);
+        }
+        for (type_id, other_col) in other.columns {
+            if other_col.len() == 0 {
+                continue;
+            }
+            match self.columns.get_mut(&type_id) {
+                Some(existing) => existing.append_from(other_col),
+                None => {
+                    self.columns.insert(type_id, other_col);
+                }
+            }
+        }
     }
 
     /// Visit type-erased metadata for every component entry across all columns.

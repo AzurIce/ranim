@@ -100,6 +100,7 @@ impl DynAnimDef for Sound {
             hold_before: 0.0,
             hold_after: 0.0,
             end_inclusive: true,
+            auto_range: false,
             enabled: true,
             anim_name: type_name::<Self>(),
         }

@@ -11,12 +11,15 @@
 
 use std::{
     any::{Any, TypeId},
+    fmt,
     hash::{Hash, Hasher},
+    sync::Arc,
 };
 
 use glam::{DAffine3, DMat4, DQuat, DVec2, DVec3, DVec4, Mat4, Quat, Vec2, Vec3, Vec4};
 
 use crate::{
+    animation::refs::TagId,
     color::{AlphaColor, ClearColor, Srgb},
     frame::{EvaluatedFrame, FrameItemId},
     transformed::Transformed,
@@ -185,7 +188,74 @@ impl<S: LowerScope> ScopeEntry for S {
 /// avoid reallocating the scope `Vec` on every frame.
 #[derive(Default)]
 pub(crate) struct LowerScopeBuf {
-    scopes: Vec<(TypeId, Box<dyn ScopeEntry>)>,
+    scopes: Vec<(TypeId, Arc<dyn ScopeEntry>)>,
+}
+
+/// Immutable snapshot of the active [`LowerScope`] stack at a point in the scene tree.
+///
+/// Cloning a `ScopeSnapshot` is cheap (shallow `Arc` refcount increments).
+#[derive(Clone, Default)]
+pub struct ScopeSnapshot {
+    scopes: Vec<(TypeId, Arc<dyn ScopeEntry>)>,
+}
+
+impl ScopeSnapshot {
+    /// Read the active scope of concrete type `S`, if present in its slot.
+    ///
+    /// Looks up by [`LowerScope::slot_id`] and safely downcasts to `S`,
+    /// returning `None` if another concrete type currently occupies the same
+    /// slot (for example, `ResetWorldTransform` inside a `Billboard`).
+    pub fn get<S: LowerScope>(&self) -> Option<&S> {
+        let slot = S::slot_id();
+        self.scopes
+            .iter()
+            .find(|(id, _)| *id == slot)
+            .and_then(|(_, entry)| entry.as_any().downcast_ref::<S>())
+    }
+
+    /// Return the accumulated [`WorldTransform`] in this snapshot, or
+    /// [`DAffine3::IDENTITY`] when absent.
+    ///
+    /// Note: inside a `Billboard` modifier, the [`WorldTransform`] slot is
+    /// occupied by `ResetWorldTransform`, so this returns [`DAffine3::IDENTITY`]
+    /// (or any billboard-local transform); the outer world anchor lives in
+    /// `BillboardState`.
+    pub fn world_transform(&self) -> DAffine3 {
+        self.get::<WorldTransform>()
+            .map_or(DAffine3::IDENTITY, |wt| wt.0)
+    }
+}
+
+impl fmt::Debug for ScopeSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScopeSnapshot")
+            .field("scope_count", &self.scopes.len())
+            .finish()
+    }
+}
+
+/// Accumulated tag identifiers propagated as a [`LowerScope`] whenever lowering
+/// descends through `.tagged(...)` nodes.
+///
+/// Nesting merges parent and child tags in outer-to-inner order without
+/// overwriting outer tags, so every emitted leaf carries all enclosing tag IDs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemTags(pub Vec<TagId>);
+
+impl LowerScope for ItemTags {
+    fn compose(parent: &Self, child: Self) -> Self {
+        let mut tags = parent.0.clone();
+        for tag in child.0 {
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        Self(tags)
+    }
+
+    fn emit_to(&self, leaf: &mut LeafEmitter<'_>) {
+        leaf.insert(self.clone());
+    }
 }
 
 /// Accumulated local-to-world affine transform propagated as a [`LowerScope`].
@@ -231,7 +301,7 @@ pub struct LowerContext<'a> {
     source_id: usize,
     root_part: u64,
     nested_hash: Option<u64>,
-    scopes: Vec<(TypeId, Box<dyn ScopeEntry>)>,
+    scopes: Vec<(TypeId, Arc<dyn ScopeEntry>)>,
 }
 
 impl<'a> LowerContext<'a> {
@@ -336,21 +406,53 @@ impl<'a> LowerContext<'a> {
     pub fn with_scope<S: LowerScope, R>(&mut self, child: S, f: impl FnOnce(&mut Self) -> R) -> R {
         let slot = S::slot_id();
         if let Some(pos) = self.scopes.iter().position(|(id, _)| *id == slot) {
-            let next: Box<dyn ScopeEntry> =
+            let next: Arc<dyn ScopeEntry> =
                 if let Some(parent) = self.scopes[pos].1.as_any().downcast_ref::<S>() {
-                    Box::new(S::compose(parent, child))
+                    Arc::new(S::compose(parent, child))
                 } else {
-                    Box::new(child)
+                    Arc::new(child)
                 };
             let prev = std::mem::replace(&mut self.scopes[pos].1, next);
             let result = f(self);
             self.scopes[pos].1 = prev;
             result
         } else {
-            self.scopes.push((slot, Box::new(child)));
+            self.scopes.push((slot, Arc::new(child)));
             let result = f(self);
             self.scopes.pop();
             result
+        }
+    }
+
+    /// Capture an immutable [`ScopeSnapshot`] of the currently active scope stack.
+    pub fn snapshot_scopes(&self) -> ScopeSnapshot {
+        ScopeSnapshot {
+            scopes: self.scopes.clone(),
+        }
+    }
+
+    /// Temporarily replace the active scope stack with `snapshot` for the
+    /// duration of `f`, restoring the exact previous stack on exit.
+    pub(crate) fn with_scope_snapshot<R>(
+        &mut self,
+        snapshot: &ScopeSnapshot,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let prev = std::mem::replace(&mut self.scopes, snapshot.scopes.clone());
+        let result = f(self);
+        self.scopes = prev;
+        result
+    }
+
+    /// Construct a child context targeting `frame` with the same identity path
+    /// and a shallow clone of the currently active scopes.
+    pub(crate) fn rebind_frame<'b>(&self, frame: &'b mut EvaluatedFrame) -> LowerContext<'b> {
+        LowerContext {
+            frame,
+            source_id: self.source_id,
+            root_part: self.root_part,
+            nested_hash: self.nested_hash,
+            scopes: self.scopes.clone(),
         }
     }
 
@@ -361,6 +463,18 @@ impl<'a> LowerContext<'a> {
             .iter()
             .find(|(id, _)| *id == slot)
             .and_then(|(_, entry)| entry.as_any().downcast_ref::<S>())
+    }
+
+    /// Emit all entities and columns of `frame` directly into the underlying
+    /// target [`EvaluatedFrame`] (zero-clone move).
+    pub(crate) fn append_frame(&mut self, frame: EvaluatedFrame) {
+        self.frame.append(frame);
+    }
+
+    /// Take the currently accumulated [`EvaluatedFrame`] out of this context,
+    /// leaving a fresh empty frame in its place for subsequent chunked writes.
+    pub(crate) fn take_frame(&mut self) -> EvaluatedFrame {
+        std::mem::take(self.frame)
     }
 
     /// Spawn a logical entity at [`Self::current_id`], insert `leaf_item`, and

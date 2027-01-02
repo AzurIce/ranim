@@ -74,7 +74,10 @@ mod tests {
                 AnimDefNodeContent::Stack(children) | AnimDefNodeContent::Sequence(children) => {
                     children.iter_mut().for_each(edit_sources)
                 }
-                AnimDefNodeContent::Scoped { child, .. } => edit_sources(child),
+                AnimDefNodeContent::Scoped { child, .. }
+                | AnimDefNodeContent::Tagged { child, .. }
+                | AnimDefNodeContent::DerivedScoped { child, .. } => edit_sources(child),
+                AnimDefNodeContent::Derived(_) => {}
                 AnimDefNodeContent::Leaf(leaf) => {
                     if let Some(definition) = leaf.downcast_mut::<AnimDef<f64, Recipe>>() {
                         definition.initial += 10.0;

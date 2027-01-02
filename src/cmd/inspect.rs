@@ -302,6 +302,9 @@ fn animation_kind_str(node: &AnimDefNode) -> &'static str {
         AnimDefNodeContent::Stack(_) => "stack",
         AnimDefNodeContent::Sequence(_) => "sequence",
         AnimDefNodeContent::Scoped { .. } => "scoped",
+        AnimDefNodeContent::Tagged { .. } => "tagged",
+        AnimDefNodeContent::Derived(_) => "derived",
+        AnimDefNodeContent::DerivedScoped { .. } => "derived_scoped",
         AnimDefNodeContent::Leaf(_) => {
             if node.is_audio() {
                 "audio"

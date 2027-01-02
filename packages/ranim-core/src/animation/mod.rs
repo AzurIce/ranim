@@ -30,6 +30,8 @@ pub mod def_node;
 pub mod eval;
 /// Runtime animation nodes and their interpreters.
 pub mod node;
+/// Cross-item references (`ItemRef`, `NodeRef`), `Derived`, and `DerivedScope`.
+pub mod refs;
 /// Scoped timeline modifiers (`Scoped` nodes).
 pub mod scope;
 /// Audio leaf animation: a sound placed and composed like any animation.

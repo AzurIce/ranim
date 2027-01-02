@@ -255,7 +255,7 @@ where
     fn build(&self) -> crate::animation::node::AnimNode {
         let mut eval = Iterative::new(self.initial.clone(), self.eval.clone());
         eval.sim_step = self.sim_step;
-        crate::animation::node::AnimNode::from_eval(eval, 1.0)
+        crate::animation::node::AnimNode::from_eval_cloneable(eval, 1.0)
     }
 }
 

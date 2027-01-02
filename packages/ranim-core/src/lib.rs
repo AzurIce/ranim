@@ -43,9 +43,12 @@ use animation::{
     compose::stack::AnimStack,
     def_node::AnimDefNode,
     node::{AnimNode, bake_audio},
+    refs::{FrameRefStore, RefPlan, build_ref_plan, eval_scene_at},
 };
 use frame::EvaluatedFrame;
-use lower::LowerContext;
+use lower::LowerScopeBuf;
+
+pub use animation::refs::SealError;
 
 /// Commonly used ranim APIs.
 pub mod prelude {
@@ -66,12 +69,17 @@ pub mod prelude {
         iterative::{Iterative, IterativeEval, IterativeFn},
         pure::Pure,
     };
+    pub use crate::animation::refs::{
+        Derived, DerivedScopeDef, ItemRef, NodeRef, RefSet, Sampled, SampledNode, SealError, TagId,
+        TagTarget,
+    };
     pub use crate::animation::scope::{self, IntoScopeDef, ScopeDef, StaticScope};
     pub use crate::animation::sound::Sound;
     pub use crate::animation::{AnimRecipe, AnimWriteBack, EvalRecipe};
     pub use crate::audio::{AudioClip, AudioTrack};
     pub use crate::lower::{
-        ApplyScope, LeafEmitter, Lower, LowerContext, LowerScope, WorldTransform,
+        ApplyScope, ItemTags, LeafEmitter, Lower, LowerContext, LowerScope, ScopeSnapshot,
+        WorldTransform,
     };
     pub use crate::transformed::{Transformed, TransformedExt};
     pub use crate::{RanimScene, TimeMark};
@@ -128,29 +136,44 @@ impl RanimScene {
         &self.time_marks
     }
 
-    /// Retain the definitions and compile an independent runtime tree.
+    /// Retain the definitions, validate cross-item references, and compile an
+    /// independent runtime tree.
     ///
-    /// Visual cells are point-walked per frame by [`SceneEvaluator::sample_at`],
-    /// and sound leaves are baked here — see [`bake_audio`](crate::animation) —
-    /// using the same runtime timing. Definitions remain available through
-    /// [`SealedRanimScene::definition`].
-    pub fn seal(self) -> SealedRanimScene {
+    /// Visual cells are evaluated per frame by [`SceneEvaluator::sample_at`]
+    /// (or [`SealedRanimScene::eval_at_sec`]), and sound leaves are baked here —
+    /// see [`bake_audio`](crate::animation) — using the same runtime timing.
+    /// Definitions remain available through [`SealedRanimScene::definition`].
+    ///
+    /// Returns [`SealError`] if the reference graph contains a cycle, duplicate
+    /// tag binding, dangling reference, type mismatch on an `ItemRef<T>`, or an
+    /// ambiguous strongly-typed tag on a multi-branch `Stack`.
+    pub fn try_seal(self) -> Result<SealedRanimScene, SealError> {
         let total_secs = self.root.duration_secs();
-        let animations = self
+        let mut animations = self
             .root
             .definitions()
             .iter()
             .map(AnimDefNode::build)
             .collect::<Vec<_>>();
+        let ref_plan = build_ref_plan(&mut animations)?;
         let sample_rate = crate::audio::MASTER_SAMPLE_RATE as f64;
         let audio: Arc<[f32]> = bake_audio(&animations, total_secs, sample_rate).into();
-        SealedRanimScene {
+        Ok(SealedRanimScene {
             total_secs,
             animations,
+            ref_plan,
             audio,
             time_marks: self.time_marks,
             definition: self.root,
-        }
+        })
+    }
+
+    /// Retain the definitions and compile an independent runtime tree.
+    ///
+    /// Convenience wrapper around [`Self::try_seal`] that panics with the
+    /// formatted [`SealError`] on invalid cross-item references.
+    pub fn seal(self) -> SealedRanimScene {
+        self.try_seal().unwrap_or_else(|err| panic!("{err}"))
     }
 }
 
@@ -168,6 +191,7 @@ pub struct SealedRanimScene {
     definition: AnimStack,
     total_secs: f64,
     animations: Vec<AnimNode>,
+    ref_plan: RefPlan,
     /// The baked audio plane: interleaved stereo at the master sample rate
     /// over `[0, total_secs]`, produced once at seal. Empty when the tree
     /// has no sound leaves.
@@ -209,15 +233,18 @@ impl SealedRanimScene {
     /// Sample all clips active at `target_sec` into the SoA [`EvaluatedFrame`].
     ///
     /// Clears `out` while retaining its entity and column capacities, then
-    /// lowers every active leaf through [`LowerContext`] under its top-level
+    /// lowers every active leaf through [`LowerContext`](lower::LowerContext) under its top-level
     /// animation source.
     pub fn eval_at_sec(&self, target_sec: f64, out: &mut EvaluatedFrame) {
-        out.clear();
-        let mut ctx = LowerContext::new(out, 0, 0);
-        for (source_id, animation) in self.animations.iter().enumerate() {
-            ctx.set_root(source_id, 0);
-            animation.eval_at(target_sec, &mut ctx);
-        }
+        let mut ref_store = FrameRefStore::default();
+        let _ = eval_scene_at(
+            &self.animations,
+            &self.ref_plan,
+            target_sec,
+            out,
+            LowerScopeBuf::default(),
+            &mut ref_store,
+        );
     }
 
     /// Sample by normalized scene progress, replacing `out`.
